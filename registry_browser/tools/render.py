@@ -10,7 +10,11 @@ tokens). Set QT_QPA_PLATFORM=offscreen to run without a display. A call with no 
 answer gets no reply, as a module that never answers would: the screen must still draw.
 
 Scenarios: list (the list as it opens), detail (the newest entry opened), search (a name
-search), freeze-confirm (the confirm sheet for Freeze), nomodule (no program_registry at all).
+search), freeze-confirm (the confirm sheet for Freeze), nomodule (no program_registry at all),
+app-detail (the first program-less app opened), filter-mine (the Mine pill), add (the + Add form
+with a name check and a plan), add-sheet (its confirm sheet), add-name-free (a name not yet
+registered: the Names Wallet hand-off). The add scenarios read the `check_claim` and `plan_add`
+answers from the file; `__account` is the account they type.
 """
 import json, os, subprocess, sys, tempfile
 
@@ -48,6 +52,16 @@ SCENARIOS = {
     "search": 'root.query = "%(search)s"; root.loadList(false)',
     "freeze-confirm": 'if (root.items.length) { root.open(root.items[0]); root.prepare("prepare_freeze", {}) }',
     "nomodule": "",
+    # The one list's new screens (answers for list_unified / check_claim / plan_add in the file).
+    "app-detail": "var a = root.items.filter(function(u) { return u.isPureApp }); if (a.length) root.open(a[0])",
+    "filter-mine": 'root.myAccount = "%(account)s"; root.setFilter("mine")',
+    "add": 'root.startAdd(); root.addRepo = "https://github.com/merkle-groot/bosphorus"; root.addModule = "bosphorus_ui"; root.myAccount = "%(account)s"; '
+           'root.addName = "bosphorus"; root.nameCheck = { name: "bosphorus", value: JSON.parse(root.recorded["check_claim"]).value }; '
+           'root.plan = JSON.parse(root.recorded["plan_add"]).value; root.stubOpen = true',
+    "add-sheet": 'root.startAdd(); root.addRepo = "https://github.com/merkle-groot/bosphorus"; root.addModule = "bosphorus_ui"; root.myAccount = "%(account)s"; '
+                 'root.plan = JSON.parse(root.recorded["plan_add"]).value; root.remoteOk = true; root.reviewPlan()',
+    "add-name-free": 'root.startAdd(); root.addModule = "bosphorus_ui"; root.addName = "bosphorus"; '
+                     'root.nameCheck = { name: "bosphorus", value: { leg1_lns: { status: "failed", check: "lns_not_registered" }, failed_check: "lns_not_registered" } }',
 }
 
 
@@ -56,6 +70,7 @@ def main():
     wanted = sys.argv[5:] or list(SCENARIOS)
     answers = json.load(open(answers_path))
     search = answers.pop("__search", "")
+    account = answers.pop("__account", "")
     source = open(os.path.join(HERE, "..", "qml", "Main.qml")).read()
     marker = "Item {\n    id: root\n"
     assert marker in source, "Main.qml no longer starts the way the harness expects"
@@ -71,7 +86,7 @@ def main():
         if os.path.exists(out):
             os.unlink(out)
         bridge = BRIDGE % {"answers": json.dumps(answers), "absent": "true" if scenario == "nomodule" else "false",
-                           "scenario": SCENARIOS[scenario] % {"search": search}, "out": out}
+                           "scenario": SCENARIOS[scenario] % {"search": search, "account": account}, "out": out}
         # Beside Main.qml, so its relative imports (logic.mjs, RegistryLabel.qml) resolve.
         with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False, dir=os.path.join(HERE, "..", "qml")) as handle:
             handle.write(source.replace(marker, marker + bridge, 1))

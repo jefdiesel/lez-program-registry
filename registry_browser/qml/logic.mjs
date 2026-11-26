@@ -150,3 +150,329 @@ export function requestTitle(q) {
   if (!q || !q.change) return "";
   return `An app that calls itself "${clean(q.from) || "?"}" (name chosen by the app, unverified) asks to sign: ${clean(q.change.what)}`;
 }
+
+// ── One list of apps and programs (PLAN-APP-REGISTRY-v2 §5.1) ─────────────────────────────
+// The registry IS the app listing: an entry is an app, a program, or both. No split anywhere.
+// Inputs are `list_unified` items, or (with an older program_registry) `list_entries` /
+// `search_name` items, which have `link` and no unified fields: unified() reads both.
+// No big-integer literals or optional chaining here: QML's engine has neither.
+
+/** The filter pills, in order. `key` is what `list_unified` takes. */
+export const FILTERS = [
+  { key: "all", label: "All" },
+  { key: "verified", label: "Verified" },
+  { key: "has_program", label: "Has program" },
+  { key: "installable", label: "Installable" },
+  { key: "mine", label: "Mine" },
+];
+
+/** "Public/6YWH…" or "6YWH…" as a bare base58 account id, or "" when it isn't one. */
+export function accountText(s) {
+  const t = String(s === undefined || s === null ? "" : s).trim().replace(/^Public\//, "");
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(t) ? t : "";
+}
+
+/** The options for `list_unified`: `{ok, options}` or `{ok: false, error}`. */
+export function listOptions(filter, after, account) {
+  const key = FILTERS.some((f) => f.key === filter) ? filter : "all";
+  const options = { filter: key, limit: 25, check_lns: true };
+  if (after) options.after = String(after);
+  if (key === "mine") {
+    const a = accountText(account);
+    if (!a) return { ok: false, error: "Mine needs your account: type the account your lezreg wallet signs with." };
+    options.mine_account = a;
+  }
+  return { ok: true, options: options };
+}
+
+/** A listed item in one shape, whichever call it came from. */
+export function unified(item) {
+  const it = item || {};
+  const e = it.entry || null;
+  const link = it.link || null;
+  const legacy = it.program_status === undefined && it.is_pure_app === undefined;
+  const program = e ? e.program : link ? link.program : "";
+  const name = e ? e.name : link ? link.name : "";
+  const desc = it.descriptor || null;
+  const kind = kindOf(it);
+  return {
+    address: String(it.address || ""),
+    seq: it.seq === undefined || it.seq === null ? "" : String(it.seq),
+    kind: kind,
+    entry: e,
+    program: String(program || ""),
+    module: String(it.module || name || ""),
+    title: String(it.title || (desc && desc.title) || name || ""),
+    version: String(it.version || (e ? e.version : "")),
+    lnsName: it.lns_name ? String(it.lns_name) : "",
+    // An older module can't tell: an entry is then shown as what the chain says it is.
+    isPureApp: !!it.is_pure_app,
+    hasProgram: legacy ? true : !!it.has_program,
+    programStatus: String(it.program_status || (it.freshness && it.freshness.status) || ""),
+    isInstallable: !!it.is_installable,
+    isInTrust: !!it.is_in_trust,
+    isVerified: !!it.is_verified,
+    isDelisted: !!it.is_delisted,
+    frozen: !!(e && e.frozen),
+    descriptor: desc,
+    verdict: it.verdict || null,
+    alternatives: list(it.alternatives),
+    legacy: legacy,
+  };
+}
+
+/** The badge for a three-check verdict status. */
+export function verdictBadge(status) {
+  if (status === "verified") return { text: "Verified ✓", tone: "good", note: "Its LNS name, its repository's metadata.json and its release files agree." };
+  if (status === "verified_digest") return { text: "Verified (digest)", tone: "good", note: "LNS name, repository and the release's SHA-256 agree; the full package is checked when installed." };
+  if (status === "held_in_trust") return { text: "Held in trust", tone: "warn", note: "Listed for its developer: the LNS name is held in trust for them to claim, and vouches for no files." };
+  if (status === "mismatch") return { text: "Mismatch !", tone: "bad", note: "The name, the repository or the release files disagree: don't install it." };
+  if (status === "unchecked") return { text: "Listed (unchecked)", tone: "dim", note: "A check could not be run right now; it never counts as verified." };
+  return { text: "Listed", tone: "dim", note: "Listed in the registry; not verified by its developer's LNS name yet." };
+}
+
+/** Words for each check that can fail (lezreg-sdk `FailedCheck::code`). */
+const CHECK_WORDS = {
+  no_lns_name: "The entry names no LNS name (an author label lns:<name>).",
+  invalid_lns_name: "The LNS name it claims is not a valid name.",
+  lns_not_registered: "Its LNS name is not registered.",
+  lns_ambiguous: "Its LNS name sets this app's record (or forward) more than once, so it vouches for nothing.",
+  lns_held_in_trust: "Its LNS name is held in trust for the developer to claim; it has no app record.",
+  lns_not_published: "Its LNS name has no app record for this module.",
+  lns_record_malformed: "Its LNS name's app record can't be read.",
+  metadata_unavailable: "The repository's metadata.json could not be read.",
+  metadata_missing: "Not checked here: this app doesn't read the repository's metadata.json. `lezreg claim <module>` checks it.",
+  metadata_malformed: "The repository's metadata.json is not valid.",
+  metadata_module_mismatch: "metadata.json names another module.",
+  metadata_author_missing: "metadata.json doesn't say \"author\": \"lns:<name>\".",
+  metadata_author_mismatch: "metadata.json names another LNS name as its author.",
+  no_release: "No release file checked: give the downloaded .lgx below to check it here.",
+  release_unavailable: "The release files could not be read.",
+  release_missing_target_file: "The release has no package for this module.",
+  release_origin_mismatch: "A release file comes from another repository than the entry's.",
+  root_mismatch: "A package's files don't hash to its own root.",
+  manifest_module_mismatch: "A package's manifest names another module.",
+  manifest_author_mismatch: "A package's manifest names another author.",
+  release_root_mismatch: "A package's root differs from the one the LNS record names.",
+  release_missing_sha256: "The LNS record names no file SHA-256.",
+  file_hash_mismatch: "A file's SHA-256 differs from the one the LNS record names.",
+  manifest_hash_mismatch: "A package's manifest.json SHA-256 differs from the LNS record's.",
+  version_mismatch: "The release version differs from the LNS record's.",
+  sibling_mismatch: "Another module the same name publishes disagrees with its own record.",
+};
+
+/** One check's failure in words, or "" for none. */
+export function checkText(code) {
+  return code ? (CHECK_WORDS[code] || `Check ${clean(code)} failed.`) : "";
+}
+
+const LEGS = [
+  { key: "leg1_lns", label: "1. LNS name record" },
+  { key: "leg2_metadata", label: "2. Repository metadata.json" },
+  { key: "leg3_release", label: "3. Release files" },
+];
+
+/** The three checks of a verdict, each `{label, state, text, failed}`; `failed` marks the one that decided. */
+export function legRows(v) {
+  if (!v) return [];
+  return LEGS.map((leg) => {
+    const o = v[leg.key] || {};
+    const state = o.status === "passed" || o.status === "failed" || o.status === "unchecked" ? o.status : "not_checked";
+    let text = state === "passed" ? "Passed" : state === "not_checked" ? "Not reached (an earlier check decided)" : "";
+    if (state === "failed") text = checkText(o.check) + (o.reason ? ` (${clean(o.reason)})` : "");
+    if (state === "unchecked") text = `Could not be checked: ${clean(o.reason) || "no reason given"}`;
+    return { label: leg.label, state: state, text: text, failed: v.failed_leg === leg.key };
+  });
+}
+
+/** One line on which check decided the verdict, or "" when all passed. */
+export function failedLine(v) {
+  if (!v || v.is_verified) return "";
+  const leg = LEGS.filter((l) => l.key === v.failed_leg)[0];
+  return leg ? `Decided by check ${leg.label}: ${checkText(v.failed_check)}` : clean(v.reason);
+}
+
+/** The pills a row shows: the verdict for an app, Deployer/Community and code status for a program. */
+export function rowPills(u) {
+  const out = [];
+  const isApp = u.isPureApp || !!u.verdict;
+  if (isApp) {
+    const b = verdictBadge(u.verdict ? u.verdict.status : u.isInTrust ? "held_in_trust" : "listed");
+    out.push({ text: b.text, tone: b.tone });
+  }
+  if (u.hasProgram) {
+    const k = kindBadge(u.kind);
+    out.push({ text: k.text, tone: k.proven ? "good" : "warn" });
+    if (u.programStatus === "fresh") out.push({ text: "Fresh", tone: "good" });
+    else if (u.programStatus === "stale") out.push({ text: "Stale", tone: "warn" });
+    else if (u.programStatus === "no-program") out.push({ text: "No program", tone: "warn" });
+  }
+  if (u.frozen) out.push({ text: "frozen", tone: "dim" });
+  if (u.alternatives.length) out.push({ text: `+${u.alternatives.length} listing${u.alternatives.length === 1 ? "" : "s"}`, tone: "dim" });
+  return out;
+}
+
+/** The row's second line: lns://name · program id (or "app") · #seq. */
+export function rowSubtitle(u) {
+  const parts = [];
+  if (u.lnsName) parts.push(`lns://${clean(u.lnsName)}`);
+  parts.push(u.isPureApp ? "app (no program)" : `program ${shortId(u.program)}`);
+  if (u.seq !== "") parts.push(`#${clean(u.seq)}`);
+  return parts.join("  ·  ");
+}
+
+/** Whether a row matches the search box: every word in its name, title, description, LNS name, tags or author. */
+export function matchesQuery(u, query) {
+  const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const e = u.entry || {};
+  const d = u.descriptor || {};
+  const hay = [u.module, u.title, u.lnsName, u.program, e.description, e.author, e.author_label, d.description, d.developer, d.repo]
+    .concat(list(e.tags)).map((x) => String(x === undefined || x === null ? "" : x)).join(" ").toLowerCase();
+  return words.every((w) => hay.indexOf(w) >= 0);
+}
+
+/** Detail rows from an app's lezreg-app/1 descriptor: `[{key, value}]`. */
+export function descriptorRows(d) {
+  if (!d) return [];
+  const rows = [];
+  const add = (key, value) => { if (value !== undefined && value !== null && String(value) !== "") rows.push({ key: key, value: clean(value) }); };
+  add("Title", d.title);
+  add("Developer", d.developer);
+  add("Repository", d.repo);
+  add("LNS name", d.lns_name ? `lns://${d.lns_name}` : "");
+  add("Catalog", d.catalog);
+  add("Runs on", d.platforms);
+  if (list(d.needs).length) add("Needs", list(d.needs).map(clean).join(", "));
+  if (list(d.programs).length) add("Programs it calls", list(d.programs).map(clean).join(", "));
+  if (d.release) {
+    add("Release", d.release.version + (d.release.page ? `  ${d.release.page}` : ""));
+    for (const f of list(d.release.files)) add("File", `${clean(f.file)}: sha256 ${clean(f.sha256)}, root ${clean(f.root)}${f.cid ? `, CID ${clean(f.cid)}` : ""}`);
+  } else add("Release", "none yet");
+  if (d.trust && d.trust.in_trust) add("Trust", `listed and held in trust by ${clean(d.trust.holder) || "the directory account"} for ${clean(d.trust.claim_repo) || "its developer"}`);
+  add("Note", d.note);
+  return rows;
+}
+
+// ── The + Add form ────────────────────────────────────────────────────────────────────────
+
+/** A repository URL the person typed: `{ok, url, owner, repo, error}`. https only, no
+ * credentials, no local or private host. */
+export function parseRepoUrl(text) {
+  const t = String(text || "").trim().replace(/\/+$/, "").replace(/\.git$/, "");
+  const m = /^https:\/\/([^/?#\s]+)(\/[^?#\s]*)?$/.exec(t);
+  if (!m) return { ok: false, error: "Paste the repository's https:// address, like https://github.com/owner/repo." };
+  const host = m[1].toLowerCase();
+  if (host.indexOf("@") >= 0) return { ok: false, error: "The address has a user name or password in it: leave those out." };
+  if (/^(localhost|.*\.local|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[|0\.)/.test(host) || /^\d+\.\d+\.\d+\.\d+(:\d+)?$/.test(host))
+    return { ok: false, error: "That address is on this machine or a private network: use the public repository." };
+  const segs = (m[2] || "").split("/").filter(Boolean);
+  if (host === "github.com" && segs.length < 2) return { ok: false, error: "A GitHub address needs the owner and the repository: https://github.com/owner/repo." };
+  return { ok: true, url: `https://${host}${segs.length ? "/" + segs.join("/") : ""}`, owner: segs[0] || "", repo: segs[1] || segs[0] || "", error: "" };
+}
+
+/** A module name to start from (editable): the repository's name in the registry's alphabet. */
+export function suggestModule(repoUrl) {
+  const r = parseRepoUrl(repoUrl);
+  if (!r.ok) return "";
+  let s = String(r.repo).toLowerCase().replace(/[^a-z0-9._-]+/g, "_").replace(/^[^a-z0-9]+/, "");
+  if (s.length > 28) s = s.slice(0, 28);
+  return s;
+}
+
+/** Whether a module name fits an entry: 1–28 of [a-z0-9._-], starting with a letter or digit. */
+export function isModuleName(s) {
+  return /^[a-z0-9][a-z0-9._-]{0,27}$/.test(String(s || ""));
+}
+
+/** An LNS name as typed ("lns://alice", "lns:alice", "Alice") in its plain form, or "". */
+export function lnsNameText(s) {
+  const t = String(s || "").trim().toLowerCase().replace(/^lns:(\/\/)?/, "");
+  return /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(t) ? t : "";
+}
+
+/** What `check_claim` says about the name a project would use, for the form:
+ * `{state, text, usable}`. `usable` means the plan may name it as the author. */
+export function nameStatus(v, name, module) {
+  const n = clean(name);
+  if (!v) return { state: "unknown", text: "", usable: false };
+  const leg = v.leg1_lns || {};
+  if (leg.status === "passed") return { state: "publishes", text: `lns://${n} already publishes ${clean(module)} (its app record) ✓`, usable: true };
+  const code = leg.check || v.failed_check || "";
+  if (code === "lns_not_registered") return { state: "available", text: `lns://${n} is not registered yet. Register it in the Names Wallet, then check again here.`, usable: false };
+  if (code === "lns_not_published") return { state: "taken", text: `lns://${n} is registered. Use it only if your wallet holds it: after registering the entry, add its app record (lezreg app record). If someone else holds it, pick another name.`, usable: true };
+  if (code === "lns_held_in_trust") {
+    const repo = v.trust_claim && v.trust_claim.repo ? clean(v.trust_claim.repo) : "its developer";
+    return { state: "held", text: `lns://${n} is held in trust for ${repo}. If that is your repository, the lines below say what the claim still needs; the name is moved to you once the checks pass.`, usable: false };
+  }
+  if (code === "invalid_lns_name") return { state: "invalid", text: `“${n}” is not a valid LNS name.`, usable: false };
+  return { state: "problem", text: checkText(code) || clean(v.reason), usable: false };
+}
+
+/** The input for `plan_add` from the form. Never `in_trust`: only the directory account holds
+ * names in trust. `lgxPath` is a local .lgx (or unpacked package folder) to read the release from. */
+export function addInput(f) {
+  const input = { repo: parseRepoUrl(f.repo).url, module: String(f.module || "").trim(), publisher: accountText(f.publisher) };
+  const name = lnsNameText(f.lnsName);
+  if (f.useName && name) { input.lns_name = name; input.publish_stub = true; }
+  else input.publish_stub = false;
+  const program = accountText(f.program);
+  if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) { delete input.publisher; input.author = accountText(f.publisher); } }
+  if (String(f.lgxPath || "").trim()) input.lgx_paths = [String(f.lgxPath).trim()];
+  if (f.allowRemote) input.allow_remote = true;
+  return input;
+}
+
+/** What is missing before the form can ask for a plan, or "" when it can. */
+export function addProblem(f) {
+  const r = parseRepoUrl(f.repo);
+  if (!r.ok) return r.error;
+  if (!isModuleName(String(f.module || "").trim())) return "Type the module name (the `name` in its metadata.json): 1–28 of a–z, 0–9, . _ -";
+  if (!accountText(f.publisher)) return "Type your account: the one your lezreg wallet signs with.";
+  if (String(f.program || "").trim() && !accountText(f.program)) return "The program id is not an account id.";
+  if (f.useName && !lnsNameText(f.lnsName)) return "Type the project's LNS name, or untick “Name it”.";
+  return "";
+}
+
+/** Lines for a plan_add answer, above the confirm sheet's own lines. */
+export function planLines(plan) {
+  if (!plan) return [];
+  const lines = [];
+  const d = plan.descriptor || {};
+  lines.push(plan.is_pure_app
+    ? `An app with no program of its own: entry ${clean(plan.entry)} for ${clean(d.module)}, at its derived app ID ${clean(plan.program)}`
+    : `An entry for program ${clean(plan.program)}: ${clean(plan.entry)}`);
+  if (plan.descriptor_ref) lines.push(`Descriptor (lezreg-app/1): CID ${clean(plan.descriptor_ref.cid)}, sha256 ${clean(plan.descriptor_ref.sha256)}, ${plan.descriptor_ref.size} bytes`);
+  lines.push("This approval signs the registry entry only. Basecamp does not upload the descriptor or the stub site to Logos Storage yet: until they are there, apps show the entry's own fields.");
+  if (plan.metadata_author_snippet) lines.push(`Add to the repository's metadata.json: ${clean(plan.metadata_author_snippet)}`);
+  for (const w of list(plan.warnings)) lines.push(`Note: ${clean(w)}`);
+  return lines;
+}
+
+/** A stub preview's one-line summary and its text lines (shown as text, never rendered). */
+export function stubSummary(stub) {
+  if (!stub) return "";
+  const status = stub.status === "held_in_trust" ? "held in trust" : clean(stub.status);
+  return `lns://${clean(stub.lns_name)}: ${stub.bytes} bytes, sha256 ${clean(String(stub.sha256 || "").slice(0, 16))}…, ${status}, no scripts`;
+}
+export function stubLines(stub, max) {
+  if (!stub || !stub.html) return [];
+  const all = String(stub.html).split("\n").map((l) => clean(l)).filter((l) => l.trim() !== "");
+  const n = max || 40;
+  return all.length > n ? all.slice(0, n).concat([`… ${all.length - n} more lines`]) : all;
+}
+
+/** Lines for a check_claim answer's held-in-trust part. */
+export function claimLines(v) {
+  const t = v && v.trust_claim;
+  if (!t) return [];
+  const lines = [`lns://${clean(t.lns_name)} is held in trust by ${clean(t.holder)} for ${clean(t.repo)}.`];
+  const c = t.checks || {};
+  lines.push(`Trust record ${c.trust_record ? "matches" : "does not match"}; metadata.json ${c.metadata ? "names it" : "does not name it yet"}; release ${c.release ? "ok" : "not ok"}${c.claim_proof === null || c.claim_proof === undefined ? "" : c.claim_proof ? "; claim file ok" : "; claim file not ok"}.`);
+  for (const r of list(t.failure_reasons)) lines.push(`Still needed: ${clean(r)}`);
+  if (t.claim_ready) {
+    lines.push("Ready: the directory account moves the name to you with these steps (it signs them, not you):");
+    for (const s of list(t.transfer_steps)) lines.push(`  ${clean(s)}`);
+  }
+  return lines;
+}

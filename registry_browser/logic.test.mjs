@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 // Checks the browser's own logic (qml/logic.mjs, which qml/Main.qml imports) without a QML
 // engine. Run with: node registry_browser/logic.test.mjs
-import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText } from "./qml/logic.mjs";
+import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
+  FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
+  parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines } from "./qml/logic.mjs";
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -80,6 +82,87 @@ check("jobText cleans", jobText({ what: "Freeze\u2028x", state: "failed", error:
 // A QML model hands arrays over as array-likes (not Array.isArray): still shown as lists.
 const arrayLike = { 0: "defi", 1: "token", length: 2 };
 check("tags from a QML model show as a list", changeLines({ what: "RegisterDeployer", entry: P, signers: { 0: P, length: 1 }, sequencer: "s", summary: { values: { tags: arrayLike } } }).filter((l) => l === "tags: defi, token" || l === `Signed by ${P} with your lezreg wallet`).length, 2);
+// ── The one list (apps and programs, no split) ──
+const APP_ID = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+const uApp = { address: "EntryAddr1111111111111111111111111111111111", seq: 7, kind: { third_party: { publisher: Q } },
+  entry: { name: "bosphorus_ui", version: "unreleased", program: APP_ID, author: Q, author_label: "lns:bosphorus", description: "A lending app", tags: ["app", "in-trust"], frozen: false },
+  header: null, freshness: { status: "no-program" }, program_status: "pure-app", is_pure_app: true, has_program: false, title: "Bosphorus", module: "bosphorus_ui",
+  version: "0.2.0", lns_name: "bosphorus", is_installable: true, is_in_trust: true, is_delisted: false, is_backed: true, is_verified: false,
+  descriptor: { format: "lezreg-app/1", module: "bosphorus_ui", title: "Bosphorus", repo: "https://github.com/merkle-groot/bosphorus", lns_name: "bosphorus", needs: ["bosphorus"],
+    release: { version: "0.2.0", files: [{ file: "bosphorus_ui-0.2.0.lgx", sha256: "46".repeat(32), root: "b5".repeat(32) }] }, trust: { in_trust: true, holder: "Directory Trust Account", claim_repo: "https://github.com/merkle-groot/bosphorus" } },
+  verdict: { status: "held_in_trust", is_verified: false, reason: "Community listing", failed_check: "lns_held_in_trust", failed_leg: "leg1_lns",
+    leg1_lns: { status: "failed", check: "lns_held_in_trust", reason: "held" }, leg2_metadata: { status: "not_checked" }, leg3_release: { status: "not_checked" } },
+  alternatives_count: 1, alternatives: [{ address: "x", seq: 3 }] };
+const uProg = { address: P, seq: 1, kind: "deployer", entry: { name: "token", version: "1.0", program: P, author: P, author_label: "", description: "", tags: ["defi"], frozen: true },
+  header: { image_id: "aa" }, freshness: { status: "fresh" }, program_status: "fresh", is_pure_app: false, has_program: true, title: "token", module: "token", version: "1.0",
+  lns_name: null, is_installable: false, is_in_trust: false, is_delisted: false, is_backed: true, is_verified: false, descriptor: null, verdict: null, alternatives_count: 0, alternatives: [] };
+const legacy = { address: P, seq: 4, kind: "deployer", link: { program: P, name: "token", seq: 4 }, entry: { name: "token", version: "2", program: P, author: P, tags: [] } };
+check("filters: the five pills, one list", FILTERS.map((f) => f.label), ["All", "Verified", "Has program", "Installable", "Mine"]);
+check("accountText strips Public/ and refuses junk", [accountText("Public/" + P), accountText(" " + Q + " "), accountText("0OIl"), accountText(null)], [P, Q, "", ""]);
+check("listOptions all", listOptions("all", "", ""), { ok: true, options: { filter: "all", limit: 25, check_lns: true } });
+check("listOptions mine needs an account", listOptions("mine", "", "").ok, false);
+check("listOptions mine with account and cursor", listOptions("mine", "Cur", P).options, { filter: "mine", limit: 25, check_lns: true, after: "Cur", mine_account: P });
+check("listOptions unknown filter falls back to all", listOptions("programs", "", "").options.filter, "all");
+const ua = unified(uApp), up = unified(uProg), ul = unified(legacy);
+check("unified app", [ua.isPureApp, ua.hasProgram, ua.title, ua.module, ua.version, ua.lnsName, ua.kind, ua.alternatives.length, ua.legacy], [true, false, "Bosphorus", "bosphorus_ui", "0.2.0", "bosphorus", "community", 1, false]);
+check("unified program", [up.isPureApp, up.hasProgram, up.programStatus, up.frozen, up.kind], [false, true, "fresh", true, "deployer"]);
+check("unified reads an old list_entries item (has link, no unified fields)", [ul.legacy, ul.program, ul.module, ul.title, ul.version, ul.hasProgram, ul.isPureApp, ul.seq], [true, P, "token", "token", "2", true, false, "4"]);
+check("unified with only a link (entry unreadable)", [unified({ address: P, seq: 2, link: { program: P, name: "gone" } }).module, unified(null).program], ["gone", ""]);
+check("row pills: app shows its verdict, no Deployer/Community", rowPills(ua).map((p) => p.text), ["Held in trust", "+1 listing"]);
+check("row pills: program shows kind and code status", rowPills(up).map((p) => p.text), ["Deployer", "Fresh", "frozen"]);
+check("row pills: an app with a program shows both", rowPills(unified(Object.assign({}, uProg, { verdict: { status: "mismatch" } }))).map((p) => p.text), ["Mismatch !", "Deployer", "Fresh", "frozen"]);
+check("row pills: legacy program", rowPills(ul).map((p) => p.text), ["Deployer"]);
+check("row subtitle", [rowSubtitle(ua), rowSubtitle(up)], ["lns://bosphorus  ·  app (no program)  ·  #7", "program 6YWH…VayN  ·  #1"]);
+check("verdict badges", ["verified", "verified_digest", "held_in_trust", "listed", "mismatch", "unchecked", undefined].map((s) => verdictBadge(s).text),
+  ["Verified ✓", "Verified (digest)", "Held in trust", "Listed", "Mismatch !", "Listed (unchecked)", "Listed"]);
+check("legRows marks the failed check", legRows(uApp.verdict).map((l) => [l.state, l.failed]), [["failed", true], ["not_checked", false], ["not_checked", false]]);
+check("legRows words", legRows(uApp.verdict)[0].text, "Its LNS name is held in trust for the developer to claim; it has no app record. (held)");
+const leg2 = { status: "listed", failed_leg: "leg2_metadata", failed_check: "metadata_missing", leg1_lns: { status: "passed" }, leg2_metadata: { status: "failed", check: "metadata_missing", reason: "" }, leg3_release: { status: "not_checked" } };
+check("metadata_missing is 'not checked here', not the developer's fault", legRows(leg2)[1].text.startsWith("Not checked here"), true);
+check("failedLine names the leg", failedLine(leg2).startsWith("Decided by check 2. Repository metadata.json:"), true);
+check("failedLine empty when verified", failedLine({ is_verified: true }), "");
+check("unchecked leg", legRows({ leg1_lns: { status: "unchecked", reason: "rate‮limited" } })[0].text, "Could not be checked: ratelimited");
+check("unknown check code is still shown", checkText("new_check"), "Check new_check failed.");
+check("search matches title, LNS name, tags, description", [matchesQuery(ua, "bosph lending"), matchesQuery(ua, "lns bosphorus"), matchesQuery(up, "defi"), matchesQuery(up, "nft"), matchesQuery(ul, "")], [true, true, true, false, true]);
+const drows = descriptorRows(uApp.descriptor);
+check("descriptor rows", drows.map((r) => r.key), ["Title", "Repository", "LNS name", "Needs", "Release", "File", "Trust"]);
+check("descriptor rows: no release says so", descriptorRows({ title: "B", release: null }).map((r) => r.value), ["B", "none yet"]);
+check("descriptor values are cleaned", descriptorRows({ title: "Bad‮itle x" })[0].value, "Baditle⏎x");
+// + Add
+check("parseRepoUrl github", parseRepoUrl(" https://github.com/merkle-groot/bosphorus.git/ "), { ok: true, url: "https://github.com/merkle-groot/bosphorus", owner: "merkle-groot", repo: "bosphorus", error: "" });
+check("parseRepoUrl refuses http, credentials, local, private, bare github", ["http://github.com/a/b", "https://u:p@github.com/a/b", "https://localhost/a", "https://192.168.1.9/a", "https://10.0.0.1/x", "https://github.com/a", "nonsense"].map((u) => parseRepoUrl(u).ok), [false, false, false, false, false, false, false]);
+check("parseRepoUrl other host", parseRepoUrl("https://offlinezcash.com/").url, "https://offlinezcash.com");
+check("suggestModule", [suggestModule("https://github.com/roxanneen/Manifesto-app"), suggestModule("https://github.com/a/dhun-commons"), suggestModule("bad")], ["manifesto-app", "dhun-commons", ""]);
+check("isModuleName", ["bosphorus_ui", "a", "_x", "A", "x".repeat(29)].map(isModuleName), [true, true, false, false, false]);
+check("lnsNameText", ["lns://Alice", "lns:bob", "bosphorus", "-x", "a b"].map(lnsNameText), ["alice", "bob", "bosphorus", "", ""]);
+const ns = (check, extra) => nameStatus(Object.assign({ failed_check: check, leg1_lns: { status: "failed", check: check } }, extra || {}), "bosphorus", "bosphorus_ui");
+check("name status states", [ns("lns_not_registered").state, ns("lns_not_published").state, ns("lns_held_in_trust", { trust_claim: { repo: "https://github.com/merkle-groot/bosphorus" } }).state, ns("invalid_lns_name").state, ns("lns_ambiguous").state,
+  nameStatus({ leg1_lns: { status: "passed" } }, "bosphorus", "bosphorus_ui").state], ["available", "taken", "held", "invalid", "problem", "publishes"]);
+check("name usable only when it exists and isn't held in trust", [ns("lns_not_registered").usable, ns("lns_not_published").usable, ns("lns_held_in_trust").usable, nameStatus({ leg1_lns: { status: "passed" } }, "b", "m").usable], [false, true, false, true]);
+check("held in trust names the repo", ns("lns_held_in_trust", { trust_claim: { repo: "https://github.com/merkle-groot/bosphorus" } }).text.includes("held in trust for https://github.com/merkle-groot/bosphorus"), true);
+const form = { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: "Public/" + Q, lnsName: "lns://bosphorus", useName: true, program: "", lgxPath: "", allowRemote: true };
+check("addInput: program-less app, never in trust", addInput(form), { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "bosphorus", publish_stub: true, allow_remote: true });
+check("addInput: no name, an lgx, community entry for a program", addInput(Object.assign({}, form, { useName: false, program: P, lgxPath: " /tmp/x.lgx ", allowRemote: false })),
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, publish_stub: false, program: P, third_party: true, lgx_paths: ["/tmp/x.lgx"] });
+check("addInput: deployer entry signs as author", addInput(Object.assign({}, form, { useName: false, program: P, deployer: true, allowRemote: false })),
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publish_stub: false, program: P, third_party: false, author: Q });
+check("addInput has no in_trust even if asked", "in_trust" in addInput(Object.assign({}, form, { in_trust: true, inTrust: true })), false);
+check("addProblem", [addProblem(form), addProblem(Object.assign({}, form, { module: "" })) !== "", addProblem(Object.assign({}, form, { publisher: "" })) !== "", addProblem(Object.assign({}, form, { program: "zz" })) !== "", addProblem(Object.assign({}, form, { lnsName: "" })) !== ""], ["", true, true, true, true]);
+const plan = { is_pure_app: true, entry: "E1", program: APP_ID, descriptor: { module: "bosphorus_ui" }, descriptor_ref: { cid: "zb2rh", sha256: "ab".repeat(32), size: 812 }, metadata_author_snippet: "\"author\": \"lns:bosphorus\"", warnings: ["no release fake line"] };
+const pl = planLines(plan);
+check("plan lines: derived app id, descriptor, the upload gap, the snippet", [pl[0].includes(`derived app ID ${APP_ID}`), pl[1].includes("812 bytes"), pl[2].startsWith("This approval signs the registry entry only"), pl[3].includes("lns:bosphorus")], [true, true, true, true]);
+check("plan warnings can't add lines", pl[4], "Note: no release⏎fake line");
+const stub = { lns_name: "bosphorus", status: "held_in_trust", bytes: 4810, sha256: "cd".repeat(32), html: "<!doctype html>\n<p>Bos‮phorus</p>\n\n<a href=\"x\">App</a>" };
+check("stub summary", stubSummary(stub), `lns://bosphorus: 4810 bytes, sha256 ${"cd".repeat(8)}…, held in trust, no scripts`);
+check("stub lines are text, cleaned, capped", [stubLines(stub), stubLines({ html: "a\nb\nc" }, 2)], [["<!doctype html>", "<p>Bosphorus</p>", "<a href=\"x\">App</a>"], ["a", "b", "… 1 more lines"]]);
+const claim = { trust_claim: { lns_name: "bosphorus", holder: "Directory Trust Account", repo: "https://github.com/merkle-groot/bosphorus", claim_ready: true,
+  checks: { trust_record: true, metadata: true, claim_proof: null, release: true }, failure_reasons: [], transfer_steps: ["names transfer bosphorus --to D", "names delete-text bosphorus trust"] } };
+check("claim lines: steps for the directory account", claimLines(claim).slice(-3), ["Ready: the directory account moves the name to you with these steps (it signs them, not you):", "  names transfer bosphorus --to D", "  names delete-text bosphorus trust"]);
+check("claim lines: none without a trust claim", claimLines({ trust_claim: null }), []);
+// QML has no BigInt: the .mjs must not use it (a 0n literal kills the whole app).
+const logicSrc = readFileSync(new URL("qml/logic.mjs", import.meta.url), "utf8");
+check("logic.mjs uses no BigInt, no 0n literal, no ?. or ??", /BigInt|\b\d+n\b|\?\.|\?\?/.test(logicSrc), false);
+
 // Every Text in the QML shows plain text: no markup from the chain renders as a fake mark,
 // a link or a fetched image (M6 review C). A Text without it fails here.
 for (const f of ["qml/Main.qml", "qml/RegistryLabel.qml"]) {
