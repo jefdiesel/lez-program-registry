@@ -130,8 +130,10 @@ Item {
             total = v.total || 0
             loading = false
         }, function(e, code) {
-            // An older program_registry has no list_unified: show the plain list, as before.
-            if (code === "no_module" || code === "timeout" || /unknown method|no such method|not found/i.test(e)) {
+            // An older program_registry has no list_unified: show the plain list, as before. A
+            // timeout is not that (the list reads LNS names and descriptors and can be slow): it is
+            // shown as a problem, and Retry asks again.
+            if (code === "no_module" || /unknown method|no such method|method .*not found|not a method/i.test(e)) {
                 unifiedOk = false
                 notice = "This program_registry module is older than the one list of apps and programs: showing the plain list. Update it from the catalog for apps and their checks."
                 loadLegacy(more)
@@ -672,6 +674,7 @@ Item {
                         color: root.dim; font.family: root.sans; font.pixelSize: root.px(13)
                     }
                     Action { visible: root.next !== "" && (root.unifiedOk || root.query === ""); label: "More"; onPressed: root.loadList(true) }
+                    Action { visible: !root.loading && root.problem !== ""; label: "Retry"; onPressed: root.loadList(false) }
                 }
             }
 
