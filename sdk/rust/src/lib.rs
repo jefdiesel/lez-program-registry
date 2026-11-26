@@ -27,6 +27,10 @@
 //! # Ok::<(), lezreg_sdk::Error>(())
 //! ```
 
+pub mod app_autofill;
+pub mod app_descriptor;
+pub mod app_stub;
+pub mod app_verify;
 pub mod apps;
 pub mod cid;
 pub mod error;
@@ -42,6 +46,7 @@ pub mod read;
 pub mod rpc;
 pub mod storage;
 pub mod text;
+pub mod unified;
 #[cfg(feature = "tx")]
 pub mod tx;
 #[cfg(feature = "tx")]
@@ -49,6 +54,18 @@ pub mod verify;
 
 use std::path::PathBuf;
 
+pub use app_autofill::{AutofillDraft, EntryDraft, RepoInspectInput, autofill_app};
+pub use app_descriptor::{
+    AppDescriptor, DESCRIPTOR_FORMAT, DescriptorRelease, DescriptorReleaseFile, DescriptorTrust,
+    MAX_DESCRIPTOR_BYTES, PreparedDescriptor, app_id, app_id_unchecked, is_app_id,
+    no_commit_source, no_program_build,
+};
+pub use app_stub::{MAX_STUB_HTML_BYTES, StubInput, StubStatus, generate_stub_html};
+pub use app_verify::{
+    AppVerdict, CheckLeg, FailedCheck, LegOutcome, LnsAppState, ObservedReleaseFile,
+    ReleaseCheckInput, ReleaseFileEvidence, RepoMetadata, RepoMetadataInput, TrustRecord,
+    VerificationResult, VerifyAppInput, verify_app_entry,
+};
 pub use error::{Error, Result};
 pub use idl::{FetchConfig, IdlStatus, Peer, Unavailable};
 pub use idl_format::{IdlCall, IdlFormat, IdlInfo};
@@ -58,6 +75,10 @@ pub use read::{
 };
 pub use rpc::{AccountStates, HttpRpc, MockRpc, Rpc};
 pub use storage::StorageClient;
+pub use unified::{
+    ProgramStatus, ResolveOptions, UnifiedEntry, UnifiedFilter, filter_unified_list,
+    resolve_unified_list,
+};
 
 /// The image id of the registry program this repository builds reproducibly
 /// (`artifacts/lez_program_registry.imageid`; `tests/registry_image.rs` keeps them equal): the

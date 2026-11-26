@@ -1,0 +1,433 @@
+//! Deterministic zero-JS static stub HTML generator for `lns://<name>` (PLAN-APP-REGISTRY-v2 §6).
+//!
+//! Produces a self-contained ~4–6 KB HTML5 page (hard cap 16 KB) with inline CSS only, strict
+//! Content-Security-Policy, zero JavaScript, zero external requests, strict HTML entity escaping,
+//! an explicit **App** link back to the deterministic registry entry address, and a prominent
+//! Held-in-Trust banner when listed in trust for a developer.
+
+use lezreg_types::AccountId;
+
+use crate::{
+    app_descriptor::{AppDescriptor, clean_inline_text, is_iso_date, is_safe_https_url},
+    error::{Error, Result},
+    lns,
+};
+
+/// Hard uncompressed byte limit for a generated stub page.
+pub const MAX_STUB_HTML_BYTES: usize = 16 * 1024;
+/// Target uncompressed byte range for typical apps (4–6 KB).
+pub const TARGET_STUB_MIN_BYTES: usize = 4 * 1024;
+pub const TARGET_STUB_MAX_BYTES: usize = 8 * 1024;
+
+/// Honest dated status badge displayed in the stub header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StubStatus {
+    Verified,
+    ListedHeldInTrust,
+    Listed,
+}
+
+/// Inputs to [`generate_stub_html`].
+#[derive(Debug, Clone)]
+pub struct StubInput<'a> {
+    pub descriptor: &'a AppDescriptor,
+    pub entry_address: &'a AccountId,
+    pub lns_name: &'a str,
+    pub status: StubStatus,
+    /// ISO date `YYYY-MM-DD`.
+    pub date: &'a str,
+    /// Optional override for the trustee/steward label in the Held-in-Trust banner.
+    pub trust_holder: Option<&'a str>,
+}
+
+/// Cleans unsafe/control/bidi characters and applies strict HTML entity escaping.
+#[must_use]
+pub fn escape_html(raw: &str) -> String {
+    let cleaned = clean_inline_text(raw);
+    let mut out = String::with_capacity(cleaned.len() + 16);
+    for c in cleaned.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Validates and formats a safe `https://` anchor; if invalid, returns escaped plain text.
+fn safe_https_link(url: &str, label: &str) -> String {
+    let esc_label = escape_html(label);
+    if is_safe_https_url(url) {
+        let esc_url = escape_html(url);
+        format!(r#"<a href="{esc_url}" rel="noopener noreferrer">{esc_label}</a>"#)
+    } else {
+        esc_label
+    }
+}
+
+const STUB_CSS: &str = concat!(
+    ":root{color-scheme:light dark;--bg:#f8f9fb;--fg:#151922;--m:#556070;--c:#fff;--b:#d8dee9;--a:#1d4ed8;--ok:#15803d;--okb:#dcfce7;--w:#92400e;--wb:#fef3c7;--cd:#f1f5f9}",
+    "@media(prefers-color-scheme:dark){:root{--bg:#0f131a;--fg:#e6ebf5;--m:#9aa5b8;--c:#171d27;--b:#283141;--a:#60a5fa;--ok:#4ade80;--okb:#132a1c;--w:#fbbf24;--wb:#2d210b;--cd:#1e2633}}",
+    "*{box-sizing:border-box}body{margin:0;padding:18px 14px 32px;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}",
+    "main{max-width:760px;margin:0 auto}header,section,aside,footer{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:14px 16px;margin:0 0 12px}",
+    ".trust{background:var(--wb);border-color:var(--w)}.trust strong{color:var(--w)}h1{margin:0 0 6px;font-size:1.45rem}h2{margin:0 0 8px;font-size:1.05rem}",
+    ".meta,.app-link{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.meta{margin:6px 0 10px;font-size:.9rem;color:var(--m)}",
+    ".app-link{padding:9px 11px;border-radius:8px;background:var(--cd);border:1px solid var(--b)}",
+    ".badge{padding:2px 9px;border-radius:999px;font-size:.82rem;font-weight:600;border:1px solid var(--b)}",
+    ".b-ok{background:var(--okb);color:var(--ok);border-color:var(--ok)}.b-trust{background:var(--wb);color:var(--w);border-color:var(--w)}.b-list{background:var(--cd);color:var(--m)}",
+    ".btn{padding:4px 10px;border-radius:6px;background:var(--a);color:#fff;text-decoration:none;font-weight:600;font-size:.88rem}",
+    ".btn-s{background:0 0;color:var(--a);border:1px solid var(--a)}a{color:var(--a);word-break:break-word}",
+    "code,pre{font:13px/1.4 ui-monospace,monospace;background:var(--cd);border-radius:4px}code{padding:1px 4px;word-break:break-all}",
+    "pre{padding:9px 11px;overflow-x:auto;margin:6px 0;border:1px solid var(--b)}dl{display:grid;grid-template-columns:125px 1fr;gap:5px 10px;margin:0}",
+    "dt{color:var(--m);font-weight:600}dd{margin:0;word-break:break-word}table{width:100%;border-collapse:collapse;font-size:.84rem;margin-top:6px}",
+    "th,td{text-align:left;padding:6px;border-top:1px solid var(--b);vertical-align:top;word-break:break-all}th{color:var(--m);border-top:0}",
+    "ol{margin:6px 0 0;padding-left:20px}footer{font-size:.84rem;color:var(--m);text-align:center}"
+);
+
+/// Generates the deterministic static stub HTML5 page for `lns://<name>`.
+pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
+    input.descriptor.validate()?;
+    let lns_name = lns::parse_name(input.lns_name)
+        .map_err(|e| Error::Invalid(format!("stub lns_name: {e}")))?;
+    if !is_iso_date(input.date) {
+        return Err(Error::Invalid(format!(
+            "stub date must be YYYY-MM-DD (got \"{}\")",
+            crate::text::shown(input.date)
+        )));
+    }
+
+    let d = input.descriptor;
+    let entry_b58 = input.entry_address.to_base58();
+    let esc_title = escape_html(&d.title);
+    let esc_module = escape_html(&d.module);
+    let esc_name = escape_html(&lns_name);
+    let esc_date = escape_html(input.date);
+    let esc_entry = escape_html(&entry_b58);
+
+    let is_trust = input.status == StubStatus::ListedHeldInTrust
+        || d.trust.as_ref().is_some_and(|t| t.in_trust);
+
+    let (badge_class, badge_text) = match input.status {
+        StubStatus::Verified => ("b-ok", format!("Verified on {esc_date}")),
+        StubStatus::ListedHeldInTrust => (
+            "b-trust",
+            format!("Listed (held in trust) on {esc_date} &mdash; Basecamp re-checks live"),
+        ),
+        StubStatus::Listed => (
+            "b-list",
+            format!("Listed on {esc_date} &mdash; Basecamp re-checks live"),
+        ),
+    };
+
+    let mut html = String::with_capacity(5120);
+    html.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
+    html.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+    html.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">");
+    html.push_str("<meta name=\"referrer\" content=\"no-referrer\">");
+    html.push_str(&format!("<title>{esc_title} &middot; lns://{esc_name}</title>"));
+    html.push_str("<style>");
+    html.push_str(STUB_CSS);
+    html.push_str("</style></head><body><main>");
+
+    // 1. Held-in-Trust banner (shown only on held-in-trust listings)
+    if is_trust {
+        let holder = input
+            .trust_holder
+            .or_else(|| d.trust.as_ref().and_then(|t| t.holder.as_deref()))
+            .unwrap_or("the Directory Trust Account");
+        let esc_holder = escape_html(holder);
+        let claim_target = d
+            .trust
+            .as_ref()
+            .and_then(|t| t.claim_repo.as_deref())
+            .or(d.repo.as_deref())
+            .map(escape_html)
+            .unwrap_or_else(|| esc_module.clone());
+        html.push_str("<aside class=\"trust\" role=\"note\"><strong>Held in trust:</strong> ");
+        html.push_str(&format!(
+            "<code>lns://{esc_name}</code> is registered and held in trust by {esc_holder} for the developer of <code>{claim_target}</code>. "
+        ));
+        html.push_str("This is a community listing, <strong>not</strong> a developer vouch (no <code>app.");
+        html.push_str(&esc_module);
+        html.push_str("</code> record is set). Free transfer or instant release: <a href=\"#claim\">Claim or remove this name</a>.</aside>");
+    }
+
+    // 2. Header + deterministic App link to registry entry
+    html.push_str("<header>");
+    html.push_str(&format!("<h1>{esc_title}</h1>"));
+    html.push_str("<div class=\"meta\">");
+    html.push_str(&format!("<span>Module: <code>{esc_module}</code></span>"));
+    html.push_str(&format!("<span>Name: <code>lns://{esc_name}</code></span>"));
+    html.push_str(&format!("<span class=\"badge {badge_class}\">{badge_text}</span>"));
+    html.push_str("</div>");
+    html.push_str("<div class=\"app-link\">");
+    html.push_str(&format!(
+        "<a class=\"btn\" href=\"/apps#{esc_entry}\">App</a>"
+    ));
+    html.push_str(&format!(
+        "<a class=\"btn btn-s\" href=\"basecamp://registry/entry/{esc_entry}\">Open in Basecamp</a>"
+    ));
+    html.push_str(&format!(
+        "<span>Entry: <code>{esc_entry}</code> &middot; <code>lezreg show {esc_entry}</code></span>"
+    ));
+    html.push_str("</div></header>");
+
+    // 3. About
+    html.push_str("<section id=\"about\"><h2>About</h2>");
+    if !d.description.is_empty() {
+        html.push_str(&format!("<p>{}</p>", escape_html(&d.description)));
+    }
+    html.push_str("<dl>");
+    if let Some(dev) = &d.developer {
+        html.push_str(&format!("<dt>Developer</dt><dd>{}</dd>", escape_html(dev)));
+    }
+    if let Some(p) = &d.platforms {
+        if !p.is_empty() {
+            html.push_str(&format!("<dt>Platforms</dt><dd>{}</dd>", escape_html(p)));
+        }
+    }
+    if !d.needs.is_empty() {
+        let joined = d
+            .needs
+            .iter()
+            .map(|n| format!("<code>{}</code>", escape_html(n)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        html.push_str(&format!("<dt>Dependencies</dt><dd>{joined}</dd>"));
+    }
+    if !d.programs.is_empty() {
+        let progs = d
+            .programs
+            .iter()
+            .map(|p| format!("<code>{}</code>", escape_html(&p.to_base58())))
+            .collect::<Vec<_>>()
+            .join(", ");
+        html.push_str(&format!("<dt>LEZ programs</dt><dd>{progs}</dd>"));
+    }
+    if let Some(note) = &d.note {
+        if !note.is_empty() {
+            html.push_str(&format!("<dt>Notes</dt><dd>{}</dd>", escape_html(note)));
+        }
+    }
+    html.push_str("</dl></section>");
+
+    // 4. Source & Catalog
+    html.push_str("<section id=\"source\"><h2>Source &amp; Catalog</h2><dl>");
+    if let Some(repo) = &d.repo {
+        html.push_str(&format!(
+            "<dt>Repository</dt><dd>{}</dd>",
+            safe_https_link(repo, repo)
+        ));
+    } else {
+        html.push_str("<dt>Repository</dt><dd>Not specified</dd>");
+    }
+    if let Some(cat) = &d.catalog {
+        html.push_str(&format!(
+            "<dt>Basecamp catalog</dt><dd>{}</dd>",
+            safe_https_link(cat, cat)
+        ));
+    }
+    html.push_str("</dl></section>");
+
+    // 5. Release & Verification Hashes
+    html.push_str("<section id=\"release\"><h2>Release &amp; Verification Hashes</h2>");
+    if let Some(rel) = &d.release {
+        let esc_ver = escape_html(&rel.version);
+        html.push_str(&format!("<p>Version <code>{esc_ver}</code>"));
+        if let Some(page) = &rel.page {
+            html.push_str(&format!(" &middot; {}", safe_https_link(page, "Release page")));
+        }
+        html.push_str("</p><table><thead><tr><th>File</th><th>SHA-256 &amp; Merkle Root</th></tr></thead><tbody>");
+        for f in &rel.files {
+            let esc_file = escape_html(&f.file);
+            let sha = hex::encode(f.sha256);
+            let root = hex::encode(f.root);
+            html.push_str(&format!(
+                "<tr><td><code>{esc_file}</code></td><td>sha256: <code>{sha}</code><br>root: <code>{root}</code>"
+            ));
+            if let Some(m) = f.manifest {
+                html.push_str(&format!("<br>manifest: <code>{}</code>", hex::encode(m)));
+            }
+            if let Some(c) = &f.cid {
+                html.push_str(&format!("<br>cid: <code>{}</code>", escape_html(c)));
+            }
+            html.push_str("</td></tr>");
+        }
+        html.push_str("</tbody></table>");
+    } else {
+        html.push_str("<p><strong>No release yet &mdash; build from source.</strong> No packaged <code>.lgx</code> files are published for this listing yet; follow the repository instructions to build locally.</p>");
+    }
+    html.push_str("</section>");
+
+    // 6. Install & Claim Steps
+    html.push_str("<section id=\"install\"><h2>Install &amp; Verify</h2>");
+    html.push_str("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
+    if d.release.is_some() {
+        html.push_str(&format!(
+            "<pre>lezreg show {esc_entry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get {esc_name} {esc_module} -o {esc_module}.lgx</pre>"
+        ));
+    } else {
+        html.push_str(&format!(
+            "<pre>lezreg show {esc_entry}\n# Build from source in the repository above once cloned</pre>"
+        ));
+    }
+    html.push_str("</section>");
+
+    if is_trust {
+        html.push_str("<section id=\"claim\"><h2>Claim or Remove This Name</h2>");
+        html.push_str("<ol>");
+        html.push_str(&format!(
+            "<li>Add <code>\"author\": \"lns:{esc_name}\"</code> to <code>metadata.json</code> on your repository's default branch.</li>"
+        ));
+        html.push_str(&format!(
+            "<li>Commit <code>.well-known/lns-claim.txt</code> containing <code>transfer lns:{esc_name} to &lt;YourAccountId&gt;</code> so transfer binds strictly to repository control.</li>"
+        ));
+        html.push_str("<li>The trustee verifies against repository <code>HEAD</code> and transfers the name for free (or releases the name and marks this listing retired on request).</li>");
+        html.push_str("</ol></section>");
+    }
+
+    // 7. Footer
+    html.push_str(&format!(
+        "<footer>Auto-generated stub for <code>lns://{esc_name}</code>. The name holder can replace this page with a custom site in one publish.</footer>"
+    ));
+    html.push_str("</main></body></html>");
+
+    if html.len() > MAX_STUB_HTML_BYTES {
+        return Err(Error::Invalid(format!(
+            "generated stub HTML is {} bytes; hard cap is {MAX_STUB_HTML_BYTES}",
+            html.len()
+        )));
+    }
+    Ok(html)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_descriptor::{DescriptorRelease, DescriptorReleaseFile, DescriptorTrust};
+
+    fn bosphorus_desc() -> AppDescriptor {
+        AppDescriptor {
+            module: "bosphorus_ui".into(),
+            title: "Bosphorus".into(),
+            description: "A wallet and lending app: move funds from a public account into a private one, then lend, or borrow against collateral in isolated markets.".into(),
+            developer: Some("merkle-groot".into()),
+            repo: Some("https://github.com/merkle-groot/bosphorus".into()),
+            lns_name: Some("bosphorus".into()),
+            catalog: None,
+            platforms: Some("macOS (Apple chip); proving uses the graphics card (Metal)".into()),
+            needs: vec!["bosphorus (the core module, in the same release)".into()],
+            programs: Vec::new(),
+            release: Some(DescriptorRelease {
+                version: "0.2.0".into(),
+                page: Some("https://github.com/merkle-groot/bosphorus/releases/tag/basecamp-v0.2.0".into()),
+                files: vec![
+                    DescriptorReleaseFile {
+                        file: "bosphorus-0.2.0.lgx".into(),
+                        module: Some("bosphorus".into()),
+                        sha256: [0x40; 32],
+                        root: [0xe8; 32],
+                        manifest: None,
+                        cid: None,
+                    },
+                    DescriptorReleaseFile {
+                        file: "bosphorus_ui-0.2.0.lgx".into(),
+                        module: Some("bosphorus_ui".into()),
+                        sha256: [0x46; 32],
+                        root: [0xb5; 32],
+                        manifest: None,
+                        cid: None,
+                    },
+                ],
+            }),
+            note: Some("Marked a pre-release by its developer. The repository has no licence file.".into()),
+            listed: Some("2026-11-26".into()),
+            trust: Some(DescriptorTrust {
+                in_trust: true,
+                holder: Some("Directory Trust Account".into()),
+                claim_repo: Some("https://github.com/merkle-groot/bosphorus".into()),
+            }),
+        }
+    }
+
+    #[test]
+    fn generates_4_to_6kb_static_stub_with_required_links_and_no_scripts() {
+        let desc = bosphorus_desc();
+        let entry = AccountId([7; 32]);
+        let html = generate_stub_html(&StubInput {
+            descriptor: &desc,
+            entry_address: &entry,
+            lns_name: "bosphorus",
+            status: StubStatus::ListedHeldInTrust,
+            date: "2026-11-26",
+            trust_holder: None,
+        })
+        .unwrap();
+
+        assert!(
+            html.len() >= TARGET_STUB_MIN_BYTES && html.len() <= TARGET_STUB_MAX_BYTES,
+            "expected 4-8 KB stub HTML, got {} bytes",
+            html.len()
+        );
+        let lower = html.to_ascii_lowercase();
+        assert!(!lower.contains("<script"), "no scripts allowed");
+        assert!(!lower.contains("javascript:"), "no javascript: URLs");
+        assert!(!lower.contains("<img"), "no external image requests");
+        assert!(!lower.contains("@import"), "no CSS @import");
+        assert!(html.contains("default-src 'none'"), "strict CSP present");
+        let b58 = entry.to_base58();
+        assert!(html.contains(&format!("href=\"/apps#{b58}\"")));
+        assert!(html.contains(&format!("href=\"basecamp://registry/entry/{b58}\"")));
+        assert!(html.contains("Held in trust:"));
+        assert!(html.contains("bosphorus_ui-0.2.0.lgx"));
+        assert!(html.contains("Auto-generated stub for <code>lns://bosphorus</code>."));
+
+        // Deterministic output
+        let html2 = generate_stub_html(&StubInput {
+            descriptor: &desc,
+            entry_address: &entry,
+            lns_name: "bosphorus",
+            status: StubStatus::ListedHeldInTrust,
+            date: "2026-11-26",
+            trust_holder: None,
+        })
+        .unwrap();
+        assert_eq!(html, html2);
+    }
+
+    #[test]
+    fn escapes_xss_payloads_and_omits_trust_banner_when_verified() {
+        let mut desc = bosphorus_desc();
+        desc.title = r#"<script>alert("xss")</script> & 'App'"#.into();
+        desc.description = "Safe <b>desc</b> with \"quotes\" & <img src=x onerror=alert(1)>".into();
+        desc.trust = None;
+        desc.release = None;
+
+        let entry = AccountId([8; 32]);
+        let html = generate_stub_html(&StubInput {
+            descriptor: &desc,
+            entry_address: &entry,
+            lns_name: "bosphorus",
+            status: StubStatus::Verified,
+            date: "2026-11-26",
+            trust_holder: None,
+        })
+        .unwrap();
+
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("<img "));
+        assert!(html.contains("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"));
+        assert!(html.contains("&#39;App&#39;"));
+        assert!(!html.contains("Held in trust:"));
+        assert!(html.contains("No release yet"));
+        assert!(
+            html.len() >= 3500 && html.len() <= TARGET_STUB_MAX_BYTES,
+            "minimal unreleased verified stub size: {} bytes",
+            html.len()
+        );
+    }
+}

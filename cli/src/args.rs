@@ -158,7 +158,7 @@ pub struct EntryArgs {
     pub image_id: Option<String>,
 }
 
-#[derive(clap::Args, Clone, Default)]
+#[derive(Debug, clap::Args, Clone, Default)]
 pub struct BuildArgs {
     /// Builder image digest (sha256 hex) of risczero/risc0-guest-builder.
     #[arg(long)]

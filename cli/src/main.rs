@@ -6,11 +6,14 @@
 //! `~/.lee/wallet`). Every write is simulated first, sent with gas = 1.5 × simulated cycles,
 //! and read back from the chain. No server of ours is ever on the path.
 
+mod add_cmd;
 mod app_cmd;
 mod args;
+mod claim_cmd;
 mod config;
 mod doctor;
 mod idl_codec_cmd;
+mod migrate_cmd;
 mod module_cmd;
 mod out;
 mod project;
@@ -18,6 +21,7 @@ mod publish;
 mod render;
 mod stats;
 mod storage_cmd;
+mod stub_cmd;
 mod verify_cmd;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -113,6 +117,19 @@ struct SearchOpts {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Add a program or program-less app to the unified registry: auto-fills from metadata.json
+    /// and release files, prints everything that will be signed, dry-run by default (--yes to send).
+    Add(add_cmd::AddArgs),
+    /// Check all three verification legs for a module (LNS name record, repo metadata.json author,
+    /// release .lgx hashes) and print the verdict; for held-in-trust names, prints the directory
+    /// account's transfer steps once the checks pass.
+    Claim(claim_cmd::ClaimArgs),
+    /// Write a module's deterministic zero-JS static stub site folder (`index.html`) ready for
+    /// `lns publish`.
+    Stub(stub_cmd::StubArgs),
+    /// Dry-run migration plan for moving hand-kept apps (`listed.json` or `listed-today.js`) into
+    /// the registry: entries, descriptors, stubs, and held-in-trust LNS names. Prints, never sends.
+    Migrate(migrate_cmd::MigrateArgs),
     /// Apps published under LNS names, verified by publisher (docs/APPS.md).
     App {
         #[command(subcommand)]
@@ -945,6 +962,13 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
     let lns = cli.lns.clone();
     match cli.command {
         Command::Wallet { .. } => unreachable!("handled in main"),
+        Command::Add(args) => add_cmd::run(out, &net, args).await?,
+        Command::Claim(args) => {
+            let lns = lns.or_else(|| net.lns.map(|l| l.to_base58()));
+            claim_cmd::run(out, args, net.rpc().ok(), reader(&net).ok(), lns.as_deref())?
+        }
+        Command::Stub(args) => stub_cmd::run(out, args, net.registry, reader(&net).ok())?,
+        Command::Migrate(args) => migrate_cmd::run(out, args, net.registry)?,
         Command::App { cmd } => {
             // --lns / LEZREG_LNS, else the network's LNS program (a network file's lns_registry).
             let lns = lns.or_else(|| net.lns.map(|l| l.to_base58()));
@@ -1563,6 +1587,22 @@ mod tests {
         assert!(p.is_err(), "--from-release conflicts with --elf");
         assert!(Cli::try_parse_from(["lezreg", "build", "--binary", "g"]).is_ok());
         assert!(Cli::try_parse_from(["lezreg", "init", "--detect", "--version", "1.0.0"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "lezreg",
+                "add",
+                "https://github.com/merkle-groot/bosphorus",
+                "--module",
+                "bosphorus_ui",
+                "--name",
+                "bosphorus",
+                "--publish-stub",
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["lezreg", "claim", "bosphorus_ui"]).is_ok());
+        assert!(Cli::try_parse_from(["lezreg", "stub", "bosphorus_ui", "--out", "/tmp/s"]).is_ok());
+        assert!(Cli::try_parse_from(["lezreg", "migrate", "--from", "listed.json"]).is_ok());
     }
 
     /// Review fix (conformance 6, robustness 9): the write guard parses the URL.

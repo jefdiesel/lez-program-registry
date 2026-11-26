@@ -15,6 +15,7 @@
 
 use std::path::PathBuf;
 
+mod app_ops;
 mod bridge;
 mod network_file;
 pub mod writes;
@@ -159,6 +160,35 @@ pub trait ProgramRegistryModule: Send + 'static {
 
     /// Refuses a waiting request; nothing is signed. Trusted callers only.
     fn deny_request(&mut self, request: String) -> String;
+
+    /// Unified list of apps (including program-less apps at `app_id(module)`) and programs,
+    /// deduplicated per PLAN-APP-REGISTRY-v2 §2.4 with `lezreg-app/1` descriptors and verdicts.
+    /// `options_json`: `{after?, limit?, filter? ("all"|"verified"|"has_program"|"installable"|"mine"),
+    /// mine_account?, include_delisted?, include_unbacked?, fetch_descriptors?, check_lns?}` (or `""`).
+    fn list_unified(&mut self, options_json: String) -> String;
+
+    /// Plan step of the unified `+ Add` flow (for program-less apps and real LEZ programs):
+    /// auto-fills from `metadata_json` / `lgx_paths` / `release` via the SDK, builds the
+    /// `lezreg-app/1` descriptor, stub preview, and `lezreg-change/1` transaction (`RegisterThirdParty`
+    /// at `T(app_id(module), publisher)` for program-less apps; `RegisterDeployer` or
+    /// `RegisterThirdParty` for real programs). Sends nothing: pass the answer (or its `change`)
+    /// to `confirm_add`.
+    fn plan_add(&mut self, input_json: String) -> String;
+
+    /// Confirm step of the unified `+ Add` flow: validates the exact plan/change returned by
+    /// `plan_add` (single-use `change_id`, same caller, unchanged, unexpired, same network) and
+    /// signs/sends it via the same caller-gated signer bridge as `submit`.
+    fn confirm_add(&mut self, plan_json: String) -> String;
+
+    /// Runs the three-way claim/verification check (Leg 1 LNS record, Leg 2 `metadata.json` author,
+    /// Leg 3 release `.lgx` hashes) and returns the honest verdict; for a name held in trust by
+    /// the directory account, also evaluates transfer readiness and returns the exact transfer steps.
+    fn check_claim(&mut self, input_json: String) -> String;
+
+    /// Generates the deterministic zero-JS static stub HTML page for `lns://<name>` (`<= 16 KB`),
+    /// embedding the deterministic registry entry link and Held-in-Trust banner when applicable.
+    /// Writing to `out_dir` is restricted to trusted callers (`code: "not_allowed"` otherwise).
+    fn generate_stub(&mut self, input_json: String) -> String;
 
     /// Called once the module is wired to the host.
     fn on_context_ready(&mut self, _ctx: &RustModuleContext) {}
@@ -724,6 +754,88 @@ impl ProgramRegistry {
         Ok(shown)
     }
 
+    /// Shared implementation for `submit` and `confirm_add`: validates the caller's exact
+    /// prepared change (single-use `change_id`, unchanged, unexpired, same network) and either
+    /// starts the CLI signer job (for trusted callers) or queues an approval request.
+    fn submit_change_value(&mut self, given: &Value) -> writes::Res<Value> {
+        match given.get("signer").and_then(Value::as_str).unwrap_or("cli") {
+            "cli" => {}
+            "lez_core" => return Err(writes::Failure::new("lez_core_unavailable", bridge::LEZ_CORE_BLOCKED)),
+            other => return Err(writes::Failure::input(format!("unknown signer '{other}': use \"cli\""))),
+        }
+        if given["format"] != writes::FORMAT {
+            return Err(writes::Failure::input("not a change: pass what a prepare_* or plan_add method returned"));
+        }
+        let caller = calling();
+        let change = take_prepared(given, &caller)?;
+        let reg = self.write_registry()?;
+        if change["registry"].as_str() != Some(reg.to_base58().as_str()) || change["sequencer"].as_str() != Some(self.sequencer.as_str()) {
+            return Err(writes::Failure::new("wrong_network", "this change was prepared for another registry or sequencer than the module is set to: prepare it again"));
+        }
+        let expires = change["expires_at"].as_u64().unwrap_or(0);
+        let at = now_ms();
+        if at >= expires {
+            return Err(writes::Failure::new("expired", "this change was prepared more than 10 minutes ago and the registry would refuse it: prepare it again"));
+        }
+        if !trusted(&caller) {
+            let from = caller_name(&caller);
+            let by = caller.identity();
+            let id = format!("req-{}", fresh_id()?);
+            let mut r = REQUESTS.lock().map_err(|_| writes::Failure::new("error", "request list unavailable"))?;
+            r.retain(|_, q| at < q.expires || (q.outcome.is_some() && at.saturating_sub(q.at) < 3_600_000));
+            if r.values().filter(|q| q.by == by && q.outcome.is_none()).count() >= 5 {
+                return Err(writes::Failure::new("too_many_requests", "this app already has 5 changes waiting for approval"));
+            }
+            r.insert(id.clone(), Request { from: from.clone(), by, at, expires, change, outcome: None });
+            return Ok(json!({"request": id, "state": "awaiting_approval", "from": from, "expires_at": expires,
+                             "note": "the person approves or refuses it in the Program Registry app before it expires"}));
+        }
+        self.start_job(&change, &caller.identity())
+    }
+
+    /// Formats a `plan_add` response from a built `AddPlanParts`, remembering the prepared change.
+    fn finish_add_plan(&self, parts: app_ops::AddPlanParts, input: &Value, now: u64) -> writes::Res<Value> {
+        let change = self.change(&parts.built, input, now, None)?;
+        let trust_json = parts.trust_record.as_ref().map(|t| {
+            json!({
+                "key": lezreg_sdk::app_verify::TRUST_KEY,
+                "value": t.to_value().unwrap_or_default(),
+                "module": t.module,
+                "repo": t.repo,
+                "entry": t.entry.to_base58(),
+                "holder": clean(&t.holder),
+            })
+        });
+        Ok(json!({
+            "change": change,
+            "is_pure_app": parts.is_pure_app,
+            "entry": parts.built.entry.to_base58(),
+            "program": parts.draft.entry.program.to_base58(),
+            "descriptor": parts.draft.descriptor.to_json_value(),
+            "descriptor_ref": {
+                "cid": lezreg_sdk::cid::to_string(&parts.draft.entry.idl.cid),
+                "sha256": hex::encode(parts.draft.entry.idl.sha256),
+                "size": parts.draft.entry.idl.size,
+                "filename": parts.draft.prepared.filename,
+            },
+            "suggested_lns_name": parts.draft.suggested_lns_name,
+            "metadata_author_snippet": parts.draft.metadata_author_snippet,
+            "trust_record": trust_json,
+            "stub_preview": parts.stub_preview,
+            "warnings": parts.draft.warnings,
+        }))
+    }
+
+    /// Pure offline helper for `plan_add` (used by tests to exercise `plan_add` -> `confirm_add`
+    /// without a live sequencer).
+    #[cfg(test)]
+    fn plan_add_offline(&self, input_json: &str, now: u64, live_image: Option<[u8; 32]>) -> writes::Res<Value> {
+        let input: Value = serde_json::from_str(input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+        let reg = self.write_registry()?;
+        let parts = app_ops::build_add_plan(&reg, &input, now, live_image)?;
+        self.finish_add_plan(parts, &input, now)
+    }
+
     /// Basecamp's data folder: the configured one, else where Basecamp keeps it.
     fn basecamp_data(&self) -> Option<PathBuf> {
         self.basecamp_data.clone().or_else(default_basecamp_data)
@@ -962,42 +1074,7 @@ impl ProgramRegistryModule for ProgramRegistry {
     fn submit(&mut self, change_json: String) -> String {
         reply_coded((|| {
             let given: Value = serde_json::from_str(&change_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
-            match given.get("signer").and_then(Value::as_str).unwrap_or("cli") {
-                "cli" => {}
-                "lez_core" => return Err(writes::Failure::new("lez_core_unavailable", bridge::LEZ_CORE_BLOCKED)),
-                other => return Err(writes::Failure::input(format!("unknown signer '{other}': use \"cli\""))),
-            }
-            if given["format"] != writes::FORMAT {
-                return Err(writes::Failure::input("not a change: pass what a prepare_* method returned"));
-            }
-            let caller = calling();
-            // Only what this app prepared, unchanged, once; and the module's own copy of it.
-            let change = take_prepared(&given, &caller)?;
-            // A change is only sent to the network this module is pointed at.
-            let reg = self.write_registry()?;
-            if change["registry"].as_str() != Some(reg.to_base58().as_str()) || change["sequencer"].as_str() != Some(self.sequencer.as_str()) {
-                return Err(writes::Failure::new("wrong_network", "this change was prepared for another registry or sequencer than the module is set to: prepare it again"));
-            }
-            let expires = change["expires_at"].as_u64().unwrap_or(0);
-            let at = now_ms();
-            if at >= expires {
-                return Err(writes::Failure::new("expired", "this change was prepared more than 10 minutes ago and the registry would refuse it: prepare it again"));
-            }
-            if !trusted(&caller) {
-                // Nothing is signed for an app the person has not trusted: it waits for them.
-                let from = caller_name(&caller);
-                let by = caller.identity();
-                let id = format!("req-{}", fresh_id()?);
-                let mut r = REQUESTS.lock().map_err(|_| writes::Failure::new("error", "request list unavailable"))?;
-                r.retain(|_, q| at < q.expires || (q.outcome.is_some() && at.saturating_sub(q.at) < 3_600_000));
-                if r.values().filter(|q| q.by == by && q.outcome.is_none()).count() >= 5 {
-                    return Err(writes::Failure::new("too_many_requests", "this app already has 5 changes waiting for approval"));
-                }
-                r.insert(id.clone(), Request { from: from.clone(), by, at, expires, change, outcome: None });
-                return Ok(json!({"request": id, "state": "awaiting_approval", "from": from, "expires_at": expires,
-                                 "note": "the person approves or refuses it in the Program Registry app before it expires"}));
-            }
-            self.start_job(&change, &caller.identity())
+            self.submit_change_value(&given)
         })())
     }
 
@@ -1077,6 +1154,191 @@ impl ProgramRegistryModule for ProgramRegistry {
             "cli_error": cli.as_ref().err().map(|f| f.message.clone()).or_else(|| version.and_then(Result::err).map(|f| f.message)),
             "lez_core": bridge::LEZ_CORE_BLOCKED,
         })))
+    }
+
+    fn list_unified(&mut self, options_json: String) -> String {
+        reply((|| {
+            let opts: Value = if options_json.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&options_json).map_err(|e| format!("options_json is not JSON: {e}"))?
+            };
+            let after = match opts.get("after").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(program_arg(s)?),
+                _ => None,
+            };
+            let limit = limit_arg(opts.get("limit").and_then(Value::as_i64).unwrap_or(50));
+            let (filter, filter_name) = app_ops::parse_filter(&opts)?;
+            let resolve_opts = app_ops::parse_resolve_options(&opts);
+            let fetch_descriptors = opts.get("fetch_descriptors").and_then(Value::as_bool).unwrap_or(true);
+            let check_lns = opts.get("check_lns").and_then(Value::as_bool).unwrap_or(false);
+            let reader = self.reader()?;
+            let storage_api = self.storage_api.clone();
+            let s = std::time::Duration::from_secs;
+            let cfg = FetchConfig {
+                storage_api: Some(storage_api),
+                backoff: Vec::new(),
+                timeouts: lezreg_sdk::storage::Timeouts { manifest: s(2), stream: s(3), dial: s(1) },
+                ..FetchConfig::default()
+            };
+            let now = now_ms();
+            let lns_prog = self.lns;
+            let seq = self.sequencer.clone();
+            let mut lns_reader = if check_lns {
+                lns_prog.map(|l| Names::new(HttpRpc::new(&seq), l))
+            } else {
+                None
+            };
+            app_ops::assemble_unified_list(
+                &reader,
+                after.as_ref(),
+                limit,
+                &filter,
+                filter_name,
+                &resolve_opts,
+                |entry| {
+                    if !fetch_descriptors {
+                        return None;
+                    }
+                    let fetched = idl::fetch_idl(&entry.idl, &cfg);
+                    fetched
+                        .idl()
+                        .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
+                },
+                |entry, desc| {
+                    let is_app = lezreg_sdk::is_app_id(&entry.program, &entry.name)
+                        || desc.is_some()
+                        || entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_APP);
+                    if !is_app {
+                        return None;
+                    }
+                    let claimed_name = desc
+                        .and_then(|d| d.lns_name.clone())
+                        .or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label).ok().flatten());
+                    let repo = desc
+                        .and_then(|d| d.repo.clone())
+                        .or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone()));
+                    let lns_state = if let Some(ref mut names) = lns_reader {
+                        match claimed_name.as_deref() {
+                            Some(n) => {
+                                let p = names.profile(n, now).ok().flatten();
+                                let fp = match p.as_ref().map(|pr| apps::forward_of(&pr.name, pr)) {
+                                    Some(apps::Forward::To(t)) => names.profile(&t, now).ok().flatten(),
+                                    _ => None,
+                                };
+                                lezreg_sdk::LnsAppState::from_profiles(Some(n), &entry.name, p.as_ref(), fp.as_ref())
+                            }
+                            None => lezreg_sdk::LnsAppState::NoName,
+                        }
+                    } else if let Some(n) = claimed_name.as_deref() {
+                        let in_trust = entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_IN_TRUST)
+                            || desc.and_then(|d| d.trust.as_ref()).map_or(false, |t| t.in_trust);
+                        if in_trust {
+                            if let Some(ref r) = repo {
+                                lezreg_sdk::LnsAppState::HeldInTrust {
+                                    name: n.to_owned(),
+                                    trust: lezreg_sdk::TrustRecord {
+                                        module: entry.name.clone(),
+                                        repo: r.clone(),
+                                        entry: lezreg_sdk::types::pda::addr::third_party_entry(
+                                            reader.registry(),
+                                            &entry.program,
+                                            &entry.registrant,
+                                        ),
+                                        holder: desc
+                                            .and_then(|d| d.trust.as_ref())
+                                            .and_then(|t| t.holder.clone())
+                                            .unwrap_or_else(|| "Directory Trust Account".into()),
+                                    },
+                                }
+                            } else {
+                                lezreg_sdk::LnsAppState::NotPublished { name: n.to_owned() }
+                            }
+                        } else {
+                            lezreg_sdk::LnsAppState::NotPublished { name: n.to_owned() }
+                        }
+                    } else {
+                        lezreg_sdk::LnsAppState::NoName
+                    };
+                    Some(lezreg_sdk::verify_app_entry(&lezreg_sdk::VerifyAppInput {
+                        module: entry.name.clone(),
+                        repo_url: repo,
+                        lns: lns_state,
+                        metadata: lezreg_sdk::RepoMetadataInput::Missing,
+                        release: lezreg_sdk::ReleaseCheckInput::NoRelease,
+                        sibling_records: std::collections::BTreeMap::new(),
+                    }))
+                },
+            )
+        })())
+    }
+
+    fn plan_add(&mut self, input_json: String) -> String {
+        reply_coded((|| {
+            let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            let reg = self.write_registry()?;
+            let reader = Registry::new(HttpRpc::new(&self.sequencer), reg);
+            self.check_registry_code(&reader, &reg)?;
+            let live = match input.get("program") {
+                Some(Value::String(s)) if !s.trim().is_empty() => {
+                    let program = writes::account(&input["program"], "program")?;
+                    reader
+                        .header(&program)
+                        .map_err(|e| writes::Failure::new("transport", e.to_string()))?
+                        .map(|h| h.image_id)
+                }
+                _ => None,
+            };
+            let now = self.chain_now()?;
+            let parts = app_ops::build_add_plan(&reg, &input, now, live)?;
+            if reader
+                .entry(&parts.built.entry)
+                .map_err(|e| writes::Failure::new("transport", e.to_string()))?
+                .is_some()
+            {
+                return Err(writes::Failure::new(
+                    "exists",
+                    format!("{} already holds an entry: use prepare_update", parts.built.entry.to_base58()),
+                ));
+            }
+            self.finish_add_plan(parts, &input, now)
+        })())
+    }
+
+    fn confirm_add(&mut self, plan_json: String) -> String {
+        reply_coded((|| {
+            let given: Value = serde_json::from_str(&plan_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            let mut change = match given.get("change") {
+                Some(c) if c.is_object() => c.clone(),
+                _ => given.clone(),
+            };
+            if let Some(signer) = given.get("signer") {
+                if let Some(o) = change.as_object_mut() {
+                    if !o.contains_key("signer") {
+                        o.insert("signer".into(), signer.clone());
+                    }
+                }
+            }
+            self.submit_change_value(&change)
+        })())
+    }
+
+    fn check_claim(&mut self, input_json: String) -> String {
+        reply_coded((|| {
+            let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            let now = now_ms();
+            app_ops::run_claim_check(&input, |name| {
+                self.names()?.profile(name, now).map_err(|e| e.to_string())
+            })
+        })())
+    }
+
+    fn generate_stub(&mut self, input_json: String) -> String {
+        reply_coded((|| {
+            let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            let allow_write = trusted(&calling());
+            app_ops::run_stub_generation(&input, self.registry, allow_write)
+        })())
     }
 }
 
@@ -1419,5 +1681,543 @@ mod tests {
         let shown = parsed(&m.config_get());
         assert_eq!(shown["value"]["basecamp_data"], data.display().to_string());
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn unified_list_combines_programs_and_programless_apps_with_verdicts_and_filters() {
+        use lezreg_sdk::{
+            AppDescriptor, AppVerdict, DescriptorRelease, DescriptorReleaseFile, DescriptorTrust,
+            LOADER, LegOutcome, MockRpc, ResolveOptions, UnifiedFilter, VerificationResult,
+            app_descriptor::{app_id, no_program_build},
+            types::{ContentRef, Entry, Head, KIND_DEPLOYER, KIND_THIRD_PARTY, Link, SCHEMA, SourceRef, pda::addr},
+        };
+
+        let reg = AccountId::from_base58(REG).unwrap();
+        let rpc = MockRpc::new();
+
+        // 1. Real deployed program (seq 0)
+        let prog_id = AccountId([0x10; 32]);
+        let prog_author = AccountId([0x11; 32]);
+        let prog_img = [0x44; 32];
+        let mut hdr_bytes = vec![0u8; 66];
+        hdr_bytes[0] = 0;
+        hdr_bytes[1..33].copy_from_slice(&prog_img);
+        hdr_bytes[33..65].copy_from_slice(&[0x55; 32]);
+        hdr_bytes[65] = 0;
+        rpc.set(prog_id, LOADER, hdr_bytes);
+
+        let prog_entry = Entry {
+            schema: SCHEMA,
+            kind: KIND_DEPLOYER,
+            flags: 0,
+            program: prog_id,
+            author: prog_author,
+            registrant: prog_author,
+            name: "token".into(),
+            version: "1.0.0".into(),
+            author_label: "Acme".into(),
+            description: "A LEZ token program".into(),
+            tags: vec!["defi".into()],
+            idl: ContentRef { cid: vec![1, 0x55, 0x12, 0x20, 1], sha256: [1; 32], size: 16, peer_hint: None },
+            source: SourceRef { repo: "https://github.com/acme/token".into(), commit: vec![0xaa; 20], docker_root: ".".into(), archive: None },
+            build: no_program_build("token", "methods/guest/Cargo.toml"),
+            image_id: prog_img,
+            registered_at: 100,
+            updated_at: 100,
+            revision: 1,
+        };
+        rpc.put(prog_id, reg, &prog_entry);
+        rpc.put(
+            addr::link(&reg, &prog_id),
+            reg,
+            &Link {
+                schema: SCHEMA,
+                seq: 0,
+                kind: KIND_DEPLOYER,
+                program: prog_id,
+                name: "token".into(),
+                author: prog_author,
+                prev_global: None,
+                prev_name: None,
+                prev_author: None,
+                prev_program: None,
+            },
+        );
+
+        // 2. Program-less held-in-trust app (seq 1)
+        let bosph_app_id = app_id("bosphorus_ui").unwrap();
+        let dir_acct = AccountId([0x20; 32]);
+        let trust_addr = addr::third_party_entry(&reg, &bosph_app_id, &dir_acct);
+        let bosph_desc = AppDescriptor {
+            module: "bosphorus_ui".into(),
+            title: "Bosphorus".into(),
+            description: "Private wallet and lending app.".into(),
+            developer: Some("merkle-groot".into()),
+            repo: Some("https://github.com/merkle-groot/bosphorus".into()),
+            lns_name: Some("bosphorus".into()),
+            catalog: None,
+            platforms: Some("macOS (Apple Silicon)".into()),
+            needs: vec!["bosphorus".into()],
+            programs: Vec::new(),
+            release: Some(DescriptorRelease {
+                version: "0.2.0".into(),
+                page: Some("https://github.com/merkle-groot/bosphorus/releases/tag/v0.2.0".into()),
+                files: vec![DescriptorReleaseFile {
+                    file: "bosphorus_ui-0.2.0.lgx".into(),
+                    module: Some("bosphorus_ui".into()),
+                    sha256: [0x46; 32],
+                    root: [0xb5; 32],
+                    manifest: None,
+                    cid: None,
+                }],
+            }),
+            note: None,
+            listed: Some("2026-11-26".into()),
+            trust: Some(DescriptorTrust {
+                in_trust: true,
+                holder: Some("Directory Trust Account".into()),
+                claim_repo: Some("https://github.com/merkle-groot/bosphorus".into()),
+            }),
+        };
+        let bosph_cref = bosph_desc.raw_content_ref().unwrap();
+        let trust_entry = Entry {
+            schema: SCHEMA,
+            kind: KIND_THIRD_PARTY,
+            flags: 0,
+            program: bosph_app_id,
+            author: dir_acct,
+            registrant: dir_acct,
+            name: "bosphorus_ui".into(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: "Private wallet and lending app.".into(),
+            tags: vec!["app".into(), "in-trust".into()],
+            idl: bosph_cref.clone(),
+            source: SourceRef { repo: "https://github.com/merkle-groot/bosphorus".into(), commit: vec![0xbb; 20], docker_root: ".".into(), archive: None },
+            build: no_program_build("bosphorus_ui", "metadata.json"),
+            image_id: [0; 32],
+            registered_at: 200,
+            updated_at: 200,
+            revision: 1,
+        };
+        rpc.put(trust_addr, reg, &trust_entry);
+        rpc.put(
+            addr::link(&reg, &trust_addr),
+            reg,
+            &Link {
+                schema: SCHEMA,
+                seq: 1,
+                kind: KIND_THIRD_PARTY,
+                program: bosph_app_id,
+                name: "bosphorus_ui".into(),
+                author: dir_acct,
+                prev_global: Some(prog_id),
+                prev_name: None,
+                prev_author: None,
+                prev_program: None,
+            },
+        );
+
+        // 3. Verified developer entry for bosphorus_ui superseding the held-in-trust listing (seq 2)
+        let dev_acct = AccountId([0x21; 32]);
+        let dev_addr = addr::third_party_entry(&reg, &bosph_app_id, &dev_acct);
+        let dev_entry = Entry {
+            author: dev_acct,
+            registrant: dev_acct,
+            tags: vec!["app".into()],
+            registered_at: 300,
+            updated_at: 300,
+            ..trust_entry.clone()
+        };
+        rpc.put(dev_addr, reg, &dev_entry);
+        rpc.put(
+            addr::link(&reg, &dev_addr),
+            reg,
+            &Link {
+                schema: SCHEMA,
+                seq: 2,
+                kind: KIND_THIRD_PARTY,
+                program: bosph_app_id,
+                name: "bosphorus_ui".into(),
+                author: dev_acct,
+                prev_global: Some(trust_addr),
+                prev_name: Some(trust_addr),
+                prev_author: None,
+                prev_program: Some(trust_addr),
+            },
+        );
+
+        // 4. Delisted program-less entry (seq 3, hidden by default)
+        let del_app_id = app_id("old_app").unwrap();
+        let del_addr = addr::third_party_entry(&reg, &del_app_id, &dir_acct);
+        let del_entry = Entry {
+            program: del_app_id,
+            name: "old_app".into(),
+            tags: vec!["app".into(), "delisted".into()],
+            registered_at: 400,
+            updated_at: 400,
+            ..trust_entry.clone()
+        };
+        rpc.put(del_addr, reg, &del_entry);
+        rpc.put(
+            addr::link(&reg, &del_addr),
+            reg,
+            &Link {
+                schema: SCHEMA,
+                seq: 3,
+                kind: KIND_THIRD_PARTY,
+                program: del_app_id,
+                name: "old_app".into(),
+                author: dir_acct,
+                prev_global: Some(dev_addr),
+                prev_name: None,
+                prev_author: None,
+                prev_program: None,
+            },
+        );
+
+        rpc.put(
+            addr::global_head(&reg),
+            reg,
+            &Head { schema: SCHEMA, count: 4, newest: Some(del_addr) },
+        );
+
+        let reader = Registry::new(rpc, reg);
+        let make_verdict = |e: &Entry| -> Option<VerificationResult> {
+            if e.name != "bosphorus_ui" {
+                return None;
+            }
+            if e.author == dev_acct {
+                Some(VerificationResult {
+                    verdict: AppVerdict::Verified,
+                    failed_check: None,
+                    failed_leg: None,
+                    leg1: LegOutcome::Passed,
+                    leg2: LegOutcome::Passed,
+                    leg3: LegOutcome::Passed,
+                    reason: "Published by lns:bosphorus".into(),
+                    publisher: Some("bosphorus".into()),
+                    forwarded_from: None,
+                    version: Some("0.2.0".into()),
+                    unchecked_siblings: Vec::new(),
+                })
+            } else {
+                Some(VerificationResult {
+                    verdict: AppVerdict::ListedHeldInTrust,
+                    failed_check: None,
+                    failed_leg: None,
+                    leg1: LegOutcome::NotChecked,
+                    leg2: LegOutcome::NotChecked,
+                    leg3: LegOutcome::NotChecked,
+                    reason: "Held in trust".into(),
+                    publisher: None,
+                    forwarded_from: None,
+                    version: None,
+                    unchecked_siblings: Vec::new(),
+                })
+            }
+        };
+
+        let all = app_ops::assemble_unified_list(
+            &reader,
+            None,
+            20,
+            &UnifiedFilter::All,
+            "all",
+            &ResolveOptions::default(),
+            |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
+            |e, _| make_verdict(e),
+        )
+        .unwrap();
+        let items = all["items"].as_array().unwrap();
+        // old_app is delisted (hidden); bosphorus_ui verified supersedes held-in-trust -> 2 cards total.
+        assert_eq!(items.len(), 2, "{all}");
+        assert_eq!(items[0]["module"], "bosphorus_ui");
+        assert_eq!(items[0]["is_pure_app"], true);
+        assert_eq!(items[0]["program_status"], "pure-app");
+        assert_eq!(items[0]["verdict"]["status"], "verified");
+        assert_eq!(items[0]["alternatives_count"], 1);
+        assert_eq!(items[1]["module"], "token");
+        assert_eq!(items[1]["has_program"], true);
+        assert_eq!(items[1]["program_status"], "fresh");
+
+        // Filter pills: verified, has_program, installable, mine.
+        let verified_only = app_ops::assemble_unified_list(
+            &reader, None, 20, &UnifiedFilter::Verified, "verified", &ResolveOptions::default(),
+            |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
+            |e, _| make_verdict(e),
+        ).unwrap();
+        assert_eq!(verified_only["items"].as_array().unwrap().len(), 1);
+        assert_eq!(verified_only["items"][0]["module"], "bosphorus_ui");
+
+        let has_prog = app_ops::assemble_unified_list(
+            &reader, None, 20, &UnifiedFilter::HasProgram, "has_program", &ResolveOptions::default(),
+            |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
+            |e, _| make_verdict(e),
+        ).unwrap();
+        assert_eq!(has_prog["items"].as_array().unwrap().len(), 1);
+        assert_eq!(has_prog["items"][0]["module"], "token");
+
+        let mine = app_ops::assemble_unified_list(
+            &reader, None, 20, &UnifiedFilter::Mine(prog_author), "mine", &ResolveOptions::default(),
+            |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
+            |e, _| make_verdict(e),
+        ).unwrap();
+        assert_eq!(mine["items"].as_array().unwrap().len(), 1);
+        assert_eq!(mine["items"][0]["module"], "token");
+    }
+
+    #[test]
+    fn plan_add_and_confirm_add_cover_programless_apps_programs_and_caller_gate() {
+        let mut m = fresh();
+        let reg = AccountId::from_base58(REG).unwrap();
+        m.registry = Some(reg);
+        let cli = fake_cli("addflow");
+        m.cli = Some(cli.clone());
+        let pub_id = AccountId([0x31; 32]);
+        let future_now = now_ms() + 60_000;
+
+        // 1. Plan a program-less app as trusted registry_browser
+        as_caller(app("registry_browser"));
+        let plan_input = json!({
+            "repo": "https://github.com/merkle-groot/bosphorus",
+            "metadata_json": r#"{"name":"bosphorus_ui","version":"0.2.0","description":"Private wallet and lending."}"#,
+            "lns_name": "bosphorus",
+            "publisher": pub_id.to_base58(),
+            "in_trust": true,
+            "date": "2026-11-26",
+            "release": {
+                "version": "0.2.0",
+                "page": "https://github.com/merkle-groot/bosphorus/releases/tag/basecamp-v0.2.0",
+                "files": [{
+                    "file": "bosphorus_ui-0.2.0.lgx",
+                    "module": "bosphorus_ui",
+                    "sha256": "46".repeat(32),
+                    "root": "b5".repeat(32)
+                }]
+            }
+        });
+        let plan = m.plan_add_offline(&plan_input.to_string(), future_now, None).unwrap();
+        assert_eq!(plan["is_pure_app"], true);
+        assert_eq!(plan["change"]["what"], "RegisterThirdParty");
+        let expected_prog = lezreg_sdk::app_id("bosphorus_ui").unwrap();
+        let expected_entry = lezreg_sdk::types::pda::addr::third_party_entry(&reg, &expected_prog, &pub_id);
+        assert_eq!(plan["program"], expected_prog.to_base58());
+        assert_eq!(plan["entry"], expected_entry.to_base58());
+        assert_eq!(plan["change"]["summary"]["values"]["name"], "bosphorus_ui");
+        assert!(plan["stub_preview"]["html"].as_str().unwrap().contains(&expected_entry.to_base58()));
+        assert!(plan["stub_preview"]["html"].as_str().unwrap().contains("Held in trust:"));
+        assert_eq!(plan["trust_record"]["key"], "trust");
+
+        // Tampering with plan["change"] must be refused.
+        let mut tampered = plan.clone();
+        tampered["change"]["allow_remote"] = json!(true);
+        assert_eq!(parsed(&m.confirm_add(tampered.to_string()))["code"], "changed");
+
+        // Fresh plan confirmed by registry_browser sends through fake_cli and settles.
+        let plan2 = m.plan_add_offline(&plan_input.to_string(), future_now, None).unwrap();
+        let sent = parsed(&m.confirm_add(plan2.to_string()));
+        let job = sent["value"]["job"].as_str().unwrap_or_else(|| panic!("{sent}")).to_owned();
+        assert_eq!(wait(&mut m, &job)["state"], "applied");
+        // Replay is refused.
+        assert_eq!(parsed(&m.confirm_add(plan2.to_string()))["code"], "unknown_change");
+
+        // 2. Untrusted app calling confirm_add queues awaiting_approval instead of signing.
+        as_caller(app("evil_ui"));
+        let evil_plan = m.plan_add_offline(&plan_input.to_string(), future_now, None).unwrap();
+        let queued = parsed(&m.confirm_add(evil_plan.to_string()));
+        assert_eq!(queued["value"]["state"], "awaiting_approval", "{queued}");
+
+        // 3. Real program plan builds RegisterDeployer at (program, REG).
+        as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
+        let real_prog = AccountId([0x41; 32]);
+        let prog_plan = m.plan_add_offline(
+            &json!({
+                "program": real_prog.to_base58(),
+                "repo": "https://github.com/acme/token",
+                "commit": "ab".repeat(20),
+                "module": "token",
+                "title": "Token",
+                "description": "A LEZ token program",
+                "image_id": "44".repeat(32),
+                "publish_stub": false
+            })
+            .to_string(),
+            future_now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(prog_plan["is_pure_app"], false);
+        assert_eq!(prog_plan["change"]["what"], "RegisterDeployer");
+        assert_eq!(prog_plan["entry"], real_prog.to_base58());
+
+        // Error codes without registry / bad JSON
+        let mut bare = fresh();
+        assert_eq!(parsed(&bare.plan_add("{}".into()))["code"], "no_registry");
+        assert_eq!(parsed(&bare.plan_add("not-json".into()))["code"], "bad_input");
+        let _ = std::fs::remove_dir_all(cli.parent().unwrap());
+    }
+
+    #[test]
+    fn check_claim_runs_three_checks_and_emits_directory_transfer_steps() {
+        let mut m = fresh();
+        let root = [0xb5; 32];
+        let file_sha = [0x46; 32];
+        let man_sha = [0x22; 32];
+        let rec = apps::AppRecord {
+            releases: vec![apps::Release {
+                root,
+                sha256: Some(file_sha),
+                manifest: Some(man_sha),
+                version: Some("0.2.0".into()),
+            }],
+            catalog: None,
+            cid: None,
+            programs: Vec::new(),
+        };
+
+        // 1. Full 3-leg Verified pass
+        let ok = parsed(&m.check_claim(
+            json!({
+                "module": "bosphorus_ui",
+                "lns_name": "bosphorus",
+                "repo": "https://github.com/merkle-groot/bosphorus",
+                "profile": {
+                    "name": "bosphorus",
+                    "texts": [["app.bosphorus_ui", rec.to_value().unwrap()]]
+                },
+                "metadata_json": r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#,
+                "release": {
+                    "files": [{
+                        "module": "bosphorus_ui",
+                        "file": "bosphorus_ui-0.2.0.lgx",
+                        "download_url": "https://github.com/merkle-groot/bosphorus/releases/download/v0.2.0/bosphorus_ui-0.2.0.lgx",
+                        "sha256": hex::encode(file_sha),
+                        "computed_root": hex::encode(root),
+                        "manifest_root": hex::encode(root),
+                        "manifest_sha256": hex::encode(man_sha),
+                        "manifest_name": "bosphorus_ui",
+                        "manifest_version": "0.2.0",
+                        "manifest_author": "lns:bosphorus"
+                    }]
+                }
+            })
+            .to_string(),
+        ));
+        assert_eq!(ok["success"], true, "{ok}");
+        assert_eq!(ok["value"]["status"], "verified");
+        assert_eq!(ok["value"]["publisher"], "bosphorus");
+
+        // 2. Spoofed release origin -> mismatch
+        let bad = parsed(&m.check_claim(
+            json!({
+                "module": "bosphorus_ui",
+                "lns_name": "bosphorus",
+                "repo": "https://github.com/merkle-groot/bosphorus",
+                "profile": {
+                    "name": "bosphorus",
+                    "texts": [["app.bosphorus_ui", rec.to_value().unwrap()]]
+                },
+                "metadata_json": r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#,
+                "release": {
+                    "files": [{
+                        "module": "bosphorus_ui",
+                        "file": "bosphorus_ui-0.2.0.lgx",
+                        "download_url": "https://github.com/evil/bosphorus/releases/download/v0.2.0/bosphorus_ui-0.2.0.lgx",
+                        "sha256": hex::encode(file_sha),
+                        "computed_root": hex::encode(root),
+                        "manifest_root": hex::encode(root),
+                        "manifest_sha256": hex::encode(man_sha),
+                        "manifest_name": "bosphorus_ui",
+                        "manifest_version": "0.2.0",
+                        "manifest_author": "lns:bosphorus"
+                    }]
+                }
+            })
+            .to_string(),
+        ));
+        assert_eq!(bad["value"]["status"], "mismatch");
+        assert_eq!(bad["value"]["failed_check"], "release_origin_mismatch");
+
+        // 3. Held-in-trust claim ready -> emits directory account transfer steps
+        let trust_entry = AccountId([0x88; 32]);
+        let dev_acct = AccountId([0x99; 32]);
+        let dir_acct = AccountId([0x77; 32]);
+        let trust = lezreg_sdk::TrustRecord {
+            module: "bosphorus_ui".into(),
+            repo: "https://github.com/merkle-groot/bosphorus".into(),
+            entry: trust_entry,
+            holder: "Directory Trust Account".into(),
+        };
+        let claimed = parsed(&m.check_claim(
+            json!({
+                "module": "bosphorus_ui",
+                "lns_name": "bosphorus",
+                "directory_account": dir_acct.to_base58(),
+                "profile": {
+                    "name": "bosphorus",
+                    "texts": [[lezreg_sdk::app_verify::TRUST_KEY, trust.to_value().unwrap()]]
+                },
+                "metadata_json": r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#,
+                "claim_text": format!("transfer lns:bosphorus to {}", dev_acct.to_base58())
+            })
+            .to_string(),
+        ));
+        assert_eq!(claimed["success"], true, "{claimed}");
+        assert_eq!(claimed["value"]["status"], "held_in_trust");
+        assert_eq!(claimed["value"]["held_in_trust"], true);
+        assert_eq!(claimed["value"]["trust_claim"]["claim_ready"], true);
+        let step0 = claimed["value"]["trust_claim"]["transfer_steps"][0].as_str().unwrap();
+        assert!(step0.contains(&dev_acct.to_base58()) && step0.contains(&dir_acct.to_base58()), "{step0}");
+    }
+
+    #[test]
+    fn generate_stub_renders_html_and_gates_disk_writes() {
+        let mut m = fresh();
+        let reg = AccountId::from_base58(REG).unwrap();
+        m.registry = Some(reg);
+        let pub_id = AccountId([0x51; 32]);
+        let dir = std::env::temp_dir().join(format!("lezreg-mod-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let payload = json!({
+            "module": "bosphorus_ui",
+            "title": "Bosphorus",
+            "description": "A wallet and lending app on LEZ.",
+            "repo": "https://github.com/merkle-groot/bosphorus",
+            "lns_name": "bosphorus",
+            "publisher": pub_id.to_base58(),
+            "in_trust": true,
+            "date": "2026-11-26"
+        });
+
+        // Untrusted app may preview in memory, but cannot write to out_dir.
+        as_caller(app("evil_ui"));
+        let preview = parsed(&m.generate_stub(payload.to_string()));
+        assert_eq!(preview["success"], true, "{preview}");
+        let html = preview["value"]["html"].as_str().unwrap();
+        let expected_entry = lezreg_sdk::types::pda::addr::third_party_entry(
+            &reg,
+            &lezreg_sdk::app_id("bosphorus_ui").unwrap(),
+            &pub_id,
+        );
+        assert_eq!(preview["value"]["entry"], expected_entry.to_base58());
+        assert!(html.contains(&expected_entry.to_base58()));
+        assert!(html.contains("Held in trust:"));
+        assert!(!html.to_ascii_lowercase().contains("<script"));
+
+        let mut with_dir = payload.clone();
+        with_dir["out_dir"] = json!(dir.display().to_string());
+        assert_eq!(parsed(&m.generate_stub(with_dir.to_string()))["code"], "not_allowed");
+
+        // Trusted caller (registry_browser) may write index.html to disk.
+        as_caller(app("registry_browser"));
+        let written = parsed(&m.generate_stub(with_dir.to_string()));
+        assert_eq!(written["success"], true, "{written}");
+        assert!(dir.join("index.html").is_file());
+        assert_eq!(std::fs::read_to_string(dir.join("index.html")).unwrap(), html);
+
+        as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -586,3 +586,5 @@ export async function fetchIdl(entry, { storageApi = "http://127.0.0.1:8080/api/
   if (got !== ref.sha256 || bytes.length !== ref.size) return idlResult(`hash mismatch: the chain names ${ref.sha256}, the bytes hash to ${got}`, "hash-mismatch");
   return parseIdl(bytes);
 }
+
+export * from "./app_registry.js";

@@ -13,7 +13,9 @@ description = "LEZ Program Registry as a Logos core module: program labels, entr
 crate-type = ["staticlib"]
 
 [dependencies]
-lezreg-sdk = { git = "https://github.com/jefdiesel/lez-program-registry", rev = "f290894f12640cafbecbbe5a57b17608bd67f92f", default-features = false }
+# Local path so the module builds against Part 1's SDK offline; pin to the git rev when staging
+# a standalone Nix module build after pushing.
+lezreg-sdk = { path = "../../sdk/rust", default-features = false }
 serde_json = "1"
 hex = "0.4"
 # The module builds registry instructions itself (src/writes.rs), with the borsh lezreg-types uses.
