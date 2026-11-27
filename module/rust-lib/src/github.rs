@@ -119,7 +119,8 @@ pub fn github_repo(url: &str) -> Option<(String, String)> {
         && repo != "."
         && repo != ".."
         && repo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    (owner_ok && repo_ok).then(|| (owner.to_ascii_lowercase(), repo.to_ascii_lowercase()))
+    // As written: GitHub's hosts match names in any case.
+    (owner_ok && repo_ok).then(|| (owner.to_owned(), repo.to_owned()))
 }
 
 /// A relative path inside the repository (`metadata.json`, `ui/metadata.json`): plain segments
@@ -432,7 +433,7 @@ pub mod tests {
 
     #[test]
     fn only_github_repositories_and_plain_paths() {
-        assert_eq!(github_repo("https://github.com/Merkle-Groot/bosphorus"), Some(("merkle-groot".into(), "bosphorus".into())));
+        assert_eq!(github_repo("https://github.com/Merkle-Groot/bosphorus"), Some(("Merkle-Groot".into(), "bosphorus".into())));
         assert_eq!(github_repo("https://github.com/o/r.git/"), Some(("o".into(), "r".into())));
         for bad in [
             "http://github.com/o/r",

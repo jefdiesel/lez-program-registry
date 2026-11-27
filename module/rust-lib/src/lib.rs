@@ -474,11 +474,12 @@ const APP_CHECKS_PER_MINUTE_TRUSTED: u32 = 20;
 /// Fresh checks each caller started, by caller identity: (window start, count).
 static APP_CHECKS: std::sync::Mutex<std::collections::BTreeMap<String, (u64, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// How a `check_app` result is found again, also by `list_unified`: the module, the LNS name
-/// it claims and its repository (normalized).
-fn app_check_key(module: &str, lns_name: Option<&str>, repo: Option<&str>) -> String {
+/// How a `check_app` result is found again, also by `list_unified`: per caller (an app's own
+/// inputs, such as a release file mapping, never shape what another app is shown), then the
+/// module, the LNS name it claims and its repository (normalized).
+fn app_check_key(caller: &str, module: &str, lns_name: Option<&str>, repo: Option<&str>) -> String {
     let repo = repo.and_then(lezreg_sdk::app_verify::normalize_repo_url).unwrap_or_default();
-    format!("{}\n{}\n{repo}", module.trim(), lns_name.unwrap_or("").trim().to_ascii_lowercase())
+    format!("{caller}\n{}\n{}\n{repo}", module.trim(), lns_name.unwrap_or("").trim().to_ascii_lowercase())
 }
 
 fn metadata_label(m: &lezreg_sdk::RepoMetadataInput) -> String {
@@ -1478,6 +1479,7 @@ impl ProgramRegistryModule for ProgramRegistry {
             let lns_prog = self.lns;
             let seq = self.sequencer.clone();
             let checks = self.app_checks.clone();
+            let me = calling().identity();
             let mut lns_reader = if check_lns {
                 lns_prog.map(|l| Names::new(HttpRpc::new(&seq), l))
             } else {
@@ -1513,7 +1515,7 @@ impl ProgramRegistryModule for ProgramRegistry {
                         .and_then(|d| d.repo.clone())
                         .or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone()));
                     // A check_app result for this app, while it is kept.
-                    if let Some((_, v, at, ttl)) = checks.get(&app_check_key(&entry.name, claimed_name.as_deref(), repo.as_deref())) {
+                    if let Some((_, v, at, ttl)) = checks.get(&app_check_key(&me, &entry.name, claimed_name.as_deref(), repo.as_deref())) {
                         if now.saturating_sub(*at) < *ttl {
                             return Some(v.clone());
                         }
@@ -1642,9 +1644,12 @@ impl ProgramRegistryModule for ProgramRegistry {
                 return Err(writes::Failure::input("check_app input must be a JSON object"));
             }
             let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-            let key = app_check_key(text("module").unwrap_or_default(), text("lns_name"), text("repo"));
-            // Given evidence (a downloaded .lgx, a metadata.json) is checked as given, not cached.
-            let local = ["lgx_paths", "metadata_json", "release", "profile"].iter().any(|k| input.get(*k).is_some_and(|v| !v.is_null()));
+            let key = app_check_key(&calling().identity(), text("module").unwrap_or_default(), text("lns_name"), text("repo"));
+            // Given evidence (a downloaded .lgx, a metadata.json) and a claim's own details (its
+            // destination, proof text) are checked as given, never cached.
+            let local = ["lgx_paths", "metadata_json", "release", "profile", "to", "directory_account", "claim_text"]
+                .iter()
+                .any(|k| input.get(*k).is_some_and(|v| !v.is_null()));
             let now = now_ms();
             if input.get("refresh") != Some(&json!(true)) && !local {
                 if let Some((v, _, at, ttl)) = self.app_checks.get(&key) {
@@ -2673,9 +2678,11 @@ mod tests {
     #[test]
     fn check_app_keys_match_the_lists_and_bad_input_is_refused() {
         assert_eq!(
-            app_check_key("bosphorus_ui", Some("Bosphorus"), Some("https://github.com/Merkle-Groot/bosphorus.git")),
-            app_check_key("bosphorus_ui", Some("bosphorus"), Some("https://github.com/merkle-groot/bosphorus"))
+            app_check_key("app", "bosphorus_ui", Some("Bosphorus"), Some("https://github.com/Merkle-Groot/bosphorus.git")),
+            app_check_key("app", "bosphorus_ui", Some("bosphorus"), Some("https://github.com/merkle-groot/bosphorus"))
         );
+        // One app's checks are its own.
+        assert_ne!(app_check_key("evil_ui", "m", Some("n"), None), app_check_key("registry_browser", "m", Some("n"), None));
         let mut m = fresh();
         assert_eq!(parsed(&m.check_app("not json".into()))["code"], "bad_input");
         assert_eq!(parsed(&m.check_app("[]".into()))["code"], "bad_input");
