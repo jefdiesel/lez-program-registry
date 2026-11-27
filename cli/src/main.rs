@@ -694,7 +694,13 @@ async fn open_wallet(rpc: &str) -> Result<WalletCore<sequencer_service_rpc::Sequ
             overrides,
             &password,
         )
-        .context("cannot open the wallet (a LEZ 0.3 wallet does not load on 0.4)");
+        .map_err(|e| {
+            if e.downcast_ref::<wallet::storage::WrongPassword>().is_some() {
+                e
+            } else {
+                e.context("cannot open the wallet (a LEZ 0.3 or v0.4.0-rc* wallet does not load on v0.4.0)")
+            }
+        });
     }
     bail!(
         "there is no wallet at {} yet: make one with `lezreg wallet account new public`",

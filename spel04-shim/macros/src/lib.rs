@@ -448,7 +448,7 @@ fn expand(module: &mut ItemMod, enum_name: &Ident) -> syn::Result<TS2> {
                 }
                 continue;
             }
-            let r = if !acc.seeds.is_empty() {
+            let (r, r_host) = if !acc.seeds.is_empty() {
                 let parts = acc.seeds.iter().map(|s| match s {
                     Seed::Const(c) => quote!(#shim::seed_from_str(#c)),
                     Seed::Account(a) => {
@@ -460,16 +460,23 @@ fn expand(module: &mut ItemMod, enum_name: &Ident) -> syn::Result<TS2> {
                         quote!(#shim::ToSeed::to_seed(&#a))
                     }
                 });
-                quote!(let #n = #awm::pda(__program, &[#(#parts),*]);)
+                let q = quote!(let #n = #awm::pda(__program, &[#(#parts),*]););
+                (q.clone(), q)
             } else if let Some(of) = &acc.loader_of {
                 let of = format_ident!("{}", of);
-                quote!(let #n = #awm::at(#of.account_id, #loader);)
+                (
+                    quote!(let #n = #awm::__at_lent(#of.account_id, #loader, input);),
+                    quote!(let #n = #awm::at(#of.account_id, #loader);),
+                )
             } else {
                 let id_arg = format_ident!("{}_id", n);
-                quote!(let #n = #awm::at(#shim::lee_core::account::AccountId::new(#id_arg), __program);)
+                (
+                    quote!(let #n = #awm::__at_lent(#shim::lee_core::account::AccountId::new(#id_arg), __program, input);),
+                    quote!(let #n = #awm::at(#shim::lee_core::account::AccountId::new(#id_arg), __program);),
+                )
             };
-            resolve.push(r.clone());
-            resolve_host.push(r);
+            resolve.push(r);
+            resolve_host.push(r_host);
             if acc.signer {
                 // Skip the probe when the signer is the root, or another by-id account whose own
                 // delivery checks `is_authorized` (never two deliveries to one actor).
@@ -486,7 +493,7 @@ fn expand(module: &mut ItemMod, enum_name: &Ident) -> syn::Result<TS2> {
                     let #pv = if #n.account_id == #root.account_id #(|| #n.account_id == #others.account_id)* {
                         None
                     } else {
-                        Some(#shim::__require_signer(&#n))
+                        Some(#shim::__require_signer(&#n, input))
                     };
                 ));
                 probes_post.push(quote!(if let Some(m) = #pv { __r = __r.send(m); }));

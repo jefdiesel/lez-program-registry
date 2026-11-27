@@ -11,7 +11,7 @@
 use borsh::BorshSerialize;
 use lezreg_sdk::{
     cid,
-    types::{self as t, AccountId, BuildConfig, ContentRef, EnvVar, SourceRef, pda::addr, validate},
+    types::{self as t, AccountId, BuildConfig, ContentRef, EnvVar, SourceRef, pda::{self, addr}, validate},
 };
 use serde_json::{Value, json};
 
@@ -548,20 +548,22 @@ pub fn freeze(_reg: &AccountId, v: &Value, now: u64, stored: &Stored) -> Res<Bui
 }
 
 /// The clock the registry's time window is checked against: actor `(clock account, clock
-/// program)` (LEZ rc3 has one clock account). Pinned by the vectors (`clock_account`,
+/// program)` (LEZ v0.4.0 has one clock account). Pinned by the vectors (`clock_account`,
 /// `clock_program`).
 pub fn clock_actor() -> (AccountId, AccountId) {
     let clock_account = AccountId::new(*b"/LEZ/ClockProgramAccount/0000000");
     (clock_account, clock_program())
 }
 
-/// `clock_core::clock_account_id()` (`AccountId::from_builtin_program_name(b"clock")`) on LEZ
-/// v0.4.0-rc3, checked against the vectors file.
+/// `clock_core::clock_account_id()` (`AccountId::from_system_program_name(&CLOCK_NAME)`) on LEZ
+/// v0.4.0 (`lee_core::program`: PDA under `SYSTEM_UPGRADER_ACCOUNT_ID = [0xFD; 32]` with seed
+/// `sha256("/LEE/SystemUpgrader/v1/Name\0\0\0\0\0" || "clock\0..32")`).
 fn clock_program() -> AccountId {
-    AccountId::from_base58(CLOCK_PROGRAM).expect("a valid id")
+    const SYSTEM_UPGRADER: AccountId = AccountId::new([0xFD; 32]);
+    const SYSTEM_PROGRAM_SEED_PREFIX: [u8; 32] = *b"/LEE/SystemUpgrader/v1/Name\x00\x00\x00\x00\x00";
+    let seed = pda::combine(&[SYSTEM_PROGRAM_SEED_PREFIX, pda::seed_str("clock")]);
+    pda::for_public_pda(&SYSTEM_UPGRADER, &seed)
 }
-
-pub const CLOCK_PROGRAM: &str = "2hwaRW8sMnyKLLRbDRw8k68tiv9bnfq98oxcdtcp157Z";
 
 /// The chain's time from the clock account's state (`block_id: u64, timestamp: u64`, borsh).
 pub fn clock_time(state: &[u8]) -> Option<u64> {

@@ -2,7 +2,7 @@
 //!
 //! This one file is the input to both:
 //! 1. the released `spel generate-idl` v0.7.0 (syntactic; it never compiles this file), and
-//! 2. the LEZ v0.4.0-rc3 guest build, through `spel04-shim` (`spel` in Cargo.toml).
+//! 2. the LEZ v0.4.0 guest build, through `spel04-shim` (`spel` in Cargo.toml).
 //!
 //! A registry entry is the registry's actor state at an account. A deployer entry for program
 //! `X` lives at actor `(X, REG)`, and creating it needs `X`'s authorization: the credential the
@@ -594,7 +594,7 @@ mod lez_program_registry {
             &from.account_id,
             &input.receiver.account_id,
             input.receiver.program_account_id,
-            input.is_authorized,
+            input.is_authorized(),
             patch,
             now,
         );

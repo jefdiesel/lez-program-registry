@@ -15,7 +15,7 @@ lee_core.workspace = true
 lee.workspace = true
 program_loader_core.workspace = true
 risc0-binfmt.workspace = true
-risc0-zkos-v1compat = "2.2.2"
+risc0-zkos-v1compat = "=2.2.3"
 sha2.workspace = true
 borsh.workspace = true
 risc0-zkvm.workspace = true

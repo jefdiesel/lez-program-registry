@@ -1,7 +1,10 @@
 //! Host unit tests of the generated dispatcher and the handlers (DESIGN §8.1), with
 //! `ReceiveInput` built by hand. No zkVM.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    collections::BTreeSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use borsh::BorshDeserialize;
 use lee_core::{
@@ -54,7 +57,15 @@ fn quiet() {
 }
 
 fn input(receiver: Actor, from: Option<Actor>, authorized: bool, pre: Vec<u8>, message: Vec<u8>) -> ReceiveInput {
-    ReceiveInput { receiver, from, is_authorized: authorized, pre_state: pre.into(), message }
+    let mut grants = BTreeSet::new();
+    if authorized {
+        grants.insert(receiver);
+    }
+    ReceiveInput { receiver, from, grants, pre_state: pre.into(), message }
+}
+
+fn input_with_grants(receiver: Actor, from: Option<Actor>, grants: impl IntoIterator<Item = Actor>, pre: Vec<u8>, message: Vec<u8>) -> ReceiveInput {
+    ReceiveInput { receiver, from, grants: grants.into_iter().collect(), pre_state: pre.into(), message }
 }
 
 fn run(i: &ReceiveInput) -> Result<Response, String> {
@@ -291,13 +302,15 @@ fn deployer_registers_with_author_x() {
 #[test]
 fn deployer_with_separate_author_probes_the_author() {
     let ix = register_deployer(&alice(), "token", None);
-    let r = run(&input(Actor::new(x(), reg()), None, true, vec![], msg(&ix))).unwrap();
+    let alice_actor = Actor::new(alice(), reg());
+    let r = run(&input_with_grants(Actor::new(x(), reg()), None, [Actor::new(x(), reg()), alice_actor], vec![], msg(&ix))).unwrap();
     let e: t::Entry = borsh::from_slice(r.post_state.as_deref().unwrap()).unwrap();
     assert_eq!(e.author, tid(&alice()));
     let probe = r.sync_messages.last().unwrap();
-    assert_eq!(probe.to, Actor::new(alice(), reg()));
+    assert_eq!(probe.to, alice_actor);
     assert_eq!(probe.message, vec![0xFF]);
     assert!(probe.pda_seeds.is_empty());
+    assert!(probe.grants.contains(&alice_actor), "probe lends the co-signer grant");
 }
 
 #[test]
@@ -387,12 +400,14 @@ fn deploy_and_register_sends_create_header_first() {
         revision_seed: t::pda::revision_seed(1),
         now: NOW,
     };
-    let r = run(&input(Actor::new(x(), reg()), None, true, vec![], msg(&ix))).unwrap();
+    let loader_actor = Actor::new(x(), PROGRAM_LOADER_ACCOUNT_ID);
+    let r = run(&input_with_grants(Actor::new(x(), reg()), None, [Actor::new(x(), reg()), loader_actor], vec![], msg(&ix))).unwrap();
     let e: t::Entry = borsh::from_slice(r.post_state.as_deref().unwrap()).unwrap();
     assert!(e.born_with_deploy());
     let first = &r.sync_messages[0];
-    assert_eq!(first.to, Actor::new(x(), PROGRAM_LOADER_ACCOUNT_ID));
+    assert_eq!(first.to, loader_actor);
     assert!(first.pda_seeds.is_empty());
+    assert!(first.grants.contains(&loader_actor), "CreateHeader lends the loader grant");
     assert_eq!(
         LoaderMessage::try_from_slice(&first.message).unwrap(),
         LoaderMessage::CreateHeader { first_segment: AccountId::new([0x44; 32]), immutable: true }
@@ -638,19 +653,23 @@ fn update_inline_and_by_effect() {
 #[test]
 fn transfer_probes() {
     let tr = |new: &AccountId| Instruction::TransferAuthor { entry_id: *x().value(), new_author_id: *new.value(), now: NOW, via_pda_seed: None };
-    // Alice → Bob on entry X: PatchEntry to X, index to Bob's head, probe to Bob.
-    let out = run(&input(Actor::new(alice(), reg()), None, true, vec![], msg(&tr(&bob())))).unwrap();
+    // Alice → Bob on entry X: PatchEntry to X, index to Bob's head, probe to Bob (carrying Bob's lent grant).
+    let bob_actor = Actor::new(bob(), reg());
+    let out = run(&input_with_grants(Actor::new(alice(), reg()), None, [Actor::new(alice(), reg()), bob_actor], vec![], msg(&tr(&bob())))).unwrap();
     let to: Vec<Actor> = out.sync_messages.iter().map(|m| m.to).collect();
     assert_eq!(to, vec![
         Actor::new(x(), reg()),
         Actor::new(lid(&addr::author_head(&tid(&reg()), &tid(&bob()))), reg()),
-        Actor::new(bob(), reg()),
+        bob_actor,
     ]);
     assert_eq!(out.sync_messages[2].message, vec![0xFF]);
-    // Alice → X (back to the header account): no probe, X's PatchEntry delivery checks it.
-    let out = run(&input(Actor::new(alice(), reg()), None, true, vec![], msg(&tr(&x())))).unwrap();
+    assert!(out.sync_messages[2].grants.contains(&bob_actor), "probe lends Bob's grant");
+    // Alice → X (back to the header account): no probe, X's PatchEntry delivery checks it (carrying X's lent grant).
+    let x_actor = Actor::new(x(), reg());
+    let out = run(&input_with_grants(Actor::new(alice(), reg()), None, [Actor::new(alice(), reg()), x_actor], vec![], msg(&tr(&x())))).unwrap();
     assert_eq!(out.sync_messages.len(), 2);
     assert!(out.sync_messages.iter().all(|m| m.message != vec![0xFF]));
+    assert!(out.sync_messages[0].grants.contains(&x_actor), "PatchEntry lends X's grant when new_author == entry");
 }
 
 #[test]

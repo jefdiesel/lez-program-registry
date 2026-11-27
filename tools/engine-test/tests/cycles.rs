@@ -5,7 +5,7 @@
 //! the real state machine charges. A change to the program or to LEZ that moves a number fails
 //! here until CYCLES.md (and this table) are updated.
 
-use lee_core::program::ProgramSegment;
+use program_loader_core::{LoaderActorState as _, ProgramSegment};
 use lezreg_engine_test::cycles::{self, Op};
 
 /// `(operation, case, execution gas, data bytes)` for every case whose bytes come from

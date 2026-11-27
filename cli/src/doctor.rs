@@ -234,17 +234,17 @@ fn r0vm_check(found: Option<PathBuf>) -> Check {
             "r0vm",
             Level::Warn,
             format!(
-                "not on PATH and RISC0_SERVER_PATH unset: every write (register, update, publish, adopt, deploy) is simulated with r0vm 3.0.5 and stops without it; reads work ({})",
+                "not on PATH and RISC0_SERVER_PATH unset: every write (register, update, publish, adopt, deploy) is simulated with r0vm 3.1.0 and stops without it; reads work ({})",
                 r0vm_hint()
             ),
         ),
     }
 }
 
-/// Finds r0vm where risc0-zkvm 3.0.5's `get_r0vm_path` does, in its order: RISC0_SERVER_PATH;
+/// Finds r0vm where risc0-zkvm 3.1.0's `get_r0vm_path` does, in its order: RISC0_SERVER_PATH;
 /// then rzup's install directory for this client version, `$RISC0_HOME` (default `~/.risc0`)
-/// `/extensions/v3.0.5-cargo-risczero-<platform>/r0vm`, then the `v3.0.0-` one; then PATH. On
-/// Linux, `rzup install cargo-risczero 3.0.5` leaves r0vm only in that directory, with no
+/// `/extensions/v3.1.0-cargo-risczero-<platform>/r0vm`; then PATH. On Linux,
+/// `rzup install cargo-risczero 3.1.0` leaves r0vm only in that directory, with no
 /// `~/.cargo/bin` link, and risc0 still runs it from there.
 fn find_r0vm() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("RISC0_SERVER_PATH")
@@ -261,10 +261,9 @@ fn find_r0vm() -> Option<PathBuf> {
         .or_else(|| which("r0vm"))
 }
 
-/// r0vm in rzup's extensions directory: 3.0.5 first, then 3.0.0 (risc0 retries with the patch
-/// stripped).
+/// r0vm in rzup's extensions directory for 3.1.0.
 fn rzup_r0vm(extensions: &Path) -> Option<PathBuf> {
-    for prefix in ["v3.0.5-cargo-risczero-", "v3.0.0-cargo-risczero-"] {
+    for prefix in ["v3.1.0-cargo-risczero-"] {
         let mut found: Vec<PathBuf> = std::fs::read_dir(extensions)
             .ok()?
             .filter_map(Result::ok)
@@ -280,16 +279,16 @@ fn rzup_r0vm(extensions: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Where to get r0vm 3.0.5 on this platform. RISC Zero publishes prebuilt builds only for macOS
+/// Where to get r0vm 3.1.0 on this platform. RISC Zero publishes prebuilt builds only for macOS
 /// arm64 and Linux x86_64, so install.sh --with-r0vm and rzup can only fetch it there.
 const fn r0vm_hint() -> &'static str {
     if cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "linux", target_arch = "x86_64")
     )) {
-        "rzup install cargo-risczero 3.0.5, or install.sh --with-r0vm"
+        "rzup install cargo-risczero 3.1.0, or install.sh --with-r0vm"
     } else {
-        "no prebuilt r0vm 3.0.5 for this platform: cargo install --locked risc0-r0vm --version 3.0.5"
+        "no prebuilt r0vm 3.1.0 for this platform: cargo install --locked risc0-r0vm --version 3.1.0"
     }
 }
 
@@ -333,18 +332,12 @@ mod tests {
             std::fs::write(ext.join(dir).join("r0vm"), b"").unwrap();
         };
         assert_eq!(rzup_r0vm(&ext), None, "no directory yet");
-        put("v3.1.0-cargo-risczero-x86_64-unknown-linux-gnu");
-        assert_eq!(rzup_r0vm(&ext), None, "another version is not ours");
-        put("v3.0.0-cargo-risczero-x86_64-unknown-linux-gnu");
-        assert_eq!(
-            rzup_r0vm(&ext),
-            Some(ext.join("v3.0.0-cargo-risczero-x86_64-unknown-linux-gnu/r0vm"))
-        );
         put("v3.0.5-cargo-risczero-x86_64-unknown-linux-gnu");
+        assert_eq!(rzup_r0vm(&ext), None, "another version is not ours");
+        put("v3.1.0-cargo-risczero-x86_64-unknown-linux-gnu");
         assert_eq!(
             rzup_r0vm(&ext),
-            Some(ext.join("v3.0.5-cargo-risczero-x86_64-unknown-linux-gnu/r0vm")),
-            "3.0.5 wins over 3.0.0"
+            Some(ext.join("v3.1.0-cargo-risczero-x86_64-unknown-linux-gnu/r0vm"))
         );
         std::fs::remove_dir_all(&ext).unwrap();
     }

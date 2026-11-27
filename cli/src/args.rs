@@ -243,7 +243,7 @@ pub fn default_build(name: &str) -> Result<BuildConfig> {
         builder: t::BUILDER_RISC0_DOCKER,
         image_digest: hex32(DEFAULT_IMAGE_DIGEST, "default digest")?,
         image_tag: "r0.1.91.1".into(),
-        risc0_build: "3.0.5".into(),
+        risc0_build: "3.0.7".into(),
         host_risc0_rust: "1.91.1".into(),
         manifest_path: "methods/guest/Cargo.toml".into(),
         binary: name.replace('-', "_"),

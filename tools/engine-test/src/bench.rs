@@ -1,4 +1,4 @@
-//! LEZ's `cycle_bench` method (`tools/cycle_bench/src/main.rs` at v0.4.0-rc3) applied to the
+//! LEZ's `cycle_bench` method (`tools/cycle_bench/src/main.rs` at v0.4.0) applied to the
 //! registry guest, for docs/CYCLES.md.
 //!
 //! `cycle_bench` measures an operation as every transition it takes: it drives
@@ -24,7 +24,7 @@ use std::{
 use lee::{PublicTransaction, V03State, program::Program};
 use lee_core::{
     account::{AccountId, Actor, ActorState},
-    execution_state::{ExecutionEnvironment, ExecutionError, TransactionEntry, TransitionView, WholeExecution},
+    execution_state::{Authority, ExecutionEnvironment, ExecutionError, TransactionEntry, TransitionView, WholeExecution},
     from_frame,
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
     program::{PROGRAM_LOADER_ACCOUNT_ID, ReceiveInput, Transition},
@@ -208,10 +208,10 @@ pub fn measure(e: &mut Engine, label: &str, tx: &PublicTransaction, names: &BTre
         "label": label,
         "root": { "account": hex(m.execution.root.to.account_id.value()), "program": hex(m.execution.root.to.program_account_id.value()) },
         "message": hex(&m.execution.root.message),
-        "actors": m.public_context.actors.iter().map(|a| serde_json::json!({
+        "actors": m.public_context.actors.iter().map(|(a, authority)| serde_json::json!({
             "account": hex(a.account_id.value()),
             "program": hex(a.program_account_id.value()),
-            "authorized": m.public_context.authorized_accounts.contains(&a.account_id),
+            "authorized": *authority == Authority::Signer && m.public_context.authorized_accounts.contains(&a.account_id),
             "state": hex(meter.actor_reads.get(&(a.account_id, a.program_account_id)).map_or(&[][..], Vec::as_slice)),
         })).collect::<Vec<_>>(),
         "loader_states": meter.loader_reads.iter().map(|(id, s)| serde_json::json!({ "account": hex(id.value()), "state": hex(s) })).collect::<Vec<_>>(),

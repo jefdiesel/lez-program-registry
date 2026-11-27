@@ -26,12 +26,20 @@ pub struct Builder {
     pub host_rust: &'static str,
 }
 
-pub const BUILDERS: &[Builder] = &[Builder {
-    risc0_build: "3.0.5",
-    image_tag: "r0.1.91.1",
-    image_digest: DEFAULT_IMAGE_DIGEST,
-    host_rust: "1.91.1",
-}];
+pub const BUILDERS: &[Builder] = &[
+    Builder {
+        risc0_build: "3.0.7",
+        image_tag: "r0.1.91.1",
+        image_digest: DEFAULT_IMAGE_DIGEST,
+        host_rust: "1.91.1",
+    },
+    Builder {
+        risc0_build: "3.0.5",
+        image_tag: "r0.1.91.1",
+        image_digest: DEFAULT_IMAGE_DIGEST,
+        host_rust: "1.91.1",
+    },
+];
 
 pub fn builder_for(risc0_build: &str) -> Option<&'static Builder> {
     BUILDERS.iter().find(|b| b.risc0_build == risc0_build)
@@ -1117,5 +1125,12 @@ mod tests {
         assert_eq!(m.build.manifest_path, "methods/guest/Cargo.toml");
         assert!(notes.iter().any(|n| n.contains("2 guests")), "{notes:?}");
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn builders_include_v040_default_and_305() {
+        assert_eq!(BUILDERS[0].risc0_build, "3.0.7");
+        assert!(builder_for("3.0.7").is_some());
+        assert!(builder_for("3.0.5").is_some());
     }
 }

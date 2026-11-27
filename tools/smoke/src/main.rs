@@ -23,18 +23,20 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use clap::Parser;
 use common::{HashType, transaction::LeeTransaction};
 use lee::{
-    FeeDeclaration, PrivateKey, PublicTransaction, Simulation,
+    Authority, FeeDeclaration, PublicTransaction, Simulation,
     privacy_preserving_transaction::circuit::ProgramCatalog,
     program::Program,
     public_transaction::{Message as TxMessage, WitnessSet},
+    signature::Signer,
     simulate_public_transaction,
 };
 use lee_core::{
     account::{AccountId, Actor, Nonce},
-    program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader, ProgramSegment},
+    program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader},
 };
 use lezreg_program::{Instruction, actors_to_declare};
 use lezreg_types::{self as t, pda::addr, walk};
+use program_loader_core::{LoaderActorState as _, ProgramSegment};
 use sequencer_service_rpc::SequencerClient;
 use wallet::{
     AccountIdentity, WalletCore, WalletSequencerClient as _,
@@ -191,8 +193,12 @@ impl Smoke {
             }
         }
         let nonces = self.w.get_accounts_nonces(signers).await?;
-        let tx = TxMessage::new(root, message.to_vec(), declared.to_vec(), signers.iter().copied().zip(nonces).collect(), None, Vec::new());
-        let tx = PublicTransaction::new(tx.clone(), WitnessSet::for_message(&tx, &[]));
+        let public_actors = declared.iter().copied().map(|a| {
+            let auth = if signers.contains(&a.account_id) { Authority::Signer } else { Authority::None };
+            (a, auth)
+        });
+        let tx = TxMessage::new(root, message.to_vec(), public_actors, signers.iter().copied().zip(nonces).collect(), None, Vec::new());
+        let tx = PublicTransaction::new(tx, WitnessSet::from_raw_parts(Vec::new()));
         let catalog: ProgramCatalog = self.reg_program.clone().map(|p| (self.reg, p)).into_iter().collect();
         let budget = self.w.client().get_fee_state().await?.max_gas_exec;
         let sim = Simulation { public_actor_states: states, admitted_accounts: None };
@@ -241,15 +247,26 @@ impl Smoke {
         let all: Vec<AccountId> = all.into_iter().collect();
         let nonces: Vec<Nonce> = self.w.get_accounts_nonces(&all).await?;
         let nonces: BTreeMap<AccountId, Nonce> = all.iter().copied().zip(nonces).collect();
-        let keys: Vec<PrivateKey> = all
-            .iter()
-            .map(|a| self.w.get_account_public_signing_key(*a).cloned().ok_or_else(|| anyhow!("no key for {a}")))
-            .collect::<Result<_>>()?;
+        let mut tx_signers = Vec::with_capacity(all.len());
+        for a in &all {
+            let secret = self
+                .w
+                .storage()
+                .key_chain()
+                .pub_account_secret(*a)
+                .ok_or_else(|| anyhow!("no key for {a}"))?;
+            let key_type = self.w.current_key_type(*a).await?;
+            tx_signers.push(Signer::new(secret, nonces[a], key_type, key_type));
+        }
+        let public_actors = declared.into_iter().map(|a| {
+            let auth = if signers.contains(&a.account_id) { Authority::Signer } else { Authority::None };
+            (a, auth)
+        });
         let fee = FeeDeclaration::new(payer, limit, 0, wallet::max_fee_for(limit));
-        let msg = TxMessage::new(root, message, declared, nonces, Some(fee), Vec::new());
+        let msg = TxMessage::new(root, message, public_actors, nonces, Some(fee), Vec::new());
         assert!(msg.admission_evidence.is_empty());
-        let key_refs: Vec<&PrivateKey> = keys.iter().collect();
-        let tx = PublicTransaction::new(msg.clone(), WitnessSet::for_message(&msg, &key_refs));
+        let witness = WitnessSet::sign(&msg, &tx_signers);
+        let tx = PublicTransaction::new(msg, witness);
         let tx_bytes = borsh::to_vec(&tx)?.len();
         let before = self.w.get_account_balance(payer).await?;
         let hash = match self.w.client().send_transaction(LeeTransaction::Public(tx)).await {
@@ -306,7 +323,7 @@ fn build_config() -> t::BuildConfig {
         builder: t::BUILDER_RISC0_DOCKER,
         image_digest: [0; 32],
         image_tag: "r0.1.91.1".into(),
-        risc0_build: "3.0.5".into(),
+        risc0_build: "3.0.7".into(),
         host_risc0_rust: "1.91.1".into(),
         manifest_path: "methods/guest/Cargo.toml".into(),
         binary: "lez_program_registry".into(),

@@ -30,7 +30,7 @@ pub use lee_core;
 pub use spel04_shim_macros::{account_type, lez_program};
 
 use borsh::BorshSerialize;
-use lee_core::account::{AccountId, ActorState};
+use lee_core::account::{AccountId, Actor, ActorState};
 use lee_core::program::{PdaSeed, ProgramEvent, ReceiveInput, Response, SyncMessage};
 
 /// First byte of an internal effect on the wire (DESIGN §2.4).
@@ -58,6 +58,7 @@ pub struct AccountWithMetadata {
     pub is_authorized: bool,
     root_state: Option<ActorState>,
     pda_seed: Option<PdaSeed>,
+    lent_grant: Option<Actor>,
 }
 
 impl AccountWithMetadata {
@@ -67,16 +68,41 @@ impl AccountWithMetadata {
             account_id: input.receiver.account_id,
             program_account_id: input.receiver.program_account_id,
             is_root: true,
-            is_authorized: input.is_authorized,
+            is_authorized: input.is_authorized(),
             root_state: Some(input.pre_state.clone()),
             pda_seed: None,
+            lent_grant: None,
         }
     }
 
     /// An actor of `program` at `account_id`.
     #[must_use]
     pub fn at(account_id: AccountId, program: AccountId) -> Self {
-        Self { account_id, program_account_id: program, is_root: false, is_authorized: false, root_state: None, pda_seed: None }
+        Self {
+            account_id,
+            program_account_id: program,
+            is_root: false,
+            is_authorized: false,
+            root_state: None,
+            pda_seed: None,
+            lent_grant: None,
+        }
+    }
+
+    /// An actor of `program` at `account_id`, carrying its grant from `input` if the root holds it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __at_lent(account_id: AccountId, program: AccountId, input: &ReceiveInput) -> Self {
+        let actor = Actor::new(account_id, program);
+        Self {
+            account_id,
+            program_account_id: program,
+            is_root: false,
+            is_authorized: false,
+            root_state: None,
+            pda_seed: None,
+            lent_grant: input.grants.get(&actor).copied(),
+        }
     }
 
     /// A PDA actor of `program`, derived from seed components by SPEL's rule. Messages sent to
@@ -91,6 +117,7 @@ impl AccountWithMetadata {
             is_authorized: false,
             root_state: None,
             pda_seed: Some(seed),
+            lent_grant: None,
         }
     }
 
@@ -105,13 +132,17 @@ impl AccountWithMetadata {
         self.root_state.as_deref().expect("only the root actor's state is visible in LEZ 0.4")
     }
 
-    /// A sync message to this actor; carries the PDA seed so the program self-admits it.
+    /// A sync message to this actor; carries the PDA seed so the program self-admits it, and any
+    /// grant over this actor lent from the root input.
     pub fn send<M: BorshSerialize>(&self, message: &M) -> SyncMessage {
-        let m = SyncMessage::new(self.actor(), message);
-        match self.pda_seed {
-            Some(s) => m.with_pda_seeds([s]),
-            None => m,
+        let mut m = SyncMessage::new(self.actor(), message);
+        if let Some(s) = self.pda_seed {
+            m = m.with_pda_seeds([s]);
         }
+        if let Some(g) = self.lent_grant {
+            m = m.with_grants([g]);
+        }
+        m
     }
 
     /// An internal effect: variant `i` of the program's generated `Effect` enum goes on the
@@ -141,15 +172,15 @@ impl BorshSerialize for RequireSigner {
 }
 
 #[doc(hidden)]
-pub fn __require_signer(of: &AccountWithMetadata) -> SyncMessage {
-    SyncMessage::new(of.actor(), &RequireSigner)
+pub fn __require_signer(of: &AccountWithMetadata, input: &ReceiveInput) -> SyncMessage {
+    SyncMessage::new(of.actor(), &RequireSigner).with_lent_grant(input)
 }
 
 #[doc(hidden)]
 pub fn __require_signer_handler(input: &ReceiveInput) -> Response {
     assert!(input.from_own_program(), "only this program may probe a signer");
     assert!(input.message.len() == 1, "malformed signer probe");
-    assert!(input.is_authorized, "co-signer did not sign");
+    assert!(input.is_authorized(), "co-signer did not sign");
     Response::keep_state()
 }
 
@@ -161,7 +192,7 @@ pub fn __root_guard(input: &ReceiveInput, via_pda_seed: Option<[u8; 32]>) {
         return;
     };
     let seed = via_pda_seed.expect("instructions must be the transaction's root message");
-    assert!(input.is_authorized, "a PDA header's owner program must authorize it");
+    assert!(input.is_authorized(), "a PDA header's owner program must authorize it");
     assert!(
         AccountId::for_public_pda(&from.program_account_id, &PdaSeed::new(seed)) == input.receiver.account_id,
         "via_pda_seed does not derive the receiver under the sender's program"

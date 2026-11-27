@@ -15,18 +15,20 @@ use std::{
 
 use common::{HashType, transaction::LeeTransaction};
 use lee::{
-    FeeDeclaration, PrivateKey, PublicTransaction, Simulation,
+    Authority, FeeDeclaration, PublicTransaction, Simulation,
     privacy_preserving_transaction::circuit::ProgramCatalog,
     program::Program,
     public_transaction::{Message as TxMessage, WitnessSet},
+    signature::Signer,
     simulate_public_transaction,
 };
 use lee_core::{
     account::{AccountId, Actor, Nonce},
-    program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader, ProgramSegment},
+    program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader},
 };
 use lezreg_program::{Instruction, actors_to_declare};
 use lezreg_types::{self as t, BuildConfig, ContentRef, Entry, SourceRef, pda::addr, validate};
+use program_loader_core::{LoaderActorState as _, ProgramSegment};
 use sequencer_service_rpc::SequencerClient;
 use wallet::{
     WalletCore, WalletSequencerClient as _, program_facades::program_loader::ProgramLoader,
@@ -67,8 +69,8 @@ fn simulation_error(e: impl std::fmt::Display + std::fmt::Debug) -> Error {
     let m = if std::env::var_os("LEZREG_DEBUG").is_some() { format!("{e}: {e:?}") } else { e.to_string() };
     if m.contains("No such file or directory") || m.contains("r0vm") {
         Error::Config(format!(
-            "simulation needs the risc0 executor `r0vm`, which was not found ({m}). Install it with `rzup install cargo-risczero 3.0.5` \
-             (or `rzup install r0vm 3.0.5`) and put ~/.cargo/bin on PATH, or set RISC0_SERVER_PATH to the r0vm binary"
+            "simulation needs the risc0 executor `r0vm`, which was not found ({m}). Install it with `rzup install cargo-risczero 3.1.0` \
+             (or `rzup install r0vm 3.1.0`) and put ~/.cargo/bin on PATH, or set RISC0_SERVER_PATH to the r0vm binary"
         ))
     } else {
         Error::Refused(m)
@@ -296,7 +298,7 @@ impl Writer {
     /// Whether this wallet holds `a`'s signing key.
     #[must_use]
     pub fn holds(&self, a: AccountId) -> bool {
-        self.w.get_account_public_signing_key(a).is_some()
+        self.w.get_account_initial_key(a).is_some()
     }
 
     /// `program`'s actor state on `account` (empty if none).
@@ -594,15 +596,23 @@ impl Writer {
             }
         }
         let nonces = self.nonces(signers).await?;
+        let public_actors = declared.iter().copied().map(|a| {
+            let auth = if signers.contains(&a.account_id) {
+                Authority::Signer
+            } else {
+                Authority::None
+            };
+            (a, auth)
+        });
         let tx = TxMessage::new(
             root,
             message.to_vec(),
-            declared.to_vec(),
+            public_actors,
             signers.iter().copied().zip(nonces).collect(),
             None,
             Vec::new(),
         );
-        let tx = PublicTransaction::new(tx.clone(), WitnessSet::for_message(&tx, &[]));
+        let tx = PublicTransaction::new(tx, WitnessSet::from_raw_parts(Vec::new()));
         // The registry's bytecode is only needed when the registry runs (not for a plain loader
         // deploy, which may come before any registry exists).
         let catalog: ProgramCatalog = if root.program_account_id == self.reg {
@@ -783,27 +793,41 @@ impl Writer {
             .collect();
         let nonces: BTreeMap<AccountId, Nonce> =
             all.iter().copied().zip(self.nonces(&all).await?).collect();
-        let keys: Vec<PrivateKey> = all
-            .iter()
-            .map(|a| {
-                self.w
-                    .get_account_public_signing_key(*a)
-                    .cloned()
-                    .ok_or(Error::NoKey(tid(a)))
-            })
-            .collect::<Result<_>>()?;
+        let mut tx_signers = Vec::with_capacity(all.len());
+        for a in &all {
+            let secret = self
+                .w
+                .storage()
+                .key_chain()
+                .pub_account_secret(*a)
+                .ok_or(Error::NoKey(tid(a)))?;
+            let key_type = self
+                .w
+                .current_key_type(*a)
+                .await
+                .map_err(|e| Error::Wallet(e.to_string()))?;
+            tx_signers.push(Signer::new(secret, nonces[a], key_type, key_type));
+        }
+        let public_actors = declared.into_iter().map(|a| {
+            let auth = if held.contains(&a.account_id) {
+                Authority::Signer
+            } else {
+                Authority::None
+            };
+            (a, auth)
+        });
         let fee = FeeDeclaration::new(payer, limit, 0, wallet::max_fee_for(limit));
         let msg = TxMessage::new(
             root,
             message,
-            declared,
+            public_actors,
             nonces.clone(),
             Some(fee),
             Vec::new(),
         );
         debug_assert!(msg.admission_evidence.is_empty());
-        let key_refs: Vec<&PrivateKey> = keys.iter().collect();
-        let tx = PublicTransaction::new(msg.clone(), WitnessSet::for_message(&msg, &key_refs));
+        let witness = WitnessSet::sign(&msg, &tx_signers);
+        let tx = PublicTransaction::new(msg, witness);
         let tx_bytes = borsh::to_vec(&tx).map(|v| v.len()).unwrap_or(0);
         let hash = self
             .w

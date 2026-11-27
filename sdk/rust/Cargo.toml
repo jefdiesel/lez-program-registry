@@ -39,7 +39,7 @@ wallet = { workspace = true, optional = true }
 program_loader_core = { workspace = true, optional = true }
 clock_core = { workspace = true, optional = true }
 risc0-binfmt = { workspace = true, optional = true }
-risc0-zkos-v1compat = { version = "2.2.2", optional = true }
+risc0-zkos-v1compat = { version = "=2.2.3", optional = true }
 toml = { version = "0.8", optional = true }
 tokio = { version = "1.50", features = ["macros", "rt-multi-thread", "time"], optional = true }
 sequencer_service_rpc = { workspace = true, optional = true }

@@ -23,6 +23,7 @@ fn handle(_input: &ReceiveInput, sends: Vec<Send>) -> Response {
             to: Actor::new(AccountId::new(s.to_account), AccountId::new(s.to_program)),
             message: s.data,
             pda_seeds: s.pda_seeds.into_iter().map(PdaSeed::new).collect(),
+            grants: std::collections::BTreeSet::new(),
         });
     }
     r

@@ -1,15 +1,17 @@
-//! Engine-test harness: the real registry guest ELF on LEZ v0.4.0-rc3's real state machine
+//! Engine-test harness: the real registry guest ELF on LEZ v0.4.0's real state machine
 //! (`V03State`, `ValidatedStateDiff`), real signatures, real loader. No chain, no network, no
 //! fees (fee-exempt transactions), and **no admission evidence ever**: every transaction is
 //! built with an empty `admission_evidence` (DESIGN §8.2 test 7).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use borsh::BorshSerialize;
 use lee::{
-    FeeDeclaration, PrivateKey, PublicKey, PublicTransaction, V03State, ValidatedStateDiff,
+    Account, Authority, FeeDeclaration, GenesisBuilder, PublicTransaction, V03State,
+    ValidatedStateDiff,
     program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program},
     public_transaction::{Message as TxMessage, WitnessSet},
+    signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, public_account_id},
 };
 use lee_core::{
     account::{AccountId, Actor, Nonce},
@@ -17,7 +19,7 @@ use lee_core::{
 };
 use lezreg_program::{Instruction, actors_to_declare};
 use lezreg_types::{self as t, BuildConfig, ContentRef, SourceRef};
-use program_loader_core::Message as LoaderMessage;
+use program_loader_core::{LoaderActorState as _, Message as LoaderMessage};
 
 pub mod bench;
 pub mod cycles;
@@ -26,15 +28,15 @@ pub mod cycles;
 pub const T0: u64 = 1_800_000_000_000;
 
 pub struct Key {
-    pub key: PrivateKey,
+    pub secret: PublicAccountSecret,
     pub id: AccountId,
 }
 
 #[must_use]
 pub fn key(seed: u8) -> Key {
-    let key = PrivateKey::try_new([seed; 32]).expect("a valid key");
-    let id = AccountId::from(&PublicKey::new_from_private_key(&key));
-    Key { key, id }
+    let secret = PublicAccountSecret::new([seed; 32]);
+    let id = public_account_id(&secret);
+    Key { secret, id }
 }
 
 #[must_use]
@@ -136,13 +138,16 @@ impl Engine {
     /// [`Self::new`] with the given registry binary (e.g. [`artifact_elf`]).
     #[must_use]
     pub fn with_registry(registry: &'static [u8], reg: AccountId, forwarders: &[AccountId], funded: &[AccountId]) -> Self {
-        let mut programs = vec![(reg, Program::new(registry.to_vec().into()).expect("the registry guest loads"))];
+        let mut programs = vec![(reg, Program::new(registry.to_vec().into()).expect("the registry guest loads"), true)];
         let mut elfs = BTreeMap::from([(reg, registry)]);
         for f in forwarders {
-            programs.push((*f, Program::new(forwarder_elf().to_vec().into()).expect("the forwarder loads")));
+            programs.push((*f, Program::new(forwarder_elf().to_vec().into()).expect("the forwarder loads"), true));
             elfs.insert(*f, forwarder_elf());
         }
-        let state = V03State::new().with_named_programs(programs).with_public_account_balances(funded.iter().map(|a| (*a, 1_000_000)));
+        let state = GenesisBuilder::new()
+            .with_programs_at(programs)
+            .with_public_accounts(funded.iter().map(|a| (*a, Account::funded(1_000_000))))
+            .build();
         Self { state, reg, block: 0, meter: Vec::new(), declare_fee: false, elfs }
     }
 
@@ -155,7 +160,7 @@ impl Engine {
     /// Makes accounts exist (with a balance), as if funded earlier.
     pub fn fund(&mut self, accounts: &[AccountId]) {
         let state = std::mem::take(&mut self.state);
-        self.state = state.with_public_account_balances(accounts.iter().map(|a| (*a, 1_000_000)));
+        self.state = state.with_public_accounts(accounts.iter().map(|a| (*a, Account::funded(1_000_000))));
     }
 
     #[must_use]
@@ -178,12 +183,21 @@ impl Engine {
             }
         }
         let nonces: BTreeMap<AccountId, Nonce> = signers.iter().map(|k| (k.id, self.nonce(k.id))).collect();
+        let actors_with_auth = declared.into_iter().map(|a| {
+            let auth = if nonces.contains_key(&a.account_id) { Authority::Signer } else { Authority::None };
+            (a, auth)
+        });
         let fee = self
             .declare_fee
             .then(|| FeeDeclaration::new(signers[0].id, DEFAULT_PUBLIC_CYCLE_BUDGET, 0, u128::from(u64::MAX)));
-        let tx = TxMessage::new(root, message, declared, nonces, fee, Vec::new());
-        let keys: Vec<&PrivateKey> = signers.iter().map(|k| &k.key).collect();
-        let witness = WitnessSet::for_message(&tx, &keys);
+        let tx = TxMessage::new(root, message, actors_with_auth, nonces.clone(), fee, Vec::new());
+        let mut seen = BTreeSet::new();
+        let witness_signers: Vec<Signer> = signers
+            .iter()
+            .filter(|k| seen.insert(k.id))
+            .map(|k| Signer::new(&k.secret, nonces[&k.id], INITIAL_KEY_TYPE, INITIAL_KEY_TYPE))
+            .collect();
+        let witness = WitnessSet::sign(&tx, &witness_signers);
         let tx = PublicTransaction::new(tx, witness);
         assert!(tx.message.admission_evidence.is_empty());
         tx
