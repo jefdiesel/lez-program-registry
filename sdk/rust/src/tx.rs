@@ -806,7 +806,9 @@ impl Writer {
                 .current_key_type(*a)
                 .await
                 .map_err(|e| Error::Wallet(e.to_string()))?;
-            tx_signers.push(Signer::new(secret, nonces[a], key_type, key_type));
+            // Rotate to a Schnorr key, as the wallet's own transactions do
+            // (`wallet::account_manager::signer`, private in v0.4.0).
+            tx_signers.push(Signer::new(secret, nonces[a], key_type, lee_core::signing_key::KeyType::Schnorr));
         }
         let public_actors = declared.into_iter().map(|a| {
             let auth = if held.contains(&a.account_id) {

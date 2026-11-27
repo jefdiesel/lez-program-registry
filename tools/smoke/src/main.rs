@@ -256,7 +256,9 @@ impl Smoke {
                 .pub_account_secret(*a)
                 .ok_or_else(|| anyhow!("no key for {a}"))?;
             let key_type = self.w.current_key_type(*a).await?;
-            tx_signers.push(Signer::new(secret, nonces[a], key_type, key_type));
+            // Rotate to a Schnorr key, as the wallet's own transactions do
+            // (`wallet::account_manager::signer`, private in v0.4.0).
+            tx_signers.push(Signer::new(secret, nonces[a], key_type, lee_core::signing_key::KeyType::Schnorr));
         }
         let public_actors = declared.into_iter().map(|a| {
             let auth = if signers.contains(&a.account_id) { Authority::Signer } else { Authority::None };
