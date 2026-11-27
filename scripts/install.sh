@@ -8,7 +8,7 @@
 # What it does: picks the build for this OS and CPU, downloads it and the release's SHA256SUMS
 # from GitHub over HTTPS, refuses unless the SHA-256 matches, and copies `lezreg` into
 # ${LEZREG_HOME:-$HOME/.lezreg}/bin. It edits no shell startup file: it prints the PATH line for
-# you to add. With --with-r0vm / --with-storage it also fetches RISC Zero's `r0vm` 3.0.5 and the
+# you to add. With --with-r0vm / --with-storage it also fetches RISC Zero's `r0vm` 3.1.0 and the
 # Logos Storage v0.5.3 node from their own GitHub releases, each checked against a SHA-256
 # pinned in this script.
 #
@@ -22,8 +22,8 @@
 #
 # Options:
 #   --version X     install release X (e.g. 0.1.0) instead of the latest. Env: LEZREG_VERSION.
-#   --with-r0vm     also install r0vm 3.0.5, which every lezreg write needs (macOS arm64 and
-#                   Linux x86_64 only: RISC Zero publishes no other prebuilt r0vm 3.0.5).
+#   --with-r0vm     also install r0vm 3.1.0, which every lezreg write needs (macOS arm64 and
+#                   Linux x86_64 only: RISC Zero publishes no other prebuilt r0vm 3.1.0).
 #   --with-storage  also install the Logos Storage v0.5.3 node as `logos-storage`, which
 #                   `lezreg storage up` starts to upload your IDL (Linux: glibc 2.38 or newer).
 #   --allow-root    install even when run as root (refused by default).
@@ -35,10 +35,14 @@
 set -eu
 
 REPO=jefdiesel/lez-program-registry
-# r0vm 3.0.5: RISC Zero's release assets and their SHA-256 (GitHub's recorded digests).
-R0VM_URL=https://github.com/risc0/risc0/releases/download/v3.0.5
-R0VM_MACOS_ARM64=0f676055ad88d7ede06beaec3b7f850413e091db08bb7cf9969a78d9ad168562
-R0VM_LINUX_X86_64=936ef988b78f20e3bd9f80e375f3adc934b13addc6ae2680f2e5fc0bcc966158
+# r0vm 3.1.0: RISC Zero's release assets and their SHA-256 (GitHub's recorded digests).
+R0VM_URL=https://github.com/risc0/risc0/releases/download/v3.1.0
+# TODO(v0.4.0): compute and replace R0VM_MACOS_ARM64 with:
+#   curl -fsSL https://github.com/risc0/risc0/releases/download/v3.1.0/cargo-risczero-aarch64-apple-darwin.tgz | shasum -a 256
+R0VM_MACOS_ARM64=TODO_SHA256_R0VM_3_1_0_MACOS_ARM64
+# TODO(v0.4.0): compute and replace R0VM_LINUX_X86_64 with:
+#   curl -fsSL https://github.com/risc0/risc0/releases/download/v3.1.0/cargo-risczero-x86_64-unknown-linux-gnu.tgz | sha256sum
+R0VM_LINUX_X86_64=TODO_SHA256_R0VM_3_1_0_LINUX_X86_64
 # Logos Storage v0.5.3: logos-storage/logos-storage-nim release assets and their SHA-256.
 STORAGE_URL=https://github.com/logos-storage/logos-storage-nim/releases/download/v0.5.3
 STORAGE_MACOS_ARM64=7f32f62a14e555399ee003f11d1e29bba9b6ff842d973f38b5b280f018c2f6ab
@@ -63,8 +67,8 @@ Installs a released lezreg into \${LEZREG_HOME:-\$HOME/.lezreg}/bin (no sudo).
   curl --proto '=https' --tlsv1.2 -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sh -s -- [options]
 
   --version X     install release X (e.g. 0.1.0) instead of the latest (env LEZREG_VERSION)
-  --with-r0vm     also install RISC Zero's r0vm 3.0.5, which every write needs
-                  (macOS arm64 and Linux x86_64: the only prebuilt r0vm 3.0.5 builds)
+  --with-r0vm     also install RISC Zero's r0vm 3.1.0, which every write needs
+                  (macOS arm64 and Linux x86_64: the only prebuilt r0vm 3.1.0 builds)
   --with-storage  also install the Logos Storage v0.5.3 node as logos-storage
   --allow-root    install even when run as root (refused by default)
   --dry-run       print what would be downloaded and installed, and stop
@@ -265,7 +269,7 @@ newer; this system has glibc $glibc. Build from source: https://github.com/$REPO
       if [ -n "$r0_asset" ]; then
         say "  download:  $R0VM_URL/$r0_asset (SHA-256 $r0_sha), install $bin/r0vm"
       else
-        say "  r0vm:      no prebuilt r0vm 3.0.5 for $target; would print how to build it"
+        say "  r0vm:      no prebuilt r0vm 3.1.0 for $target; would print how to build it"
       fi
     fi
     if [ "$with_storage" = 1 ]; then
@@ -311,9 +315,9 @@ newer; this system has glibc $glibc. Build from source: https://github.com/$REPO
   if [ "$with_r0vm" = 1 ]; then
     if [ -z "$r0_asset" ]; then
       say ""
-      say "--with-r0vm: RISC Zero publishes no prebuilt r0vm 3.0.5 for $target; skipped (see below)."
+      say "--with-r0vm: RISC Zero publishes no prebuilt r0vm 3.1.0 for $target; skipped (see below)."
     else
-      say "Downloading RISC Zero's r0vm 3.0.5 (about 70 MB) from github.com/risc0/risc0..."
+      say "Downloading RISC Zero's r0vm 3.1.0 (about 70 MB) from github.com/risc0/risc0..."
       fetch "$R0VM_URL/$r0_asset" "$tmp/r0.tgz" || die "cannot download $R0VM_URL/$r0_asset"
       check_sha "$tmp/r0.tgz" "$r0_sha" "$r0_asset (r0vm)"
       mkdir "$tmp/r0"
@@ -363,16 +367,16 @@ newer; this system has glibc $glibc. Build from source: https://github.com/$REPO
   if [ -x "$bin/r0vm" ]; then
     say "1. r0vm: installed in $bin."
   else
-    say "1. r0vm 3.0.5, RISC Zero's executor. Every write (register, update, publish, adopt,"
+    say "1. r0vm 3.1.0, RISC Zero's executor. Every write (register, update, publish, adopt,"
     say "   deploy) is simulated with it before anything is sent; without it a write stops first."
     if [ -n "$r0_asset" ]; then
       say "   Rerun this installer with --with-r0vm, or use RISC Zero's own installer:"
-      say "     curl -L https://risczero.com/install | bash && rzup install cargo-risczero 3.0.5"
+      say "     curl -L https://risczero.com/install | bash && rzup install cargo-risczero 3.1.0"
     else
-      say "   RISC Zero publishes no prebuilt r0vm 3.0.5 for $target. Build it with Rust:"
-      say "     cargo install --locked risc0-r0vm --version 3.0.5 --root \"$home\""
+      say "   RISC Zero publishes no prebuilt r0vm 3.1.0 for $target. Build it with Rust:"
+      say "     cargo install --locked risc0-r0vm --version 3.1.0 --root \"$home\""
     fi
-    say "   lezreg finds it on PATH, in rzup's ~/.risc0/extensions/v3.0.5-cargo-risczero-*/ directory,"
+    say "   lezreg finds it on PATH, in rzup's ~/.risc0/extensions/v3.1.0-cargo-risczero-*/ directory,"
     say "   or at RISC0_SERVER_PATH."
   fi
   say ""

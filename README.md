@@ -26,8 +26,9 @@ An on-chain registry of programs on the Logos Execution Zone (LEZ 0.4), with a R
 - **No server of ours is in between.** The SDK and `lezreg` talk directly to the LEZ
   sequencer you choose, and later to your Logos Storage node. There are no analytics. The one
   default that names a host is the `testnet` profile (and the Basecamp module with no saved
-  settings): the sequencer of this project's rc3 test network, `lez.nameswallet.app`, until
-  Logos testnet 0.4 launches; `--network local`, `--rpc` or `config_set` choose another. Reads
+  settings): the sequencer of this project's test network, `lez.nameswallet.app` (currently still
+  on v0.4.0-rc3; LEZ 0.4.0 is released and Logos's public testnet 0.4 upgrade is pending);
+  `--network local`, `--rpc` or `config_set` choose another. Reads
   refuse HTTP redirects and ignore `HTTP(S)_PROXY` unless you set `LEZREG_USE_PROXY=1`, and
   `lezreg wallet` never falls back to the LEZ wallet's own default sequencer.
 
@@ -35,22 +36,23 @@ An on-chain registry of programs on the Logos Execution Zone (LEZ 0.4), with a R
 
 | Milestone | State |
 |---|---|
-| M1: program, `spel04-shim`, guest, tests, IDL, **reproducible build** | **done.** CI builds the guest on two runners, byte-identical; the image (`5ffbf8f5…6bdc` on LEZ rc3; `5f42948a…4b55` on rc1) is in [`artifacts/`](artifacts/) |
+| M1: program, `spel04-shim`, guest, tests, IDL, **reproducible build** | **done.** CI builds the guest on two runners, byte-identical; the image (`5ffbf8f5…6bdc` on LEZ rc3, v0.4.0 canonical build pending `repro.yml`; `5f42948a…4b55` on rc1) is in [`artifacts/`](artifacts/) |
 | M2: Rust SDK, `lezreg` CLI, `chain/deploy.sh` | **done** ([`docs/demo-m2.log`](docs/demo-m2.log)) |
 | M3: IDLs on Logos Storage | **done:** `idl push`, `--idl-cid push` inside register/update, `idl get` (hash-checked fetch ladder), `pin`, `pin-all`, `storage up` |
-| M4: source verification | **done:** CI rebuilds the registry with `lezreg build` (its own Dockerfile, compile offline) and gets the committed image (`5ffbf8f5…` on rc3) again. `lezreg verify` (Docker, compile offline, rebuilt vs claimed vs live), `lezreg build`, local marks (`verified`) |
+| M4: source verification | **done:** CI rebuilds the registry with `lezreg build` (its own Dockerfile, compile offline) and gets the committed image (`5ffbf8f5…` on rc3; v0.4.0 pending `repro.yml`) again. `lezreg verify` (Docker, compile offline, rebuilt vs claimed vs live), `lezreg build`, local marks (`verified`) |
 | M5: end to end in CI | **done** (`e2e.yml` green):  rc1 sequencer, Storage nodes, deploy from `artifacts/`, IDL across nodes, `verify` → Match |
 | M6: Basecamp core module `program_registry` + `registry_browser` | **done:** reads (`resolve_program`, `program_label`, `get_idl`, list and search, the app checks below) and writes (`prepare_register`, `prepare_register_third_party`, `prepare_update`, `prepare_transfer`, `prepare_freeze`, then `submit`, signed by your `lezreg` wallet through `lezreg module send`; `change_settled` event); built with `mkLogosModule`; reads published in the module catalog [`jefdiesel/logos-modules`](https://github.com/jefdiesel/logos-modules) (forked from `logos-modules-release-base`, released with `logos-modules-release-action`) for macOS and Linux, 0.3.0 with writes and `registry_browser` not released there yet. The [`registry_browser`](registry_browser/) UI module (one list of apps and programs via `list_unified`, with filters All / Verified / Has program / Installable / Mine; entry detail with the three-check verdict and the check that decided it, IDL status, verify mark; a one-screen "+ Add" through `plan_add` / `confirm_add`, LNS names handed to the Names Wallet; update/freeze) and the drop-in [`RegistryLabel.qml`](registry_browser/qml/RegistryLabel.qml); integration guide [`docs/INTEGRATE.md`](docs/INTEGRATE.md); `module.yml` CI. Names Wallet's approval sheet uses the module. Not yet: signing through the `lez_core` wallet module (no usable release) |
 | M7: JS SDK | **done** ([`sdk/js`](sdk/js), pinned to Rust by vectors): resolve, list, search by name and by author, community entries, IDL status, and the write bytes for register, third-party register and update (signing is an injected signer; no keys in the SDK) |
 | Apps by LNS name ([`docs/APPS.md`](docs/APPS.md)) | **done:** Basecamp apps checked against the LNS name that publishes them, so a copy can't pass as the real app; publishers can stay anonymous and apps unlisted. `lezreg app show/verify/record`, the module's `verify_app`, `verify_package`, `publisher_apps`. No change to the deployed program. Tested on a real chain (logos-names `wallet-e2e.sh` step 7) |
 | M8: adoption tools | **done** (e2e green on 6f0dc66): `init --detect`, `publish` (deploy+register, register or update, idempotent), `publish --from-release`, `adopt`, `stats`, `doctor`, `release prepare`, and the GitHub Action ([`action/`](action/action.yml), `verify` and `prepare` modes). Run end to end on a local rc1 chain; `e2e.yml` now runs the same flow and the Action. Not yet: `idl gen`/`idl check`, source-archive upload, the Action's opt-in `publish` mode |
 
-Logos LEZ testnet 0.4 has not launched. Until it does, `lezreg --network testnet` reads an
-embedded network file (the v2 network-file format: `"format": "names-network/1"`,
-`"version": 2` while LEZ is 0.4) that describes this project's own rc3 test network
-(`https://lez.nameswallet.app/`, registry `7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82`; it is
-reset now and then). On launch day the registry is deployed to testnet 0.4 with
-`chain/deploy.sh` and a new network file replaces the embedded one.
+LEZ 0.4.0 is released; Logos's public testnet 0.4 upgrade is pending. Until it upgrades,
+`lezreg --network testnet` reads an embedded network file (the v2 network-file format:
+`"format": "names-network/1"`, `"version": 2` while LEZ is 0.4) that describes this project's own
+test network (`https://lez.nameswallet.app/`, currently still on v0.4.0-rc3, registry
+`7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82`; it is reset now and then). Once the public
+testnet 0.4 upgrade is live, the registry is deployed to it with `chain/deploy.sh` and a new
+network file replaces the embedded one.
 
 The IDL tools for the prize spec rewrite (logos-co/lambda-prize#188) are in `lezreg idl
 encode|decode`, `lezreg call --plan` and `lezreg image-id`; [`docs/PR188.md`](docs/PR188.md) maps
@@ -93,7 +95,7 @@ Options:
   `LEZREG`.
 - To move off busy ports, set `DEMO_RPC_PORT` or `DEMO_STORAGE_PORT`.
 - `scripts/demo.sh --testnet --rpc <URL> --registry <ID>` runs the read-only walk against a public
-  sequencer. It refuses to run without those values, because testnet 0.4 has not launched.
+  sequencer. It refuses to run without those values, because the public testnet 0.4 upgrade is pending.
 
 ## Install
 
@@ -116,10 +118,10 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/jefdiesel/lez-program-r
   - Intel Macs are not supported, even from source: the LEZ crates link
     logos-blockchain-circuits, which ships no macOS x86_64 library.
 - The installer does not edit your shell files. It prints the `export PATH=...` line to add.
-- `--with-r0vm` also fetches RISC Zero's `r0vm` 3.0.5 from RISC Zero's own GitHub release,
+- `--with-r0vm` also fetches RISC Zero's `r0vm` 3.1.0 from RISC Zero's own GitHub release,
   checked against a pinned SHA-256. **Every write needs it** (see below). Prebuilt `r0vm`
-  3.0.5 exists only for macOS arm64 and Linux x86_64; elsewhere the installer prints how to
-  build it (`cargo install --locked risc0-r0vm --version 3.0.5`).
+  3.1.0 exists only for macOS arm64 and Linux x86_64; elsewhere the installer prints how to
+  build it (`cargo install --locked risc0-r0vm --version 3.1.0`).
 - `--with-storage` also fetches the Logos Storage v0.5.3 node from its official release,
   checked the same way, as `logos-storage`. `lezreg storage up` starts it, to upload your IDL.
   Its Linux builds need glibc 2.38 (Ubuntu 24.04, Debian 13 or newer). On older Linux the
@@ -165,17 +167,17 @@ only from tags: a run started by hand builds and tests but attests nothing.
   it.
 
 **Writes need `r0vm` at run time.** Every write is simulated locally with the risc0 executor
-`r0vm` 3.0.5 before it is sent. Without it a write stops with "simulation needs the risc0
+`r0vm` 3.1.0 before it is sent. Without it a write stops with "simulation needs the risc0
 executor `r0vm`" and nothing is sent. Reads (`show`, `list`, `search`, `idl get`) never need it.
 
 `lezreg` looks for `r0vm` where risc0 does, in this order:
 1. `RISC0_SERVER_PATH`, if set to the binary;
-2. rzup's install directory, `~/.risc0/extensions/v3.0.5-cargo-risczero-<platform>/r0vm`
+2. rzup's install directory, `~/.risc0/extensions/v3.1.0-cargo-risczero-<platform>/r0vm`
    (under `$RISC0_HOME` if that is set);
 3. `PATH`. The installer's `--with-r0vm` puts it in `~/.lezreg/bin`.
 
 RISC Zero's own installer works too:
-`curl -L https://risczero.com/install | bash && ~/.risc0/bin/rzup install cargo-risczero 3.0.5`.
+`curl -L https://risczero.com/install | bash && ~/.risc0/bin/rzup install cargo-risczero 3.1.0`.
 It puts `r0vm` only in the directory of step 2, which `lezreg` and `lezreg doctor` check.
 - On Linux there is no `~/.cargo/bin/r0vm` link afterwards.
 - On macOS a `~/.cargo/bin/r0vm` link exists only if rzup made one, e.g. after
@@ -192,7 +194,7 @@ Keycard.
 
 ### Build from source
 
-You need Rust (`rust-toolchain.toml` pins 1.98.1, the same as LEZ v0.4.0-rc3). On Linux also
+You need Rust (`rust-toolchain.toml` pins 1.98.1, the same as LEZ v0.4.0). On Linux also
 the PC/SC headers, pkg-config and clang (`sudo apt install libpcsclite-dev pkg-config clang`).
 Building `lezreg` needs no RISC Zero toolchain: the LEZ crates embed their programs from LEZ's
 committed artifacts. The build does download logos-blockchain-circuits' prebuilt static
@@ -212,8 +214,8 @@ lezreg --help
 
 ### A local sequencer and the registry ELF
 
-The `local` network is a LEZ v0.4.0-rc3 sequencer in standalone mode on `127.0.0.1:3062`. In a
-LEZ v0.4.0-rc3 checkout, run `just run-sequencer-standalone <home> --rpc-listen-address
+The `local` network is a LEZ v0.4.0 sequencer in standalone mode on `127.0.0.1:3062`. In a
+LEZ v0.4.0 checkout, run `just run-sequencer-standalone <home> --rpc-listen-address
 127.0.0.1:3062` (LEZ README, "Standalone mode"), and fund a wallet account from it.
 
 The registry guest is built by `cargo build --release -p lezreg-methods` and lands at
@@ -319,24 +321,27 @@ at most `--scan` entries (default 1000) and say when they stopped early.
 Writes sign with the LEZ wallet, which is built in. Its keys live in `LEE_WALLET_HOME_DIR`
 (default `~/.lee/wallet`; the wallet's own help says that variable "must be set", but lezreg
 uses the default when it is not). `lezreg wallet` always talks to lezreg's network
-(`--network`/`--rpc`): a network with no RPC, such as `testnet` before launch, is refused, and
+(`--network`/`--rpc`): a network with no RPC is refused, and
 so is `change-network`. Commands that send need `--yes` when the sequencer is not on this
 machine.
 
 ```sh
-lezreg wallet account new public          # prints Public/<id> and its pk
+lezreg wallet account new public          # prints Public/<id> and its initial key
 lezreg wallet account ls
-lezreg wallet auth-transfer send --from Public/<funded> --to-pk <pk of a new account> --amount 40000000
+lezreg wallet account import public --secret <64-hex>
+lezreg wallet auth-transfer send --from Public/<funded> --to-initial-key <initial key of a new account> --amount 40000000
 lezreg wallet set-password                # encrypt the wallet
 ```
 
 A new wallet is created **unencrypted** unless the wallet password variable is set; lezreg says
 so when it creates one. Encrypt it with `lezreg wallet set-password` before it holds a
-program's header key. `account ls` on a new wallet also lists a public and a private account
+program's header key. LEZ v0.4.0 changed wallet storage and public-account signing (Schnorr), so
+rc3 wallets do not load on v0.4.0 (create a new wallet or re-import with `--secret`).
+`account ls` on a new wallet also lists a public and a private account
 the wallet derives for itself, with paths like `/0/0/0`; you can ignore them.
 
-**How much to fund.** These figures were measured on a local rc3 sequencer at base fees 8/8
-(docs/CYCLES.md). The payer must hold the reserve while the command runs, and spends less:
+**How much to fund.** These figures were last measured on a local rc3 sequencer at base fees 8/8
+(docs/CYCLES.md; v0.4.0 re-measurement pending the canonical repro build). The payer must hold the reserve while the command runs, and spends less:
 
 | | Must hold | Spends |
 |---|---:|---:|
@@ -405,7 +410,7 @@ lezreg freeze <PROGRAM_ID>                                              # irreve
 ```
 
 The build fields default to LEZ's own builder pin (`risczero/risc0-guest-builder:r0.1.91.1@sha256:fafb377a…`,
-risc0-build 3.0.5), the binary to the entry name, and the Cargo.lock hash to zero. lezreg warns
+risc0-build 3.0.7), the binary to the entry name, and the Cargo.lock hash to zero. lezreg warns
 when you give no build flags, and `show` marks build info without a Cargo.lock hash as
 UNVERIFIED. Give at least `--binary`, `--manifest-path` and `--lock-file`, or use `lezreg
 publish`, which takes them all from `lezreg.toml` (next section).
@@ -435,7 +440,7 @@ lezreg publish --elf <program .bin or guest ELF> [--dry-run]
 `guest/Cargo.toml`; `methods/guest` wins when there are several), its bin target, the name,
 version and description from `Cargo.toml`, the IDL under `idl/`, the repository from `git remote
 origin` (as an https URL, any token in it dropped), and the canonical builder from the
-`risc0-build` version in `Cargo.lock` (3.0.5 → `risczero/risc0-guest-builder:r0.1.91.1@sha256:fafb377a…`,
+`risc0-build` version in `Cargo.lock` (3.0.7 or 3.0.5 → `risczero/risc0-guest-builder:r0.1.91.1@sha256:fafb377a…`,
 host Rust 1.91.1; an unknown version is refused, not guessed). It refuses a tree with
 uncommitted changes (`--allow-dirty` overrides), and `--ci` also writes
 `.github/workflows/lezreg.yml`.
@@ -659,7 +664,7 @@ the CLI reports the same kinds as `{"error", "kind"}`, plus `tx` when a transact
 
 ```sh
 cargo test -p lezreg-types -p lezreg-program            # unit tests
-cargo test --release -p lezreg-engine-test              # the real guest on the rc3 state machine
+cargo test --release -p lezreg-engine-test              # the real guest on the v0.4.0 state machine
 cargo test --release -p lezreg-sdk -p lezreg            # SDK against a mocked sequencer; CLI unit tests
 cargo build -p lezreg-sdk --no-default-features         # the read-only SDK still builds
 cargo test -p lezreg-idl                                # IDL drift (scripts/idl.sh --check needs spel v0.7.0)

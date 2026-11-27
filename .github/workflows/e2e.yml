@@ -1,4 +1,4 @@
-# End to end against a real LEZ v0.4.0-rc3 standalone sequencer and real Logos Storage v0.5.3
+# End to end against a real LEZ v0.4.0 standalone sequencer and real Logos Storage v0.5.3
 # nodes (DESIGN §8.3, milestone M5). Nothing here needs a secret: the payer is LEZ's own
 # published local-test genesis account (lez/testnet_initial_state, funded by networks/local.json
 # on a fresh chain), and every binary is built from source or pinned by sha256.
@@ -18,8 +18,8 @@ on:
   workflow_dispatch:
 
 env:
-  LEZ_TAG: v0.4.0-rc3
-  LEZ_COMMIT: "bafd07be"  # quoted: a hex commit can read as a number in YAML (1806e873 did)
+  LEZ_TAG: v0.4.0
+  LEZ_COMMIT: "a255b42c"  # quoted: a hex commit can read as a number in YAML (1806e873 did)
   STORAGE_ZIP: logos-storage-linux-amd64-v0.5.3.zip
   STORAGE_SHA256: 1086fae4f283cab882f133abe4d5a88cfae8d61edba9f0094c7f75b368ec9d56
   RPC: http://127.0.0.1:3062
@@ -40,7 +40,7 @@ jobs:
           curl -L https://risczero.com/install | bash
           echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
+          rzup install cargo-risczero 3.1.0
           rzup install rust
 
       - name: Restore the standalone sequencer (per LEZ commit)
@@ -120,7 +120,7 @@ jobs:
           "$L" wallet account list >/dev/null
           # PRIVATE_KEY_PUB_ACC_A in lez/testnet_initial_state/src/lib.rs (public test key; local chains only).
           payer_key=$("$GITHUB_WORKSPACE/tools/lez-test-key.sh") || exit 1
-          out=$("$L" wallet account import public --private-key "$payer_key")
+          out=$("$L" wallet account import public --secret "$payer_key")
           echo "$out"
           payer=$(echo "$out" | sed -n 's|.*Public/\([1-9A-HJ-NP-Za-km-z]*\).*|\1|p' | head -1)
           test -n "$payer"

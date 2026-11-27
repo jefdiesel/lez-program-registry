@@ -12,7 +12,7 @@ Every `lezreg` command, in one table: README §"All commands".
 
 | | |
 |---|---|
-| Network | LEZ 0.4 (v0.4.0-rc3), a test network run by this project. Not Logos's public testnet. It is reset now and then; a reset wipes every entry and changes the id below. |
+| Network | LEZ 0.4.0 is released; Logos's public testnet 0.4 upgrade is pending. This address is a test network run by this project (currently still on v0.4.0-rc3 until redeployed on v0.4.0), not Logos's public testnet. It is reset now and then; a reset wipes every entry and changes the id below. |
 | Sequencer | `https://lez.nameswallet.app/` |
 | Registry id | `7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82` |
 | Network file | embedded as `sdk/rust/network-rc3.json`: a lezreg built from this repo reaches it with `--network testnet` |
@@ -58,8 +58,8 @@ correct, just slower.
 ## Register a program (needs a person)
 
 What the person must have: the program deployed on this network, the program's header key in
-their LEZ wallet (`~/.lee/wallet`), a funded account, an IDL file, and a public git repository
-at the deployed commit. Writes also need `r0vm` 3.0.5 for the local simulation and a Logos
+their LEZ wallet (`~/.lee/wallet`; note that rc3 wallets do not load on v0.4.0), a funded account, an IDL file, and a public git repository
+at the deployed commit. Writes also need `r0vm` 3.1.0 for the local simulation and a Logos
 Storage node for the IDL upload: add `-s -- --with-r0vm --with-storage` to the install line
 (`... | sh -s -- --with-r0vm --with-storage`), then `lezreg storage up` starts the node. Before
 any write, save the network yourself: `lezreg network set <name> --rpc <url> --registry <id>`.
@@ -73,7 +73,8 @@ lz adopt <PROGRAM_ID> --dry-run           # simulate: what would be written, the
 ```
 
 `publish` does the same for a program that is not deployed yet (`--elf <program.bin>`), and
-updates an entry that is already registered. Costs on rc3: registering a deployed program
+updates an entry that is already registered. Costs (last measured on rc3; v0.4.0 re-measurement
+pending the canonical repro build): registering a deployed program
 spends about 1.5M and needs about 2.6M held; deploying and registering costs about 24 per byte
 of program (`docs/CYCLES.md`).
 

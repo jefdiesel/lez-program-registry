@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Measures what registry transactions cost on a real LEZ sequencer (docs/CYCLES.md, "On chain"):
-# a fresh standalone rc3 chain, the registry deployed from artifacts/, then each operation sent
+# a fresh standalone v0.4.0 chain, the registry deployed from artifacts/, then each operation sent
 # by lezreg, with the payer's balance read before and after. Writes one JSON line per step to
 # $OUT/chain.jsonl and the full lezreg output to $OUT/chain.log.
 #
-#   SEQ=<sequencer_service built with --features standalone at v0.4.0-rc3> \
+#   SEQ=<sequencer_service built with --features standalone at v0.4.0> \
 #   NETWORK_JSON=<lez>/lez/sequencer/service/networks/local.json \
 #   LEZREG=<lezreg> B430=<lezreg_ballast_430k.bin> B1M=<lezreg_ballast_1m.bin> \
 #   OUT=<dir> tools/cycle-bench/chain-costs.sh
@@ -40,7 +40,7 @@ for _ in $(seq 1 60); do rpc getLastBlockId >/dev/null && break; sleep 2; done
 "$L" wallet account list >/dev/null 2>&1
 # PRIVATE_KEY_PUB_ACC_A in lez/testnet_initial_state/src/lib.rs (public test key; local chains only).
 payer_key=$("$ROOT/tools/lez-test-key.sh") || exit 1
-out=$("$L" wallet account import public --private-key "$payer_key" 2>&1)
+out=$("$L" wallet account import public --secret "$payer_key" 2>&1)
 P=$(echo "$out" | sed -n 's|.*Public/\([1-9A-HJ-NP-Za-km-z]*\).*|\1|p' | head -1)
 "$L" network set cyc --rpc "$RPC" >> "$LOG" 2>&1
 export LEZREG_NETWORK=cyc

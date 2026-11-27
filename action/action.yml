@@ -83,7 +83,7 @@ runs:
           curl -L https://risczero.com/install | bash
         fi
         export PATH="$HOME/.risc0/bin:$PATH"
-        rzup install cargo-risczero 3.0.5
+        rzup install cargo-risczero 3.1.0
         rzup install rust
         # rust-toolchain.toml is read from the current directory: build from the action's repo.
         cd "$GITHUB_ACTION_PATH/.."

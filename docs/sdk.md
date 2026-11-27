@@ -7,10 +7,10 @@ walks that path three ways: Rust, JavaScript, and from a Basecamp app through th
 sequencer you choose and, for the IDL, to a Logos Storage node.
 
 You need a sequencer URL, the registry's program ID on that network, and the program ID to look
-up. On a local chain, `chain/deploy.sh` prints the registry ID. For the project's own rc3 test
-network, the RPC and registry ID are in the embedded network file (`sdk/rust/network-rc3.json`,
-section 1 "Network file"). On Logos LEZ testnet 0.4 it will be in the README once the testnet
-launches.
+up. On a local chain, `chain/deploy.sh` prints the registry ID. For the project's own test
+network (currently still on v0.4.0-rc3), the RPC and registry ID are in the embedded network file
+(`sdk/rust/network-rc3.json`, section 1 "Network file"). LEZ 0.4.0 is released and Logos's public
+testnet 0.4 upgrade is pending; its registry ID will be in the README once upgraded.
 
 ## 1. Rust
 
@@ -215,8 +215,9 @@ Install `program_registry` from the catalog
 (`https://raw.githubusercontent.com/jefdiesel/logos-modules/main/logos-repo.json`), point it at
 the network once, then call it like any core module. Every method answers
 `{success, value, error}`. With no saved settings, a module built from this repository (0.3.0 and
-later) starts from the embedded network file: the project's rc3 test network
-(`https://lez.nameswallet.app/`), its registry, its LNS program and the trusted registry image.
+later) starts from the embedded network file: the project's test network (currently still on
+v0.4.0-rc3, `https://lez.nameswallet.app/`), its registry, its LNS program and the trusted
+registry image.
 Saved settings (`config_set`) always win, and a sequencer URL alone no longer selects an LNS
 program.
 

@@ -1,7 +1,7 @@
 # The Logos modules (DESIGN §8.3 item 7, milestone M6): build program_registry and
 # registry_browser as .lgx packages with the pinned logos-module-builder, run their unit tests,
 # then install the core module into logosctl (the Logos Core runtime Basecamp runs on), load it
-# and use it against a real LEZ v0.4.0-rc3 standalone sequencer with the registry deployed:
+# and use it against a real LEZ v0.4.0 standalone sequencer with the registry deployed:
 #
 # 1. `call program_registry resolve_program <REG>` must name lez_program_registry (the M6 exit
 #    check), and `program_label` / `get_idl` must answer;
@@ -28,8 +28,8 @@ on:
 
 env:
   # Keep these equal to e2e.yml's (one sequencer cache for both).
-  LEZ_TAG: v0.4.0-rc3
-  LEZ_COMMIT: "bafd07be"  # quoted: a hex commit can read as a number in YAML
+  LEZ_TAG: v0.4.0
+  LEZ_COMMIT: "a255b42c"  # quoted: a hex commit can read as a number in YAML
   # The builder module/flake.nix and registry_browser/flake.nix pin (Basecamp 0.3.x's).
   BUILDER_REV: de169fd45d7bdf6e28ce1f151b4c34880523ace9
   LOGOSCTL_VERSION: "0.3.2"
@@ -139,7 +139,7 @@ jobs:
           "$L" wallet account list >/dev/null
           # PRIVATE_KEY_PUB_ACC_A in lez/testnet_initial_state/src/lib.rs (public test key; local chains only).
           payer_key=$("$GITHUB_WORKSPACE/tools/lez-test-key.sh") || exit 1
-          out=$("$L" wallet account import public --private-key "$payer_key")
+          out=$("$L" wallet account import public --secret "$payer_key")
           payer=$(echo "$out" | sed -n 's|.*Public/\([1-9A-HJ-NP-Za-km-z]*\).*|\1|p' | head -1)
           test -n "$payer"
           echo "PAYER=$payer" >> "$GITHUB_ENV"
@@ -197,7 +197,7 @@ jobs:
           }
           IDL='{"cid":"raw","sha256":"1111111111111111111111111111111111111111111111111111111111111111","size":16}'
           SRC='{"repo":"https://github.com/acme/token","commit":"abababababababababababababababababababab","docker_root":"."}'
-          BLD='{"image_digest":"fafb377a44e1cfca415577c48d2f7012bda99ed36f2fae27f9a663b9fe6048f0","image_tag":"r0.1.91.1","risc0_build":"3.0.5","host_risc0_rust":"1.91.1","manifest_path":"methods/guest/Cargo.toml","binary":"token"}'
+          BLD='{"image_digest":"fafb377a44e1cfca415577c48d2f7012bda99ed36f2fae27f9a663b9fe6048f0","image_tag":"r0.1.91.1","risc0_build":"3.0.7","host_risc0_rust":"1.91.1","manifest_path":"methods/guest/Cargo.toml","binary":"token"}'
           send register "{\"program\":\"$X\",\"name\":\"ci-token\",\"version\":\"1.0.0\",\"description\":\"registered through the module\",\"tags\":[\"ci\"],\"idl\":$IDL,\"source\":$SRC,\"build\":$BLD,\"image_id\":\"$(printf '44%.0s' $(seq 32))\",\"payer\":\"$PAYER\"}"
           send update "{\"program\":\"$X\",\"version\":\"1.0.1\",\"payer\":\"$PAYER\"}"
           send freeze "{\"program\":\"$X\",\"payer\":\"$PAYER\"}"

@@ -3,7 +3,7 @@
 # without modification"): a fresh checkout on a clean runner, only the README's prerequisites
 # installed, then `scripts/demo.sh --verify`. Docker and Node are on the runner, so the source
 # rebuild (F7.b, `lezreg verify --mark`, then `lezreg verified`) and the JS SDK step (U1.b) run
-# here too. The job fails on any FAIL and on any SKIP other than F8 (testnet 0.4, not launched).
+# here too. The job fails on any FAIL and on any SKIP other than F8 (public testnet 0.4 upgrade pending).
 #
 # Only shortcut: the standalone sequencer that e2e.yml builds from the pinned LEZ tag is restored
 # from e2e's cache (restore only; this job never saves) and placed where demo.sh caches its own
@@ -43,7 +43,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libpcsclite-dev pkg-config
           curl -L https://risczero.com/install | bash
-          ~/.risc0/bin/rzup install cargo-risczero 3.0.5
+          ~/.risc0/bin/rzup install cargo-risczero 3.1.0
           ~/.risc0/bin/rzup install rust
           echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
           docker --version; node --version
@@ -67,7 +67,7 @@ jobs:
       - name: scripts/demo.sh --verify
         run: scripts/demo.sh --verify
 
-      - name: No SKIP other than F8 (testnet 0.4)
+      - name: No SKIP other than F8 (public testnet 0.4 upgrade pending)
         if: always()
         run: |
           python3 - demo-out/demo.log <<'PY'

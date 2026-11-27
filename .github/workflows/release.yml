@@ -17,7 +17,7 @@
 #
 # What the build does not need: the RISC Zero toolchain. lezreg builds no guest (the LEZ crates
 # embed their programs from LEZ's committed artifacts/), so rzup is not installed here.
-# What the binary needs at run time: r0vm 3.0.5 for writes (lee is built without `prove`, so
+# What the binary needs at run time: r0vm 3.1.0 for writes (lee is built without `prove`, so
 # simulation runs in r0vm) and a Logos Storage node to upload an IDL. install.sh explains both
 # and fetches them on request (--with-r0vm, --with-storage).
 name: release
@@ -350,7 +350,7 @@ jobs:
 
               curl --proto '=https' --tlsv1.2 -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
 
-          Writes also need RISC Zero's \`r0vm\` 3.0.5, and IDL upload needs a Logos Storage node: add \`-s -- --with-r0vm --with-storage\` after \`sh\`, or see the README.
+          Writes also need RISC Zero's \`r0vm\` 3.1.0, and IDL upload needs a Logos Storage node: add \`-s -- --with-r0vm --with-storage\` after \`sh\`, or see the README.
 
           Check a download by hand: \`sha256sum -c SHA256SUMS --ignore-missing\` (catches a damaged download only), and its provenance with
           \`gh attestation verify <file> -R $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref refs/tags/$tag --deny-self-hosted-runners\`.

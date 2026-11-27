@@ -13,9 +13,9 @@
 # the Docker rebuild with no Docker); it is never counted as a pass.
 #
 # --testnet runs the read-only walk (lookup, enumeration, search, IDL, SDK example, degradation,
-# verify) against a public sequencer and a deployed registry. LEZ testnet 0.4 has not launched,
-# so it needs --rpc and --registry (or LEZREG_TESTNET_RPC / LEZREG_TESTNET_REGISTRY) and stops
-# at once without them.
+# verify) against a public sequencer and a deployed registry. LEZ 0.4.0 is released, but the
+# public testnet 0.4 upgrade is pending, so it needs --rpc and --registry (or
+# LEZREG_TESTNET_RPC / LEZREG_TESTNET_REGISTRY) and stops at once without them.
 #
 # Nothing here needs a secret or a machine of ours. The payer is LEZ's own published local-test
 # genesis account (the same one .github/workflows/e2e.yml uses); every account the demo makes is
@@ -80,8 +80,8 @@ if [ "$MODE" = testnet ] && { [ -z "$T_RPC" ] || [ -z "$T_REG" ]; }; then
 demo.sh --testnet needs the public sequencer and the deployed registry id:
   scripts/demo.sh --testnet --rpc <sequencer RPC URL> --registry <registry program id> [--storage-api <Storage REST API>]
   (or LEZREG_TESTNET_RPC / LEZREG_TESTNET_REGISTRY / LEZREG_TESTNET_STORAGE_API)
-LEZ testnet 0.4 has not launched yet, so there is no public registry id to default to. Run the
-local demo instead: scripts/demo.sh
+LEZ 0.4.0 is released, but the public testnet 0.4 upgrade is pending, so there is no public
+registry id to default to yet. Run the local demo instead: scripts/demo.sh
 EOF
   exit 2
 fi
@@ -205,7 +205,7 @@ prereqs() {
   done
   if command -v cargo >/dev/null 2>&1 && command -v rustup >/dev/null 2>&1; then echo "   ok   cargo/rustup ($(cargo --version 2>/dev/null))"
   else echo "   MISSING Rust: curl --proto '=https' -sSf https://sh.rustup.rs | sh   (rust-toolchain.toml selects $(sed -n 's/^channel = "\(.*\)"/\1/p' "$ROOT/rust-toolchain.toml"))"; miss=1; fi
-  hint="curl -L https://risczero.com/install | bash && ~/.risc0/bin/rzup install cargo-risczero 3.0.5 && ~/.risc0/bin/rzup install rust"
+  hint="curl -L https://risczero.com/install | bash && ~/.risc0/bin/rzup install cargo-risczero 3.1.0 && ~/.risc0/bin/rzup install rust"
   if [ $need_build = 1 ] || { [ "$MODE" = local ] && [ -z "${SEQUENCER_BIN:-}" ]; }; then
     if rustup toolchain list 2>/dev/null | grep -q '^risc0'; then echo "   ok   RISC Zero rust toolchain (builds the guests lezreg and LEZ embed)"
     else echo "   MISSING the RISC Zero toolchain: $hint"; miss=1; fi
@@ -338,10 +338,10 @@ start_storage() { # name api-port p2p-port [bootstrap spr]
 }
 spr() { curl -s "127.0.0.1:$1/api/storage/v1/spr" | python3 -c 'import sys,json;print(json.load(sys.stdin)["spr"])'; }
 
-# Prints "<id> <pk>" for a new public account in the current wallet (output kept out of the log).
+# Prints "<id> <initial_key>" for a new public account in the current wallet (output kept out of the log).
 new_account() {
   "$LEZREG" wallet account new public >"$OUT/new-account.txt" 2>&1
-  python3 -c 'import sys,re; t=open(sys.argv[1]).read(); print(re.search(r"Public/(\w+)",t).group(1), re.search(r"With pk (\w+)",t).group(1))' "$OUT/new-account.txt"
+  python3 -c 'import sys,re; t=open(sys.argv[1]).read(); print(re.search(r"Public/(\w+)",t).group(1), re.search(r"With initial key (\w+)",t).group(1))' "$OUT/new-account.txt"
 }
 cycles_of() { sed -n 's/.*simulated \([0-9][0-9]*\) cycles.*/\1/p' | head -1; }
 
@@ -360,7 +360,7 @@ local_demo() {
   {
     "$LEZREG" wallet config set sequencer_addr "$RPC" || true
     "$LEZREG" wallet account list
-    "$LEZREG" wallet account import public --private-key "$PAYER_KEY"
+    "$LEZREG" wallet account import public --secret "$PAYER_KEY"
   } >"$OUT/wallet-setup.txt" 2>&1
   PAYER=$(sed -n 's|.*Public/\([1-9A-HJ-NP-Za-km-z]*\).*|\1|p' "$OUT/wallet-setup.txt" | tail -1)
   [ -n "$PAYER" ] || fatal S0 "import the genesis payer account (wallet-setup.txt)"
@@ -439,7 +439,7 @@ print("   deployer entry: address", d["program"], "kind", d["deployer_entry"]["k
 sys.exit(not(d["program"]==x and d["deployer_entry"]["kind"]=="deployer" and t["kind"]=={"third_party":{"publisher":q}} and t["address"]!=x))' "$OUT/x.json" "$OUT/x-q.json" "$X" "$Q"
 
   note "Mallory gets funds, then tries to create the deployer entry of a program she did not deploy."
-  lz wallet auth-transfer send --from "Public/$PAYER" --to-pk "$M_PK" --amount 20000000 2>&1 | grep -E "^Transaction (hash|is included)" | sed 's/^/   | /'
+  lz wallet auth-transfer send --from "Public/$PAYER" --to-initial-key "$M_PK" --amount 20000000 2>&1 | grep -E "^Transaction (hash|is included)" | sed 's/^/   | /'
   printf '$ lezreg deploy artifacts/lez_program_registry.bin --no-register --payer %s --json   # X3: deployed, not registered\n' "$PAYER"
   OUTX=$("$LEZREG" --json deploy "$SAMPLE_BIN" --no-register --payer "$PAYER" 2>"$OUT/deploy-x3.err"); rc=$?
   X3=$(printf '%s' "$OUTX" | jget program)
@@ -552,7 +552,7 @@ sys.exit(not(s["repo"] and len(s["commit"])==40 and b["image_digest"].strip("0")
   fi
 
   criterion "F8  Testnet 0.4" "the registry operates end-to-end against the Logos LEZ zone on testnet 0.4"
-  record F8 SKIP "LEZ testnet 0.4 has not launched; this run is a local $LEZ_TAG chain. On launch: scripts/demo.sh --testnet --rpc ... --registry ..."
+  record F8 SKIP "LEZ 0.4.0 is released, but the public testnet 0.4 upgrade is pending; this run is a local $LEZ_TAG chain. Once upgraded: scripts/demo.sh --testnet --rpc ... --registry ..."
 
   # ------------------------------------------------------------------------------------------
   criterion "U1  Module/SDK" "a module/SDK usable by other Logos modules and third-party apps to register entries, resolve a program ID to its metadata and IDL, and run searches"

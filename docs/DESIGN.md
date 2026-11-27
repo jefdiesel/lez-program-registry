@@ -1,6 +1,6 @@
 # LEZ Program Registry: final design
 
-Status: final design, 2026-11-02. Target: λPrize LP-0023, LEZ testnet 0.4. The registry is built and tested against LEZ `v0.4.0-rc3` (`bafd07be`; moved from `v0.4.0-rc1` `1806e873` on 2026-11-13, see the rc3 note in §2.7) on a local standalone sequencer, and deployed to testnet 0.4 on the day it launches. File:line citations below are against rc1 (`lez:`) unless marked.
+Status: final design, 2026-11-02. Target: λPrize LP-0023, LEZ testnet 0.4. The registry targets LEZ `v0.4.0` (`a255b42c`; moved from `v0.4.0-rc3` `bafd07be` on 2026-11-27, and earlier from `v0.4.0-rc1` `1806e873` on 2026-11-13, see §2.7) on a local standalone sequencer, and deploys to public testnet 0.4 once its upgrade lands (LEZ 0.4.0 is released; public testnet upgrade pending). File:line citations below are against rc1 (`lez:`) unless marked.
 
 **Revised 2026-11-02 after M0 spikes (a) and (d).** Findings F1–F5 (`spikes/spel-idl/RESULT.md`) and N5 plus the measured fees (`spikes/d-deploy-and-register/RESULT.md`) are folded in below. M0 (b) and (c) are replaced by GitHub Actions reproducible builds, and (e) is deferred (§11).
 
@@ -17,7 +17,7 @@ Status: final design, 2026-11-02. Target: λPrize LP-0023, LEZ testnet 0.4. The 
 - `lez:` = `~/logos/upstream/lez-0.4-rc1`.
 - `LNS/` = `~/logos/logos-names-0.4` (branch `lez-0.4`).
 - `SPEL/` = SPEL `main` `c6f73ce` (clone at `scratchpad/src/spel-main`).
-- `risc0-build/` = `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/risc0-build-3.0.5`.
+- `risc0-build/` = `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/risc0-build-3.0.5` (original line citations; workspace now uses `risc0-build 3.0.7` / `risc0 3.1.0`).
 
 Every LEZ mechanic is cited by file. Anything we have not checked in source or on a running chain is marked **(unverified)** or **(estimate)**.
 
@@ -467,7 +467,7 @@ description = "Fungible token program"
 tags = ["token", "defi"]               # default: Cargo keywords
 [build]
 image = "risczero/risc0-guest-builder:r0.1.91.1@sha256:fafb377a44e1cfca415577c48d2f7012bda99ed36f2fae27f9a663b9fe6048f0"
-risc0_build = "3.0.5"                  # detected from Cargo.lock
+risc0_build = "3.0.7"                  # detected from Cargo.lock
 docker_root = "."
 manifest_path = "methods/guest/Cargo.toml"   # detected from [package.metadata.risc0] methods
 binary = "my_token_guest"
@@ -479,7 +479,7 @@ mirror = true                          # upload git-archive tarball to Storage
 ```
 
 `lezreg init --detect` works as follows:
-- It reads `risc0-build` from `Cargo.lock` and maps it to a builder tag and digest through a table shipped in the CLI. The table starts at `3.0.5 → r0.1.91.1@sha256:fafb377a…`.
+- It reads `risc0-build` from `Cargo.lock` and maps it to a builder tag and digest through a table shipped in the CLI. The table maps `3.0.7` and `3.0.5 → r0.1.91.1@sha256:fafb377a…`.
 - It reads `rzup` for `host_risc0_rust`.
 - It takes the remote and commit from git, and refuses a dirty tree unless `--allow-dirty` is given.
 - It records any `DockerOptions` env the guest's build script sets (`risc0-build` adds them to the Dockerfile as `ENV` lines, `docker.rs` ~165) in `BuildConfig.docker_env`. This matters for `lezreg adopt`: a program the author built earlier with custom Docker env only rebuilds to the same image if that env is replayed. If the env cannot be detected statically, `adopt` asks for it, or says the program needs a redeploy through `lezreg build`.
@@ -504,7 +504,7 @@ mirror = true                          # upload git-archive tarball to Storage
    - Otherwise `git clone`, check out `commit`, and run `git archive commit:docker_root`.
    - If both are available, their sha256 must agree. This detects force-pushes and moved tags.
    - Check `sha256(Cargo.lock) == lock_sha256`.
-3. **Build.** Emit the Dockerfile `risc0-build` 3.0.5 would emit, with exactly two changes:
+3. **Build.** Emit the Dockerfile `risc0-build` 3.0.7 (same as 3.0.5) would emit, with exactly two changes:
    - `FROM …@sha256:<image_digest>`. The tool refuses if the local image digest differs (`docker image inspect`).
    - The build step becomes `RUN --network=none cargo +risc0 build …`. Avoid a `# syntax=docker/dockerfile:1` line if possible: it pulls a frontend image from Docker Hub, which is one more network dependency on the verify path. Whether the engine's built-in BuildKit frontend accepts `RUN --network=none` (Docker ≥ 23 assumed, **unverified**) is checked in the `repro.yml` GitHub Actions job (§8.3), which replaces M0 spike (b): there is no local Docker build (decision 2026-11-02). `lezreg doctor` checks the engine version.
 
@@ -791,7 +791,7 @@ lez-program-registry/                 (MIT OR Apache-2.0)
 ├─ crates/types/       borsh records, SPEL-rule PDA derivation, validation, header decode; NO LEZ deps
 ├─ sdk/rust/           lezreg-sdk: read (JSON-RPC + borsh), fetch (Storage ladder), cache, verify-state; feature "tx" (lee/wallet)
 ├─ sdk/js/             @lezreg/sdk: dependency-free ESM reads, decoders, IDL fetch + hash check; tx via the LNS lez-tx.js encoder
-├─ verify/             Dockerfile emitter mirroring risc0-build 3.0.5, image-id + segment-walk compare, report
+├─ verify/             Dockerfile emitter mirroring risc0-build 3.0.7 / 3.0.5, image-id + segment-walk compare, report
 ├─ cli/                `lezreg` (bundles the LEZ wallet CLI as `lezreg wallet …`, as LNS does)
 ├─ module/             Logos core module `program_registry` (Rust-first mkLogosModule)
 ├─ registry_browser/   `registry_browser` ui_qml + RegistryLabel.qml (reference; not counted for adoption)
@@ -875,7 +875,7 @@ The module is Rust-first `mkLogosModule`. Its layout is copied from `LNS/basecam
 
 **What M6 built (2026-11-13).** `prepare_*` builds the bare `Instruction` and every actor to declare without any LEZ dependency (`module/rust-lib/src/writes.rs`: a mirror of the program's `Instruction` and of `actors_to_declare`, pinned to the real ones by `module/rust-lib/testdata/write-vectors.json`, which `sdk/rust/tests/module_vectors.rs` writes from the program crate). It reads the entry (revision, author, frozen) and the chain clock (the `now` the 10-minute window is checked against), and returns a `lezreg-change/1` JSON: ordered `accounts` `[{account, program, signs}]`, `root` index, `message` hex, `entry`, `expires_at`, optional `payer`/`allow_remote`. Errors carry a stable `code` beside the text. `submit` runs it as a background job and fires `change_settled`.
 
-**How `submit` signs.** Through the person's `lezreg` CLI: `lezreg module send` reads the change on stdin, decodes the message with the real program crate, re-derives the actors and signers and refuses any difference (`Writer::send_prepared`), then simulates, sizes gas, signs, sends and settles it as every CLI write does. This is the Names pattern on 0.4 (`names module send`). Spending through a sequencer that is not on this machine needs the change's explicit `allow_remote` (the CLI's `--yes`). **`lez_core` is not usable yet:** logos-execution-zone-module 0.6.0 (#72, merged 2026-11-13) adds `send_generic_public_transaction(account_ids, root_mention, signing_requirements, message, payer, actor_state_program_account_ids)`, which takes a change one to one (we need no PDA evidence), but it has no release, it is built with builder `5f74cdb` (Basecamp 0.3.x loads `de169fd`) against LEZ `v0.4.0-rc1` (the registry now runs on rc3), and its send (rc1 `WalletCore::send_public`) neither simulates nor sizes gas: it declares the wallet config's fixed `gas_limit`, so a refused change would be a charged revert at that whole limit. rc3's wallet measures gas by simulating when no limit is set, so a `lez_core` rebuilt on rc3 would not have that problem. `submit` with `"signer": "lez_core"` answers `code: "lez_core_unavailable"` until then.
+**How `submit` signs.** Through the person's `lezreg` CLI: `lezreg module send` reads the change on stdin, decodes the message with the real program crate, re-derives the actors and signers and refuses any difference (`Writer::send_prepared`), then simulates, sizes gas, signs, sends and settles it as every CLI write does. This is the Names pattern on 0.4 (`names module send`). Spending through a sequencer that is not on this machine needs the change's explicit `allow_remote` (the CLI's `--yes`). **`lez_core` is not usable yet:** logos-execution-zone-module 0.6.0 (#72, merged 2026-11-13) adds `send_generic_public_transaction(account_ids, root_mention, signing_requirements, message, payer, actor_state_program_account_ids)`, which takes a change one to one (we need no PDA evidence), but it has no release, it is built with builder `5f74cdb` (Basecamp 0.3.x loads `de169fd`) against LEZ `v0.4.0-rc1` (the registry now targets v0.4.0), and its send (rc1 `WalletCore::send_public`) neither simulates nor sizes gas: it declares the wallet config's fixed `gas_limit`, so a refused change would be a charged revert at that whole limit. rc3/v0.4.0's wallet measures gas by simulating when no limit is set, so a `lez_core` rebuilt on v0.4.0 would not have that problem. `submit` with `"signer": "lez_core"` answers `code: "lez_core_unavailable"` until then.
 
 **Consent (after the M6 security review).** The module gates on `current_caller()` (as the Names module does). `config_set`, `signer_status`, `pending_requests`, `approve_request` and `deny_request` answer `code: "not_allowed"` to anyone but `registry_browser` and the host; `sequencer`, `registry`, `cli`, `basecamp_data` and `registry_images` are the host's alone, and `lezreg module send` signs only for a (sequencer, registry) pair the user saved with `lezreg network set` (the image check reads the registry from that sequencer). A squatter of the name `registry_browser` can still sign without a request on that saved network: update, transfer or freeze entries the wallet authors. An upgrade of the real registry stops all signing until its image is pinned or the module and lezreg are updated. Reads and `prepare_*` stay open. Each `prepare_*` mints a random `change_id` kept with the preparer's identity and the full change; `submit` takes only that change, from that caller, unchanged, once, before its window ends, and from any other app it signs nothing: the change waits as a request (expiring with the change) until the person approves it in `registry_browser`. The confirm card shows what the module decoded from its own instruction (`summary.values`), the entry as it is, full ids, the payer, "spends real funds" when `allow_remote` is set, and a gas cap and maximum fee that `lezreg module send` enforces. Chain text is shown as plain text, cleaned of bidi and zero-width characters, in the module's labels and every QML `Text`. **The gate trusts a package name the package chose for itself**: an installed package that calls itself `registry_browser` with a higher version replaces the real one (the package manager checks files against the package's own manifest hashes; packages are unsigned) and is then trusted. Until the module checks `registry_browser`'s publisher through its LNS app record (docs/APPS.md, the app-check rework), that is the residual risk; INTEGRATE §5 says so. Proven from a real second module (`tools/caller-probe`). `logosctl` reaches the module as the host whatever client token it presents. The CLI still checks that a change is exactly the registry transaction it claims to be, and that the registry runs trusted code (§10).
 
@@ -1010,7 +1010,7 @@ These are regression pins for the source facts in §2.1:
 
 ### 8.3 End to end against a real standalone sequencer (`e2e.yml`, on push to `main` and on PRs)
 
-1. Build `sequencer_service --features standalone` at `v0.4.0-rc1` (`lez/sequencer/service/Cargo.toml:62-63`), cached per LEZ commit.
+1. Build `sequencer_service --features standalone` at `v0.4.0` (`lez/sequencer/service/Cargo.toml:62-63`), cached per LEZ commit.
 2. `setup --config networks/local.json --funding-public-key … --create-channel`, then `start --rpc-listen-address 127.0.0.1:3062` (`Justfile:142-145`; the kill-check commands).
 3. Start one Storage v0.5.3 node from the release binary. A second node is added for the two-node fetch test.
 4. `chain/deploy.sh` deploys REG (`CreateHeader`, then `RegisterDeployer` at `(REG, REG)`, §7.5), then **asserts header `image_id` == `artifacts/*.imageid`**.
@@ -1025,7 +1025,7 @@ These are regression pins for the source facts in §2.1:
    - degradation: bogus CID, hash mismatch, unparseable IDL, Storage stopped;
    - `UpdateHeader` of the sample, which shows **stale**;
    - `lezreg verify <REG> --deep` giving `Match`.
-6. **`repro.yml`** builds with Docker `r0.1.91.1@sha256:fafb377a…`, diffs `artifacts/` (like LEZ `ci.yml:549-591`), and rebuilds once more with our `--network=none` Dockerfile, asserting identical bytes. It also runs the golden check that rebuilding rc3 `clock` gives `7c356824…4c3e` (rc1's was `6f7b8745…b378`).
+6. **`repro.yml`** builds with Docker `r0.1.91.1@sha256:fafb377a…`, diffs `artifacts/` (like LEZ `ci.yml:549-591`), and rebuilds once more with our `--network=none` Dockerfile, asserting identical bytes. It also runs the golden check that rebuilding v0.4.0 `clock` matches LEZ's committed `clock.bin` (rc3's image id was `7c356824…4c3e`; rc1's was `6f7b8745…b378`).
 7. **`module.yml`:** `nix build .#lgx-portable`, then logosctl `package install`, `module load`, `call program_registry resolve_program <REG>` against the e2e sequencer (the `LNS/.github/workflows/basecamp-linux-test.yml` pattern).
 8. JS vectors: JS-built transactions equal the Rust bytes and run through the engine.
 
