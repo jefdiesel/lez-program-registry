@@ -83,8 +83,8 @@ of program (`docs/CYCLES.md`).
   (needs the risc0 guest toolchain; `cycles_match_docs_cycles_md` checks `docs/CYCLES.md`), and
   `node --test` (JS SDK and the browser's logic). The module's tests run in `module.yml`. The full
   list is README §Tests.
-- The Basecamp module (`module/`, `program_registry` 0.4.0) and its app (`registry_browser`
-  0.2.1, needs module >= 0.4.0): `check_app` fetches an app's `metadata.json` and release
+- The Basecamp module (`module/`, `program_registry` 0.4.1) and its app (`registry_browser`
+  0.2.2, needs module >= 0.4.1): `check_app` fetches an app's `metadata.json` and release
   digests from GitHub (only `raw.githubusercontent.com` and `api.github.com`, no redirects, no
   proxy; the reader is `lezreg_sdk::github`, shared with `lezreg`) for the three checks;
   `confirm_add` uploads the descriptor and stub through Basecamp's `storage_module` before
