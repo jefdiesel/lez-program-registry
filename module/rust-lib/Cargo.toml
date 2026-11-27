@@ -17,6 +17,10 @@ crate-type = ["staticlib"]
 # a standalone Nix module build after pushing.
 lezreg-sdk = { path = "../../sdk/rust", default-features = false }
 serde_json = "1"
+# check_app: HTTPS reads of GitHub (metadata.json, release digests); the SDK's own HTTP client.
+ureq = "3.4.2"
+# The Storage node's peer id (base58) as the descriptor's peer hint.
+bs58 = "0.5"
 hex = "0.4"
 # The module builds registry instructions itself (src/writes.rs), with the borsh lezreg-types uses.
 borsh = { version = "1.5.7", features = ["derive"] }

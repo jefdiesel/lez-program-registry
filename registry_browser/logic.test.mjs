@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 // engine. Run with: node registry_browser/logic.test.mjs
 import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
-  parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines } from "./qml/logic.mjs";
+  parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
+  checkInput, fetchedLine, uploadedText, withVerdict } from "./qml/logic.mjs";
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -118,7 +119,7 @@ check("verdict badges", ["verified", "verified_digest", "held_in_trust", "listed
 check("legRows marks the failed check", legRows(uApp.verdict).map((l) => [l.state, l.failed]), [["failed", true], ["not_checked", false], ["not_checked", false]]);
 check("legRows words", legRows(uApp.verdict)[0].text, "Its LNS name is held in trust for the developer to claim; it has no app record. (held)");
 const leg2 = { status: "listed", failed_leg: "leg2_metadata", failed_check: "metadata_missing", leg1_lns: { status: "passed" }, leg2_metadata: { status: "failed", check: "metadata_missing", reason: "" }, leg3_release: { status: "not_checked" } };
-check("metadata_missing is 'not checked here', not the developer's fault", legRows(leg2)[1].text.startsWith("Not checked here"), true);
+check("metadata_missing says the repository has none (the module reads it now)", legRows(leg2)[1].text, "The repository has no metadata.json on its default branch.");
 check("failedLine names the leg", failedLine(leg2).startsWith("Decided by check 2. Repository metadata.json:"), true);
 check("failedLine empty when verified", failedLine({ is_verified: true }), "");
 check("unchecked leg", legRows({ leg1_lns: { status: "unchecked", reason: "rate‮limited" } })[0].text, "Could not be checked: ratelimited");
@@ -172,6 +173,23 @@ for (const f of ["qml/Main.qml", "qml/RegistryLabel.qml"]) {
   check(`${f}: every Text is plain text`, plain, texts.length);
   check(`${f}: no rich text anywhere`, /RichText|StyledText|MarkdownText|AutoText|Text\.AutoText/.test(src.replace(/textFormat:\s*Text\.PlainText/g, "")), false);
 }
+
+// check_app (program_registry 0.4.0): what is asked, what was read, what was uploaded.
+const appU = unified({ address: "E", module: "bosphorus_ui", lns_name: "bosphorus", version: "0.2.0", is_pure_app: true,
+  entry: { name: "bosphorus_ui", version: "0.2.0", source: { repo: "https://github.com/x/y" } },
+  descriptor: { repo: "https://github.com/merkle-groot/bosphorus", release: { version: "0.2.0", files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }, { file: "bad" }] } } });
+check("checkInput takes the descriptor's repo, version and release files", checkInput(appU, ""),
+  { module: "bosphorus_ui", lns_name: "bosphorus", repo: "https://github.com/merkle-groot/bosphorus", version: "0.2.0", release_files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }] });
+check("checkInput with a downloaded .lgx", checkInput(appU, " /tmp/a.lgx ").lgx_paths, ["/tmp/a.lgx"]);
+check("checkInput: unreleased is no version", checkInput(unified({ module: "bubble", version: "unreleased", entry: { name: "bubble", version: "unreleased", source: { repo: "" } } }), "").version, undefined);
+check("fetchedLine", fetchedLine({ fetched: { repo: "o/r", metadata: "present", release: "release v1" }, cached: true }),
+  "Read from GitHub (o/r): metadata.json present; releases: release v1 (kept from a check a few minutes ago).");
+check("fetchedLine: not GitHub", fetchedLine({ fetched: { note: "only GitHub repositories are checked" } }), "Not read: only GitHub repositories are checked.");
+check("fetchedLine: nothing read", fetchedLine({ fetched: { metadata: "not fetched", release: "not fetched" } }), "");
+check("uploadedText", uploadedText({ descriptor_cid: "zA", stub_cid: "zB" }, "Bosphorus"),
+  "On Logos Storage: app descriptor zA, stub site zB. Publish the stub at lns://bosphorus from the Names Wallet (site CID above).");
+check("uploadedText: nothing", uploadedText(null, ""), "");
+check("withVerdict updates the row", withVerdict(appU, { status: "verified_digest", is_verified: true }).isVerified, true);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

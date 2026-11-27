@@ -260,6 +260,36 @@ possible: the manifest's `hashes.root` is a claim, and only files prove it. The 
 these same SDK calls (`Contents::from_installed` / `from_lgx` and `Names::verify`), so its
 `files_verified` and `root_mismatch` verdicts mean what the CLI's do.
 
+### Apps in the registry (module 0.4.0)
+
+`list_unified(options)` lists apps and programs as one list with their three-check verdicts;
+`check_app(input)` runs the three checks for one app with evidence the module fetches itself:
+the LNS name (leg 1), then the repository's default-branch `metadata.json` from
+`raw.githubusercontent.com` (leg 2, only once leg 1 passes), then the release files' SHA-256
+digests from `api.github.com`'s releases list (leg 3, only once leg 2 passes). It fetches only
+from those two GitHub hosts over HTTPS (no redirects, 5 s connect and 10 s request timeouts,
+64 KiB and 2 MiB caps); any other repository is "not checked". A passing check is
+`verified_digest` (the digest is GitHub's); a downloaded `.lgx` in `lgx_paths` makes it a full
+`verified`. Results are kept 5 minutes (30 seconds when GitHub could not be read), and
+`list_unified` shows a kept result for the same module, name and repository; an app it has not
+checked is "not checked yet" there, never a claim about its repository.
+
+```qml
+var v = JSON.parse(logos.callModule("program_registry", "check_app", [JSON.stringify({
+    module: "bosphorus_ui", lns_name: "bosphorus", repo: "https://github.com/merkle-groot/bosphorus",
+    version: "0.2.0" })]))
+// v.value: { status: "verified_digest" | "listed" | "mismatch" | "unchecked" | …, failed_check,
+//            leg1_lns, leg2_metadata, leg3_release, fetched: {repo, metadata, release, …}, cached }
+```
+
+`plan_add(input)` builds an add (descriptor, stub preview, the change) and sends nothing;
+`confirm_add(plan)` first puts the `lezreg-app/1` descriptor and the stub site on Logos Storage
+through Basecamp's `storage_module`, then signs the change with the descriptor's Storage CID
+as the entry's `idl` (the sha256 and size the plan showed; the node's peer id as the hint). If
+an upload fails nothing is signed. Another app's add waits for the person's approval and is
+uploaded only then. The answer's `uploaded` gives `descriptor_cid` and `stub_cid` (publish the
+stub at the app's LNS name with the Names Wallet).
+
 The SDK reads LNS records up to version 7, so names that carry an NFT deed work in the CLI's
 `lezreg app` commands and in the module's app checks (`publisher_apps`, `verify_app`,
 `verify_package`).

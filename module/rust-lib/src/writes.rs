@@ -438,6 +438,18 @@ pub fn register_third_party(reg: &AccountId, v: &Value, now: u64, live_image: Op
     Ok(Built::new("RegisterThirdParty", publisher, ix, &rest, &[publisher], at))
 }
 
+/// Replaces the `idl` a register instruction writes: the app descriptor's Storage CID once
+/// `confirm_add` has uploaded it (same sha256 and size, so the same content).
+pub fn set_idl(ix: &mut Instruction, c: ContentRef) -> Res<()> {
+    match ix {
+        Instruction::RegisterDeployer { idl, .. } | Instruction::RegisterThirdParty { idl, .. } => {
+            *idl = c;
+            Ok(())
+        }
+        _ => Err(Failure::input("only a register change carries an IDL to upload")),
+    }
+}
+
 /// The entry an author-side change targets: `entry` (an entry address), or `program` for its
 /// deployer entry, which lives at the program's own account.
 pub fn target(v: &Value) -> Res<AccountId> {

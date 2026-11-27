@@ -17,7 +17,9 @@ use std::path::PathBuf;
 
 mod app_ops;
 mod bridge;
+mod github;
 mod network_file;
+mod storage_up;
 pub mod writes;
 
 use lezreg_sdk::{
@@ -185,6 +187,16 @@ pub trait ProgramRegistryModule: Send + 'static {
     /// the directory account, also evaluates transfer readiness and returns the exact transfer steps.
     fn check_claim(&mut self, input_json: String) -> String;
 
+    /// The three checks with the evidence fetched by the module: the LNS name (leg 1), then the
+    /// repository's default-branch `metadata.json` from `raw.githubusercontent.com` (leg 2, only
+    /// once leg 1 passes or the name is held in trust), then the release files' SHA-256 digests
+    /// from `api.github.com`'s releases list (leg 3, only once leg 2 passes). GitHub over HTTPS
+    /// only; any other repository is "not checked". `input_json`: `{module, lns_name?, repo?,
+    /// version?, release_files? ([{file, module}]), metadata_path?, lgx_paths?, refresh?}`. The
+    /// answer is `check_claim`'s plus `fetched` (what was read, from where) and `cached`. Results
+    /// are kept for a few minutes (failures for less) and `list_unified` shows them.
+    fn check_app(&mut self, input_json: String) -> String;
+
     /// Generates the deterministic zero-JS static stub HTML page for `lns://<name>` (`<= 16 KB`),
     /// embedding the deterministic registry entry link and Held-in-Trust banner when applicable.
     /// Writing to `out_dir` is restricted to trusted callers (`code: "not_allowed"` otherwise).
@@ -222,11 +234,13 @@ pub struct ProgramRegistry {
     names: Option<(String, AccountId, Names<HttpRpc>)>,
     /// `(module, root)` → (verdict, when), for [`APP_CHECK_TTL_MS`].
     checked: std::collections::HashMap<(String, [u8; 32]), (Value, u64)>,
+    /// `check_app` results by [`app_check_key`]: (answer, verdict, when, how long it is kept).
+    app_checks: std::collections::HashMap<String, (Value, lezreg_sdk::VerificationResult, u64, u64)>,
 }
 
 impl ProgramRegistry {
     fn with_settings(sequencer: String, registry: Option<AccountId>, storage_api: String, lns: Option<AccountId>, basecamp_data: Option<PathBuf>) -> Self {
-        Self { sequencer, registry, storage_api, lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, checked: std::collections::HashMap::new() }
+        Self { sequencer, registry, storage_api, lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, checked: std::collections::HashMap::new(), app_checks: std::collections::HashMap::new() }
     }
 }
 
@@ -427,6 +441,8 @@ struct Request {
     change: Value,
     /// Set once approved (the job) or denied.
     outcome: Option<Result<String, ()>>,
+    /// An add's descriptor and stub, uploaded only once the person approves.
+    upload: Option<AddUpload>,
 }
 
 static REQUESTS: std::sync::Mutex<std::collections::BTreeMap<String, Request>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -442,6 +458,174 @@ const IDL_RETRY_MS: u64 = 60_000;
 const IDL_FETCHES_PER_MINUTE: u32 = 4;
 /// The browser opens entries one after another: a larger allowance.
 const IDL_FETCHES_PER_MINUTE_TRUSTED: u32 = 30;
+
+/// A `check_app` whose fetches all answered is kept this long; one that could not fetch
+/// (GitHub unreachable, rate-limiting) only briefly, so a Retry soon means something.
+const APP_CHECK_FETCH_TTL_MS: u64 = 5 * 60 * 1000;
+const APP_CHECK_FAIL_TTL_MS: u64 = 30 * 1000;
+/// Fresh `check_app` checks (each at most two GitHub reads) a caller may start a minute: the
+/// GitHub API allows an anonymous machine 60 reads an hour.
+const APP_CHECKS_PER_MINUTE: u32 = 4;
+const APP_CHECKS_PER_MINUTE_TRUSTED: u32 = 20;
+/// Fresh checks each caller started, by caller identity: (window start, count).
+static APP_CHECKS: std::sync::Mutex<std::collections::BTreeMap<String, (u64, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// How a `check_app` result is found again, also by `list_unified`: the module, the LNS name
+/// it claims and its repository (normalized).
+fn app_check_key(module: &str, lns_name: Option<&str>, repo: Option<&str>) -> String {
+    let repo = repo.and_then(lezreg_sdk::app_verify::normalize_repo_url).unwrap_or_default();
+    format!("{}\n{}\n{repo}", module.trim(), lns_name.unwrap_or("").trim().to_ascii_lowercase())
+}
+
+fn metadata_label(m: &lezreg_sdk::RepoMetadataInput) -> String {
+    match m {
+        lezreg_sdk::RepoMetadataInput::Present(_) => "present".into(),
+        lezreg_sdk::RepoMetadataInput::Missing => "missing (the default branch has none)".into(),
+        lezreg_sdk::RepoMetadataInput::Unavailable(w) => format!("unavailable: {}", clean(w)),
+    }
+}
+
+/// `check_app` without its cache: leg by leg, fetching only what the next leg needs (leg 2
+/// once leg 1 passes or the name is held in trust, leg 3 once leg 2 passes or likewise), from
+/// GitHub through `http`. Also says whether every fetch it tried answered.
+fn check_app_core(
+    input: &Value,
+    mut resolver: impl FnMut(&str) -> Result<Option<lezreg_sdk::lns::Profile>, String>,
+    http: &dyn github::Http,
+) -> Result<(Value, lezreg_sdk::VerificationResult, bool), writes::Failure> {
+    use lezreg_sdk::{LegOutcome, RepoMetadataInput};
+    const NOT_YET: &str = "not checked yet";
+    let mut memo: std::collections::HashMap<String, Option<lezreg_sdk::lns::Profile>> = std::collections::HashMap::new();
+    let mut resolve = |name: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> {
+        if let Some(p) = memo.get(name) {
+            return Ok(p.clone());
+        }
+        let p = resolver(name)?;
+        memo.insert(name.to_owned(), p.clone());
+        Ok(p)
+    };
+    let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let module = text("module").unwrap_or_default();
+    let repo = text("repo");
+    let gh = repo.as_deref().and_then(github::github_repo);
+    let explicit_meta = input.get("metadata_json").is_some_and(|v| !v.is_null());
+    let explicit_release = input.get("release").is_some_and(|v| !v.is_null())
+        || input.get("lgx_paths").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let mut fetched = app_ops::Fetched {
+        metadata: Some(RepoMetadataInput::Unavailable(NOT_YET.into())),
+        release: Some(github::ReleaseEvidence::Unavailable(NOT_YET.into())),
+    };
+    let mut info = json!({
+        "repo": gh.as_ref().map(|(o, r)| format!("{o}/{r}")),
+        "metadata": if explicit_meta { "given" } else { "not fetched" },
+        "release": if explicit_release { "given" } else { "not fetched" },
+    });
+    let mut complete = true;
+    let (mut out, mut v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+    let held = |out: &Value| out["held_in_trust"] == true;
+
+    let Some((owner, name)) = gh else {
+        let why = if repo.is_none() {
+            "the entry names no repository".to_owned()
+        } else {
+            "only GitHub repositories (https://github.com/<owner>/<repo>) are checked from Basecamp".to_owned()
+        };
+        fetched.metadata = Some(RepoMetadataInput::Unavailable(why.clone()));
+        fetched.release = Some(github::ReleaseEvidence::Unavailable(why.clone()));
+        let (o2, v2) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+        let mut o2 = o2;
+        info["note"] = json!(why);
+        o2["fetched"] = info;
+        return Ok((o2, v2, true));
+    };
+
+    if v.leg1 == LegOutcome::Passed || held(&out) {
+        if !explicit_meta {
+            let path = text("metadata_path").unwrap_or_else(|| "metadata.json".to_owned());
+            let m = github::fetch_metadata(http, &owner, &name, &path);
+            complete &= !matches!(m, RepoMetadataInput::Unavailable(_));
+            info["metadata"] = json!(metadata_label(&m));
+            if github::metadata_path_ok(&path) {
+                info["metadata_url"] = json!(github::metadata_url(&owner, &name, &path));
+            }
+            fetched.metadata = Some(m);
+            (out, v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+        }
+        if (v.leg2 == LegOutcome::Passed || held(&out)) && !explicit_release {
+            let file_modules = input
+                .get("release_files")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|f| Some((f["file"].as_str()?.to_owned(), f["module"].as_str()?.to_owned())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let q = github::ReleaseQuery { module: module.clone(), version: text("version"), file_modules };
+            let ev = github::fetch_releases(http, &owner, &name, &q);
+            complete &= !matches!(ev, github::ReleaseEvidence::Unavailable(_));
+            info["release"] = json!(ev.label());
+            info["releases_url"] = json!(github::releases_url(&owner, &name));
+            fetched.release = Some(ev);
+            (out, v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+        }
+    }
+    out["fetched"] = info;
+    Ok((out, v, complete))
+}
+
+/// What `confirm_add` puts on Logos Storage for a planned add, by the plan's `change_id`: the
+/// `lezreg-app/1` descriptor (when it is the entry's `idl`) and the stub site, with the built
+/// change whose `idl` gets the descriptor's Storage CID. Only what the module itself generated
+/// at plan time, never bytes from the caller's JSON.
+struct AddUpload {
+    built: writes::Built,
+    descriptor: Option<DescriptorUpload>,
+    stub: Option<String>,
+    expires: u64,
+}
+
+struct DescriptorUpload {
+    filename: String,
+    text: String,
+    sha256: [u8; 32],
+    size: u32,
+}
+
+static ADD_UPLOADS: std::sync::Mutex<std::collections::BTreeMap<String, AddUpload>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn stash_upload(id: &str, up: AddUpload) -> Result<(), writes::Failure> {
+    let mut u = ADD_UPLOADS.lock().map_err(|_| writes::Failure::new("error", "planned uploads unavailable"))?;
+    let now = now_ms();
+    u.retain(|_, x| x.expires > now);
+    if u.len() >= PREPARED_TOTAL {
+        return Err(writes::Failure::new("too_many_changes", "too many adds are waiting to be confirmed; try again in a few minutes"));
+    }
+    u.insert(id.to_owned(), up);
+    Ok(())
+}
+
+/// The planned uploads of `change` (taken: once).
+fn take_upload(change: &Value) -> Option<AddUpload> {
+    let id = change["change_id"].as_str()?;
+    ADD_UPLOADS.lock().ok()?.remove(id)
+}
+
+#[cfg(not(test))]
+fn with_storage<T>(f: impl FnOnce(&mut dyn storage_up::Storage) -> T) -> T {
+    let mut s = storage_up::StorageModule::default();
+    f(&mut s)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_STORAGE: std::cell::RefCell<storage_up::fake::FakeStorage> = std::cell::RefCell::new(storage_up::fake::FakeStorage::default());
+}
+
+#[cfg(test)]
+fn with_storage<T>(f: impl FnOnce(&mut dyn storage_up::Storage) -> T) -> T {
+    TEST_STORAGE.with(|s| f(&mut *s.borrow_mut()))
+}
 
 #[cfg(test)]
 fn config_path() -> Option<PathBuf> {
@@ -786,16 +970,102 @@ impl ProgramRegistry {
             if r.values().filter(|q| q.by == by && q.outcome.is_none()).count() >= 5 {
                 return Err(writes::Failure::new("too_many_requests", "this app already has 5 changes waiting for approval"));
             }
-            r.insert(id.clone(), Request { from: from.clone(), by, at, expires, change, outcome: None });
+            let upload = take_upload(&change);
+            r.insert(id.clone(), Request { from: from.clone(), by, at, expires, change, outcome: None, upload });
             return Ok(json!({"request": id, "state": "awaiting_approval", "from": from, "expires_at": expires,
                              "note": "the person approves or refuses it in the Program Registry app before it expires"}));
         }
-        self.start_job(&change, &caller.identity())
+        match take_upload(&change) {
+            None => self.start_job(&change, &caller.identity()),
+            Some(up) => match self.upload_and_patch(&change, &up) {
+                Ok((patched, uploaded)) => {
+                    let mut job = self.start_job(&patched, &caller.identity())?;
+                    job["uploaded"] = uploaded;
+                    Ok(job)
+                }
+                Err(f) => {
+                    // Nothing was signed: the plan stays confirmable (Retry) until it expires.
+                    if let (Some(id), Ok(mut p)) = (change["change_id"].as_str(), PREPARED.lock()) {
+                        p.insert(id.to_owned(), Prepared { by: caller.identity(), change: change.clone(), expires });
+                        let _ = stash_upload(id, up);
+                    }
+                    Err(f)
+                }
+            },
+        }
+    }
+
+    /// Puts an add's descriptor and stub site on Logos Storage (through Basecamp's
+    /// `storage_module`) and returns the change with the descriptor's Storage CID (and the
+    /// node's peer hint) as the entry's `idl`: same sha256 and size as planned, every other
+    /// field unchanged. Any failure means nothing is signed.
+    fn upload_and_patch(&self, change: &Value, up: &AddUpload) -> writes::Res<(Value, Value)> {
+        if change["message"].as_str() != Some(hex::encode(up.built.message()).as_str()) {
+            return Err(writes::Failure::new("error", "the planned uploads do not belong to this change: plan the add again"));
+        }
+        let mut built = up.built.clone();
+        let mut uploaded = json!({});
+        with_storage(|st| -> writes::Res<()> {
+            if let Some(d) = &up.descriptor {
+                if lezreg_sdk::types::pda::sha256(d.text.as_bytes()) != d.sha256 || usize::try_from(d.size).ok() != Some(d.text.len()) {
+                    return Err(writes::Failure::new("error", "the planned descriptor does not match its hash: plan the add again"));
+                }
+                let cid_text = st.upload(&d.filename, &d.text).map_err(|e| writes::Failure::new("storage_failed", format!(
+                    "could not put the app descriptor on Logos Storage: {}. Nothing was signed; start Basecamp's Storage module and confirm again", clean(&e))))?;
+                let cid_bytes = lezreg_sdk::cid::parse(&cid_text).map_err(|e| writes::Failure::new("storage_failed", format!(
+                    "Logos Storage answered something that is not a CID ({e}). Nothing was signed")))?;
+                let peer_hint = st.peer_id()
+                    .and_then(|p| bs58::decode(p.trim()).into_vec().ok())
+                    .filter(|b| !b.is_empty() && b.len() <= lezreg_sdk::types::limits::PEER_HINT);
+                let c = lezreg_sdk::types::ContentRef { cid: cid_bytes, sha256: d.sha256, size: d.size, peer_hint };
+                lezreg_sdk::types::validate::content_ref(&c).map_err(|m| writes::Failure::new("storage_failed", format!("the descriptor's Storage reference is not valid: {m}")))?;
+                writes::set_idl(&mut built.ix, c)?;
+                uploaded["descriptor_cid"] = json!(cid_text);
+                uploaded["descriptor_file"] = json!(d.filename);
+                uploaded["descriptor_bytes"] = json!(d.size);
+            }
+            if let Some(html) = &up.stub {
+                let cid_text = st.upload("index.html", html).map_err(|e| writes::Failure::new("storage_failed", format!(
+                    "could not put the stub site on Logos Storage: {}. Nothing was signed; start Basecamp's Storage module and confirm again", clean(&e))))?;
+                lezreg_sdk::cid::parse(&cid_text).map_err(|e| writes::Failure::new("storage_failed", format!(
+                    "Logos Storage answered something that is not a CID for the stub ({e}). Nothing was signed")))?;
+                uploaded["stub_cid"] = json!(cid_text);
+                uploaded["stub_bytes"] = json!(html.len());
+            }
+            Ok(())
+        })?;
+        let mut patched = change.clone();
+        let message = built.message();
+        patched["message"] = json!(hex::encode(&message));
+        patched["summary"]["values"] = built.ix.values();
+        if let Some(fee) = self.max_fee(writes::max_gas(&built.ix), message.len()) {
+            patched["summary"]["max_fee"] = json!(fee.to_string());
+        }
+        Ok((patched, uploaded))
     }
 
     /// Formats a `plan_add` response from a built `AddPlanParts`, remembering the prepared change.
     fn finish_add_plan(&self, parts: app_ops::AddPlanParts, input: &Value, now: u64) -> writes::Res<Value> {
         let change = self.change(&parts.built, input, now, None)?;
+        let descriptor = if parts.descriptor_is_idl {
+            let p = &parts.draft.prepared;
+            let text = String::from_utf8(p.bytes.clone()).map_err(|_| writes::Failure::new("error", "the descriptor is not UTF-8"))?;
+            // The entry must point at exactly these bytes.
+            (parts.draft.entry.idl.sha256 == p.sha256 && parts.draft.entry.idl.size == p.size)
+                .then(|| DescriptorUpload { filename: p.filename.clone(), text, sha256: p.sha256, size: p.size })
+        } else {
+            None
+        };
+        let stub = parts.stub_preview.as_ref().and_then(|s| s["html"].as_str()).map(str::to_owned);
+        let uploads = json!({
+            "descriptor": descriptor.as_ref().map(|d| json!({"file": d.filename, "bytes": d.size})),
+            "stub": stub.as_ref().map(|h| json!({"file": "index.html", "bytes": h.len()})),
+            "note": "put on Logos Storage through Basecamp's Storage module when the add is confirmed, before anything is signed",
+        });
+        if descriptor.is_some() || stub.is_some() {
+            let id = change["change_id"].as_str().unwrap_or_default().to_owned();
+            stash_upload(&id, AddUpload { built: parts.built.clone(), descriptor, stub, expires: change["expires_at"].as_u64().unwrap_or(0) })?;
+        }
         let trust_json = parts.trust_record.as_ref().map(|t| {
             json!({
                 "key": lezreg_sdk::app_verify::TRUST_KEY,
@@ -822,6 +1092,7 @@ impl ProgramRegistry {
             "metadata_author_snippet": parts.draft.metadata_author_snippet,
             "trust_record": trust_json,
             "stub_preview": parts.stub_preview,
+            "uploads": uploads,
             "warnings": parts.draft.warnings,
         }))
     }
@@ -1114,15 +1385,33 @@ impl ProgramRegistryModule for ProgramRegistry {
     fn approve_request(&mut self, request: String) -> String {
         reply_coded((|| {
             only_trusted()?;
-            let (change, by) = {
-                let r = REQUESTS.lock().map_err(|_| writes::Failure::new("error", "request list unavailable"))?;
-                let q = r.get(request.trim()).filter(|q| q.outcome.is_none()).ok_or_else(|| writes::Failure::new("no_request", format!("no request '{request}' is waiting")))?;
+            let (change, by, upload) = {
+                let mut r = REQUESTS.lock().map_err(|_| writes::Failure::new("error", "request list unavailable"))?;
+                let q = r.get_mut(request.trim()).filter(|q| q.outcome.is_none()).ok_or_else(|| writes::Failure::new("no_request", format!("no request '{request}' is waiting")))?;
                 if now_ms() >= q.expires {
                     return Err(writes::Failure::new("expired", "this request's change has expired: the app must prepare it again"));
                 }
-                (q.change.clone(), q.by.clone())
+                (q.change.clone(), q.by.clone(), q.upload.take())
             };
-            let job = self.start_job(&change, &by)?;
+            let (change, uploaded) = match upload {
+                None => (change, Value::Null),
+                Some(up) => match self.upload_and_patch(&change, &up) {
+                    Ok(done) => done,
+                    Err(f) => {
+                        // Nothing was signed; the request waits (Approve again) until it expires.
+                        if let Ok(mut r) = REQUESTS.lock() {
+                            if let Some(q) = r.get_mut(request.trim()) {
+                                q.upload = Some(up);
+                            }
+                        }
+                        return Err(f);
+                    }
+                },
+            };
+            let mut job = self.start_job(&change, &by)?;
+            if !uploaded.is_null() {
+                job["uploaded"] = uploaded;
+            }
             if let Ok(mut r) = REQUESTS.lock() {
                 if let Some(q) = r.get_mut(request.trim()) {
                     q.outcome = Some(Ok(job["job"].as_str().unwrap_or_default().to_owned()));
@@ -1184,6 +1473,7 @@ impl ProgramRegistryModule for ProgramRegistry {
             let now = now_ms();
             let lns_prog = self.lns;
             let seq = self.sequencer.clone();
+            let checks = self.app_checks.clone();
             let mut lns_reader = if check_lns {
                 lns_prog.map(|l| Names::new(HttpRpc::new(&seq), l))
             } else {
@@ -1218,6 +1508,12 @@ impl ProgramRegistryModule for ProgramRegistry {
                     let repo = desc
                         .and_then(|d| d.repo.clone())
                         .or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone()));
+                    // A check_app result for this app, while it is kept.
+                    if let Some((_, v, at, ttl)) = checks.get(&app_check_key(&entry.name, claimed_name.as_deref(), repo.as_deref())) {
+                        if now.saturating_sub(*at) < *ttl {
+                            return Some(v.clone());
+                        }
+                    }
                     let lns_state = if let Some(ref mut names) = lns_reader {
                         match claimed_name.as_deref() {
                             Some(n) => {
@@ -1264,7 +1560,9 @@ impl ProgramRegistryModule for ProgramRegistry {
                         module: entry.name.clone(),
                         repo_url: repo,
                         lns: lns_state,
-                        metadata: lezreg_sdk::RepoMetadataInput::Missing,
+                        // The list reads no repository: an app whose name passes is "not checked
+                        // yet" here (check_app fetches it), never a claim about the repository.
+                        metadata: lezreg_sdk::RepoMetadataInput::Unavailable("not checked yet: open the entry to check its repository and release files".into()),
                         release: lezreg_sdk::ReleaseCheckInput::NoRelease,
                         sibling_records: std::collections::BTreeMap::new(),
                     }))
@@ -1330,6 +1628,54 @@ impl ProgramRegistryModule for ProgramRegistry {
             app_ops::run_claim_check(&input, |name| {
                 self.names()?.profile(name, now).map_err(|e| e.to_string())
             })
+        })())
+    }
+
+    fn check_app(&mut self, input_json: String) -> String {
+        reply_coded((|| {
+            let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            if !input.is_object() {
+                return Err(writes::Failure::input("check_app input must be a JSON object"));
+            }
+            let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            let key = app_check_key(text("module").unwrap_or_default(), text("lns_name"), text("repo"));
+            // Given evidence (a downloaded .lgx, a metadata.json) is checked as given, not cached.
+            let local = ["lgx_paths", "metadata_json", "release", "profile"].iter().any(|k| input.get(*k).is_some_and(|v| !v.is_null()));
+            let now = now_ms();
+            if input.get("refresh") != Some(&json!(true)) && !local {
+                if let Some((v, _, at, ttl)) = self.app_checks.get(&key) {
+                    if now.saturating_sub(*at) < *ttl {
+                        let mut v = v.clone();
+                        v["cached"] = json!(true);
+                        return Ok(v);
+                    }
+                }
+            }
+            {
+                let caller = calling();
+                let allowance = if trusted(&caller) { APP_CHECKS_PER_MINUTE_TRUSTED } else { APP_CHECKS_PER_MINUTE };
+                let mut f = APP_CHECKS.lock().map_err(|_| writes::Failure::new("error", "busy"))?;
+                let slot = f.entry(caller.identity()).or_insert((now, 0));
+                if now.saturating_sub(slot.0) >= 60_000 {
+                    *slot = (now, 0);
+                }
+                if slot.1 >= allowance {
+                    return Err(writes::Failure::new("rate_limited", "this app started too many checks in the last minute (GitHub allows few reads an hour): try again shortly"));
+                }
+                slot.1 += 1;
+            }
+            let http = github::Https::default();
+            let (mut out, verdict, complete) = check_app_core(&input, |name| self.names()?.profile(name, now).map_err(|e| e.to_string()), &http)?;
+            out["cached"] = json!(false);
+            out["checked_at"] = json!(now);
+            if !local {
+                if self.app_checks.len() > 256 {
+                    self.app_checks.retain(|_, (_, _, at, ttl)| now.saturating_sub(*at) < *ttl);
+                }
+                let ttl = if complete { APP_CHECK_FETCH_TTL_MS } else { APP_CHECK_FAIL_TTL_MS };
+                self.app_checks.insert(key, (out.clone(), verdict, now, ttl));
+            }
+            Ok(out)
         })())
     }
 
@@ -2219,5 +2565,238 @@ mod tests {
 
         as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- check_app: leg by leg, GitHub fixtures (no network) ----
+
+    fn bosphorus_profile(file_sha: [u8; 32]) -> lezreg_sdk::lns::Profile {
+        let rec = apps::AppRecord {
+            releases: vec![apps::Release { root: [0xb5; 32], sha256: Some(file_sha), manifest: Some([0x22; 32]), version: Some("0.2.0".into()) }],
+            catalog: None,
+            cid: None,
+            programs: Vec::new(),
+        };
+        lezreg_sdk::lns::Profile { name: "bosphorus".into(), texts: vec![("app.bosphorus_ui".into(), rec.to_value().unwrap())] }
+    }
+
+    const BOS_META: &str = r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#;
+
+    fn bos_input() -> Value {
+        json!({"module": "bosphorus_ui", "lns_name": "bosphorus", "repo": "https://github.com/merkle-groot/bosphorus", "version": "0.2.0"})
+    }
+
+    #[test]
+    fn check_app_fetches_metadata_and_release_digests_and_reaches_verified_digest() {
+        let sha = [0x46; 32];
+        let (o, r) = ("merkle-groot", "bosphorus");
+        let f = github::tests::Fixtures::default()
+            .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
+            .with(&github::releases_url(o, r), 200, &github::tests::releases_fixture(o, r, &hex::encode(sha)));
+        let resolver = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(Some(bosphorus_profile(sha))) };
+        let (out, v, complete) = check_app_core(&bos_input(), resolver, &f).unwrap();
+        assert_eq!(out["status"], "verified_digest", "{out}");
+        assert_eq!(out["is_verified"], true);
+        assert!(v.verdict.is_verified() && complete);
+        assert_eq!(out["leg2_metadata"]["status"], "passed");
+        assert_eq!(out["leg3_release"]["status"], "passed");
+        assert_eq!(out["fetched"]["repo"], "merkle-groot/bosphorus");
+        assert_eq!(out["fetched"]["metadata"], "present");
+        assert!(out["fetched"]["release"].as_str().unwrap().contains("basecamp-v0.2.0"));
+        assert_eq!(f.asked.borrow().len(), 2, "one metadata read, one releases read");
+        // A digest that is not the LNS record's: a mismatch, named by leg 3.
+        let f2 = github::tests::Fixtures::default()
+            .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
+            .with(&github::releases_url(o, r), 200, &github::tests::releases_fixture(o, r, &"99".repeat(32)));
+        let (out, _, _) = check_app_core(&bos_input(), resolver, &f2).unwrap();
+        assert_eq!(out["status"], "mismatch");
+        assert_eq!(out["failed_check"], "file_hash_mismatch");
+    }
+
+    #[test]
+    fn check_app_fetches_only_what_the_next_leg_needs() {
+        let sha = [0x46; 32];
+        let (o, r) = ("merkle-groot", "bosphorus");
+        // Leg 1 fails (the name is not registered): GitHub is not asked at all.
+        let f = github::tests::Fixtures::default();
+        let none = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(None) };
+        let (out, _, _) = check_app_core(&bos_input(), none, &f).unwrap();
+        assert_eq!(out["status"], "listed");
+        assert_eq!(out["failed_check"], "lns_not_registered");
+        assert!(f.asked.borrow().is_empty());
+        assert_eq!(out["fetched"]["metadata"], "not fetched");
+        // Leg 2 fails (metadata.json names no author): the releases are not read.
+        let f = github::tests::Fixtures::default().with(&github::metadata_url(o, r, "metadata.json"), 200, r#"{"name":"bosphorus_ui"}"#);
+        let some = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(Some(bosphorus_profile(sha))) };
+        let (out, _, complete) = check_app_core(&bos_input(), some, &f).unwrap();
+        assert_eq!(out["failed_check"], "metadata_author_missing");
+        assert_eq!(f.asked.borrow().len(), 1);
+        assert!(complete);
+        // No metadata.json on the default branch (404): "missing", a fact about the repository.
+        let f = github::tests::Fixtures::default();
+        let (out, _, _) = check_app_core(&bos_input(), some, &f).unwrap();
+        assert_eq!(out["failed_check"], "metadata_missing");
+        // GitHub rate-limiting the releases read: unchecked, never verified, kept only briefly.
+        let mut f = github::tests::Fixtures::default().with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META);
+        f.answers.insert(github::releases_url(o, r), Ok((403, Vec::new(), Some("0".into()))));
+        let (out, v, complete) = check_app_core(&bos_input(), some, &f).unwrap();
+        assert_eq!(out["status"], "unchecked");
+        assert!(!v.verdict.is_verified() && !complete);
+        // Not a GitHub repository: nothing is fetched, the verdict says why.
+        let f = github::tests::Fixtures::default();
+        let mut input = bos_input();
+        input["repo"] = json!("https://gitlab.com/merkle-groot/bosphorus");
+        let (out, _, _) = check_app_core(&input, some, &f).unwrap();
+        assert_eq!(out["status"], "unchecked");
+        assert!(out["fetched"]["note"].as_str().unwrap().contains("only GitHub"));
+        assert!(f.asked.borrow().is_empty());
+        // An LNS record that keeps an older release: the newest release disagrees, the older
+        // one is the record's, so the check passes on it.
+        let releases = format!(
+            r#"[{{"tag_name":"v0.3.0","draft":false,"assets":[{{"name":"bosphorus_ui-0.3.0.lgx","browser_download_url":"https://github.com/{o}/{r}/releases/download/v0.3.0/bosphorus_ui-0.3.0.lgx","digest":"sha256:{n}"}}]}},
+                {{"tag_name":"v0.2.0","draft":false,"assets":[{{"name":"bosphorus_ui-0.2.0.lgx","browser_download_url":"https://github.com/{o}/{r}/releases/download/v0.2.0/bosphorus_ui-0.2.0.lgx","digest":"sha256:{k}"}}]}}]"#,
+            n = "77".repeat(32),
+            k = hex::encode(sha)
+        );
+        let f = github::tests::Fixtures::default()
+            .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
+            .with(&github::releases_url(o, r), 200, &releases);
+        let mut input = bos_input();
+        input.as_object_mut().unwrap().remove("version");
+        let (out, _, _) = check_app_core(&input, some, &f).unwrap();
+        assert_eq!(out["status"], "verified_digest", "{out}");
+    }
+
+    #[test]
+    fn check_app_keys_match_the_lists_and_bad_input_is_refused() {
+        assert_eq!(
+            app_check_key("bosphorus_ui", Some("Bosphorus"), Some("https://github.com/Merkle-Groot/bosphorus.git")),
+            app_check_key("bosphorus_ui", Some("bosphorus"), Some("https://github.com/merkle-groot/bosphorus"))
+        );
+        let mut m = fresh();
+        assert_eq!(parsed(&m.check_app("not json".into()))["code"], "bad_input");
+        assert_eq!(parsed(&m.check_app("[]".into()))["code"], "bad_input");
+    }
+
+    // ---- confirm_add: the descriptor and stub go to Storage before anything is signed ----
+
+    /// A stand-in lezreg that keeps the change it was handed (stdin) beside itself.
+    fn saving_cli(tag: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lezreg-mod-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = dir.join("lezreg");
+        std::fs::write(&cli, "#!/bin/sh\ncat > \"$(dirname \"$0\")/change.json\"\necho '{\"tx\":\"abc\",\"block\":9}'\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cli
+    }
+
+    fn add_input(pub_id: &AccountId) -> Value {
+        json!({
+            "repo": "https://github.com/merkle-groot/bosphorus",
+            "metadata_json": r#"{"name":"bosphorus_ui","version":"0.2.0","description":"Private wallet and lending."}"#,
+            "lns_name": "bosphorus",
+            "publisher": pub_id.to_base58(),
+            "in_trust": true,
+            "date": "2026-11-26",
+        })
+    }
+
+    fn without_idl(v: &Value) -> Value {
+        let mut v = v.clone();
+        v.as_object_mut().unwrap().remove("idl");
+        v
+    }
+
+    #[test]
+    fn confirm_add_uploads_the_descriptor_and_stub_and_signs_their_storage_cid() {
+        let mut m = fresh();
+        m.registry = AccountId::from_base58(REG);
+        let cli = saving_cli("upload");
+        m.cli = Some(cli.clone());
+        let pub_id = AccountId([0x32; 32]);
+        let future_now = now_ms() + 60_000;
+        as_caller(app("registry_browser"));
+        let plan = m.plan_add_offline(&add_input(&pub_id).to_string(), future_now, None).unwrap();
+        assert_eq!(plan["uploads"]["stub"]["file"], "index.html");
+        assert!(plan["uploads"]["descriptor"]["file"].as_str().unwrap().ends_with(".app.json"));
+        let planned = plan["change"]["summary"]["values"].clone();
+        assert_eq!(planned["idl"]["cid"], plan["descriptor_ref"]["cid"], "planned with the interim raw CID");
+
+        // Storage down: refused, nothing signed, and the same plan can be confirmed again.
+        TEST_STORAGE.with(|s| s.borrow_mut().fail = Some("storage_module is not loaded".into()));
+        let failed = parsed(&m.confirm_add(plan.to_string()));
+        assert_eq!(failed["code"], "storage_failed", "{failed}");
+        assert!(failed["error"].as_str().unwrap().contains("Nothing was signed"));
+        assert!(!cli.parent().unwrap().join("change.json").exists(), "the signer never ran");
+        TEST_STORAGE.with(|s| s.borrow_mut().fail = None);
+
+        let sent = parsed(&m.confirm_add(plan.to_string()));
+        let job = sent["value"]["job"].as_str().unwrap_or_else(|| panic!("{sent}")).to_owned();
+        assert_eq!(wait(&mut m, &job)["state"], "applied");
+        let uploads = TEST_STORAGE.with(|s| s.borrow().uploads.clone());
+        assert_eq!(uploads.len(), 2, "descriptor and stub");
+        let (dfile, dtext) = &uploads[0];
+        assert!(dfile.ends_with(".app.json"));
+        assert_eq!(hex::encode(lezreg_sdk::types::pda::sha256(dtext.as_bytes())), plan["descriptor_ref"]["sha256"].as_str().unwrap());
+        assert_eq!(uploads[1].0, "index.html");
+        assert_eq!(uploads[1].1, plan["stub_preview"]["html"].as_str().unwrap());
+        let dcid = storage_up::fake::FakeStorage::cid_of(dtext);
+        assert_eq!(sent["value"]["uploaded"]["descriptor_cid"], dcid);
+        assert_eq!(sent["value"]["uploaded"]["stub_cid"], storage_up::fake::FakeStorage::cid_of(&uploads[1].1));
+
+        // What was signed: the Storage CID with the planned sha256 and size, and nothing else changed.
+        let signed: Value = serde_json::from_str(&std::fs::read_to_string(cli.parent().unwrap().join("change.json")).unwrap()).unwrap();
+        let values = &signed["summary"]["values"];
+        assert_eq!(values["idl"]["cid"], dcid);
+        assert_eq!(values["idl"]["sha256"], planned["idl"]["sha256"]);
+        assert_eq!(values["idl"]["size"], planned["idl"]["size"]);
+        assert!(values["idl"]["peer_hint"].is_string(), "the node's peer id as the hint");
+        assert_eq!(without_idl(values), without_idl(&planned));
+        assert_ne!(signed["message"], plan["change"]["message"]);
+        let cid_hex = hex::encode(lezreg_sdk::cid::parse(&dcid).unwrap());
+        assert!(signed["message"].as_str().unwrap().contains(&cid_hex), "the message carries the Storage CID");
+        let raw_hex = hex::encode(lezreg_sdk::cid::parse(plan["descriptor_ref"]["cid"].as_str().unwrap()).unwrap());
+        assert!(!signed["message"].as_str().unwrap().contains(&raw_hex));
+        for k in ["accounts", "signers", "entry", "now", "expires_at", "registry", "sequencer", "what", "change_id"] {
+            assert_eq!(signed[k], plan["change"][k], "{k}");
+        }
+        // Used once.
+        assert_eq!(parsed(&m.confirm_add(plan.to_string()))["code"], "unknown_change");
+
+        // Another app's add: queued without uploading; uploaded when the person approves.
+        as_caller(app("evil_ui"));
+        let theirs = m.plan_add_offline(&add_input(&AccountId([0x33; 32])).to_string(), future_now, None).unwrap();
+        let queued = parsed(&m.confirm_add(theirs.to_string()));
+        assert_eq!(queued["value"]["state"], "awaiting_approval", "{queued}");
+        assert_eq!(TEST_STORAGE.with(|s| s.borrow().uploads.len()), 2, "nothing uploaded for a request");
+        as_caller(app("registry_browser"));
+        let req = queued["value"]["request"].as_str().unwrap().to_owned();
+        let approved = parsed(&m.approve_request(req));
+        assert!(approved["value"]["uploaded"]["descriptor_cid"].is_string(), "{approved}");
+        assert_eq!(TEST_STORAGE.with(|s| s.borrow().uploads.len()), 4);
+        let job = approved["value"]["job"].as_str().unwrap().to_owned();
+        assert_eq!(wait(&mut m, &job)["state"], "applied");
+        as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
+        let _ = std::fs::remove_dir_all(cli.parent().unwrap());
+    }
+
+    #[test]
+    fn a_program_with_its_own_idl_uploads_no_descriptor() {
+        let mut m = fresh();
+        m.registry = AccountId::from_base58(REG);
+        let future_now = now_ms() + 60_000;
+        let plan = m.plan_add_offline(
+            &json!({
+                "program": AccountId([0x41; 32]).to_base58(), "repo": "https://github.com/acme/token", "commit": "ab".repeat(20),
+                "module": "token", "title": "Token", "description": "A LEZ token program", "image_id": "44".repeat(32),
+                "idl": {"cid": "raw", "sha256": "55".repeat(32), "size": 100}, "publish_stub": false
+            })
+            .to_string(),
+            future_now,
+            None,
+        )
+        .unwrap();
+        assert!(plan["uploads"]["descriptor"].is_null() && plan["uploads"]["stub"].is_null());
+        assert!(take_upload(&plan["change"]).is_none());
     }
 }

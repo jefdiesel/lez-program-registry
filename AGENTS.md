@@ -83,6 +83,12 @@ of program (`docs/CYCLES.md`).
   (needs the risc0 guest toolchain; `cycles_match_docs_cycles_md` checks `docs/CYCLES.md`), and
   `node --test` (JS SDK and the browser's logic). The module's tests run in `module.yml`. The full
   list is README §Tests.
+- The Basecamp module (`module/`, `program_registry` 0.4.0) and its app (`registry_browser`
+  0.2.1, needs module >= 0.4.0): `check_app` fetches an app's `metadata.json` and release
+  digests from GitHub (only `raw.githubusercontent.com` and `api.github.com`) for the three
+  checks; `confirm_add` uploads the descriptor and stub through Basecamp's `storage_module`
+  before signing. Module tests: `cd module/rust-lib && cargo test` (needs
+  `module/logos-rust-sdk-src`, see `module.yml`); no test touches the network.
 - Offline IDL tools, no chain needed: `lezreg idl encode|decode --idl F`, `lezreg call --idl F
   --message M --args JSON --plan` (sends nothing), `lezreg image-id <elf|bin> --compare <hex>`.
 - The whole walk an evaluator runs: `scripts/demo.sh` (starts its own sequencer and Storage

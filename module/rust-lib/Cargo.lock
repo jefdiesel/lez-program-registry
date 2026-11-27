@@ -438,10 +438,12 @@ name = "program_registry"
 version = "0.1.0"
 dependencies = [
  "borsh",
+ "bs58",
  "hex",
  "lezreg-sdk",
  "logos-rust-sdk",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]

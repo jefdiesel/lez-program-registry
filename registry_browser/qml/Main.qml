@@ -37,7 +37,7 @@ Item {
     property bool loading: false
     property string problem: ""        // why the list could not be read
     property var selected: null        // the listed row open on the right
-    property var claim: null           // check_claim for it: the live three-check verdict
+    property var claim: null           // check_app for it: the live three-check verdict (module-fetched)
     property bool claimBusy: false
     property string claimLgx: ""       // a downloaded .lgx to check its release files against
     // The + Add form (right pane): one screen, one approval.
@@ -64,6 +64,7 @@ Item {
     property string editDescription: ""
     property var change: null          // a prepared change on the confirm sheet
     property var job: null             // the last submitted change
+    property string uploadedLine: ""   // what the last add put on Logos Storage before signing
     property var requests: []          // changes other apps submitted, waiting for approval
     property bool remoteOk: false      // the person ticked "this spends real funds on <sequencer>"
     // Sign / Approve buttons rest for a moment after a card appears or changes, so a click meant
@@ -185,19 +186,25 @@ Item {
         if (u.lnsName) checkNow()
     }
 
-    /// The three checks for the open entry, by the module: the LNS name now, and the release
-    /// files when the person gives the downloaded .lgx.
-    function checkNow() {
+    /// The three checks for the open entry, by the module (check_app): the LNS name, then the
+    /// repository's metadata.json and its release digests, read from GitHub; the release files
+    /// themselves when the person gives the downloaded .lgx. The row in the list gets the verdict.
+    function checkNow(refresh) {
         var u = selected
         if (!u) return
-        var input = { module: u.module }
-        if (u.lnsName) input.lns_name = u.lnsName
-        var repo = u.descriptor && u.descriptor.repo ? u.descriptor.repo : u.entry && u.entry.source ? u.entry.source.repo : ""
-        if (repo) input.repo = repo
-        if (claimLgx.trim() !== "") input.lgx_paths = [claimLgx.trim()]
+        var input = Logic.checkInput(u, claimLgx)
+        if (refresh) input.refresh = true
         claimBusy = true
-        ask("check_claim", [JSON.stringify(input)], function(v) {
-            if (root.selected === u) { claim = v; claimBusy = false }
+        ask("check_app", [JSON.stringify(input)], function(v) {
+            if (root.selected !== u) return
+            claim = v; claimBusy = false
+            var i = items.indexOf(u)
+            if (i >= 0) {
+                var next = items.slice()
+                next[i] = Logic.withVerdict(u, v)
+                items = next
+                selected = next[i]
+            }
         }, function(e, code) {
             if (root.selected === u) { claimBusy = false; notice = "The check could not run: " + e + (code ? " (" + code + ")" : "") }
         }, 60000)
@@ -274,7 +281,19 @@ Item {
         addSheet = false
         plan = null
         remoteOk = false   // asked again for every change
-        ask("confirm_add", [JSON.stringify(p)], function(v) { job = v; pollJob() }, function(e, code) { notice = e + (code ? " (" + code + ")" : "") })
+        uploadedLine = ""
+        notice = "Putting the app descriptor and stub site on Logos Storage, then signing…"
+        // The uploads (Basecamp's Storage module) come first: a longer wait than a plain submit.
+        ask("confirm_add", [JSON.stringify(p)], function(v) {
+            notice = ""
+            uploadedLine = Logic.uploadedText(v.uploaded, p.stub_preview ? p.stub_preview.lns_name : "")
+            job = v; pollJob()
+        }, function(e, code) {
+            notice = e + (code ? " (" + code + ")" : "")
+            // Storage could not take the files: nothing was signed and the module keeps the plan,
+            // so it can be reviewed and confirmed again once Storage runs.
+            if (code === "storage_failed") plan = p
+        }, 120000)
     }
 
     // The Names Wallet registers names: its module signs only for that app, so the name is
@@ -778,6 +797,10 @@ Item {
                                                wrapMode: Text.Wrap; Layout.fillWidth: true; font.family: root.sans; font.pixelSize: root.px(13) }
                                     }
                                 }
+                                Text { textFormat: Text.PlainText;
+                                    readonly property string line: Logic.fetchedLine(root.claim)
+                                    visible: line !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    text: line; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                                 Repeater {
                                     model: Logic.claimLines(root.claim)
                                     Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData; color: root.ink
@@ -789,7 +812,7 @@ Item {
                                     Field { id: claimLgxField; Layout.fillWidth: true; monospace: true; text: root.claimLgx; placeholder: "downloaded .lgx on this machine (optional: checks the release files)"
                                             onAccepted: { root.claimLgx = text; root.checkNow() } }
                                     Action { label: root.claimBusy ? "Checking…" : "Check now"; enabledNow: !root.claimBusy && !!(detail.u && detail.u.lnsName)
-                                             onPressed: { root.claimLgx = claimLgxField.text; root.checkNow() } }
+                                             onPressed: { root.claimLgx = claimLgxField.text; root.checkNow(true) } }
                                     Action { label: "Copy lns://"; visible: !!(detail.u && detail.u.lnsName); onPressed: root.copyText("lns://" + detail.u.lnsName) }
                                 }
                             }
@@ -1116,6 +1139,14 @@ Item {
                             text: Logic.jobText(root.job)
                             color: root.job && root.job.state === "failed" ? root.alarm : root.job && root.job.state === "applied" ? root.good : root.dim
                             wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13)
+                        }
+                        RowLayout {
+                            visible: root.uploadedLine !== ""
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: root.uploadedLine
+                                   color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
+                            Action { label: "Copy"; onPressed: root.copyText(root.uploadedLine) }
                         }
                     }
                 }

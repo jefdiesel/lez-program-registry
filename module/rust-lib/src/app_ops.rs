@@ -401,6 +401,9 @@ pub struct AddPlanParts {
     pub draft: AutofillDraft,
     pub trust_record: Option<TrustRecord>,
     pub stub_preview: Option<Value>,
+    /// The entry's `idl` is the `lezreg-app/1` descriptor (`draft.prepared`), with its interim
+    /// raw CID until the descriptor is uploaded; false when the caller gave a program's own IDL.
+    pub descriptor_is_idl: bool,
 }
 
 /// Builds a unified add plan (for either a program-less app or a real LEZ program), returning
@@ -539,7 +542,8 @@ pub fn build_add_plan(
     let draft = autofill_app(&inspect_input).map_err(|e| Failure::input(e.to_string()))?;
 
     // Assemble the JSON payload expected by `writes::register_third_party` / `writes::register`.
-    let idl_json = if !is_pure_app && input.get("idl").is_some() && !input["idl"].is_null() {
+    let descriptor_is_idl = !(!is_pure_app && input.get("idl").is_some() && !input["idl"].is_null());
+    let idl_json = if !descriptor_is_idl {
         input["idl"].clone()
     } else {
         json!({
@@ -688,6 +692,7 @@ pub fn build_add_plan(
         draft,
         trust_record,
         stub_preview,
+        descriptor_is_idl,
     })
 }
 
@@ -823,8 +828,27 @@ fn parse_release_check_json(v: &Value) -> Res<ReleaseCheckInput> {
 /// check.
 pub fn run_claim_check(
     input: &Value,
-    mut profile_resolver: impl FnMut(&str) -> Result<Option<Profile>, String>,
+    profile_resolver: impl FnMut(&str) -> Result<Option<Profile>, String>,
 ) -> Res<Value> {
+    run_claim_check_with(input, profile_resolver, &Fetched::default()).map(|(v, _)| v)
+}
+
+/// What the module fetched for legs 2 and 3 (`None`: not fetched). Explicit `metadata_json`,
+/// `release` or `lgx_paths` in the input win over it.
+#[derive(Debug, Clone, Default)]
+pub struct Fetched {
+    pub metadata: Option<RepoMetadataInput>,
+    pub release: Option<crate::github::ReleaseEvidence>,
+}
+
+/// [`run_claim_check`] with fetched evidence; also returns the verdict itself. With several
+/// release candidates (fetched releases), the first whose release check passes is kept, else
+/// the first.
+pub fn run_claim_check_with(
+    input: &Value,
+    mut profile_resolver: impl FnMut(&str) -> Result<Option<Profile>, String>,
+    fetched: &Fetched,
+) -> Res<(Value, VerificationResult)> {
     if !input.is_object() {
         return Err(Failure::input("claim check input must be a JSON object"));
     }
@@ -883,9 +907,11 @@ pub fn run_claim_check(
 
     let metadata = match opt_str_field(input, "metadata_json")? {
         Some(raw) => RepoMetadataInput::Present(raw),
-        None => RepoMetadataInput::Missing,
+        None => fetched.metadata.clone().unwrap_or(RepoMetadataInput::Missing),
     };
 
+    let explicit_release = input.get("release").is_some_and(|v| !v.is_null())
+        || string_list_field(input, "lgx_paths")?.is_some_and(|p| !p.is_empty());
     let release = match input.get("release") {
         Some(v) if !v.is_null() => parse_release_check_json(v)?,
         _ => match string_list_field(input, "lgx_paths")? {
@@ -939,14 +965,29 @@ pub fn run_claim_check(
         }
     }
 
-    let verification = verify_app_entry(&VerifyAppInput {
-        module: module.clone(),
-        repo_url: repo_url.clone(),
-        lns: lns_state.clone(),
-        metadata: metadata.clone(),
-        release: release.clone(),
-        sibling_records,
-    });
+    let candidates = match (&fetched.release, explicit_release) {
+        (Some(ev), false) => ev.all(),
+        _ => vec![release],
+    };
+    let mut chosen: Option<(ReleaseCheckInput, VerificationResult)> = None;
+    for cand in candidates {
+        let v = verify_app_entry(&VerifyAppInput {
+            module: module.clone(),
+            repo_url: repo_url.clone(),
+            lns: lns_state.clone(),
+            metadata: metadata.clone(),
+            release: cand.clone(),
+            sibling_records: sibling_records.clone(),
+        });
+        let passed = v.leg3 == LegOutcome::Passed;
+        if chosen.is_none() || passed {
+            chosen = Some((cand, v));
+        }
+        if passed {
+            break;
+        }
+    }
+    let (release, verification) = chosen.expect("at least one candidate");
 
     // Held-in-trust claim readiness & directory transfer steps.
     let trust_claim_json = match &lns_state {
@@ -1147,7 +1188,7 @@ pub fn run_claim_check(
         o.insert("held_in_trust".into(), json!(trust_claim_json.is_some()));
         o.insert("trust_claim".into(), trust_claim_json.unwrap_or(Value::Null));
     }
-    Ok(out)
+    Ok((out, verification))
 }
 
 /// Generates a deterministic zero-JS static stub HTML page (and optionally writes `index.html`

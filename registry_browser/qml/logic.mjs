@@ -241,12 +241,12 @@ const CHECK_WORDS = {
   lns_not_published: "Its LNS name has no app record for this module.",
   lns_record_malformed: "Its LNS name's app record can't be read.",
   metadata_unavailable: "The repository's metadata.json could not be read.",
-  metadata_missing: "Not checked here: this app doesn't read the repository's metadata.json. `lezreg claim <module>` checks it.",
+  metadata_missing: "The repository has no metadata.json on its default branch.",
   metadata_malformed: "The repository's metadata.json is not valid.",
   metadata_module_mismatch: "metadata.json names another module.",
   metadata_author_missing: "metadata.json doesn't say \"author\": \"lns:<name>\".",
   metadata_author_mismatch: "metadata.json names another LNS name as its author.",
-  no_release: "No release file checked: give the downloaded .lgx below to check it here.",
+  no_release: "The repository has no release with a .lgx package yet (or give a downloaded .lgx below to check it).",
   release_unavailable: "The release files could not be read.",
   release_missing_target_file: "The release has no package for this module.",
   release_origin_mismatch: "A release file comes from another repository than the entry's.",
@@ -475,4 +475,53 @@ export function claimLines(v) {
     for (const s of list(t.transfer_steps)) lines.push(`  ${clean(s)}`);
   }
   return lines;
+}
+
+/** `check_app`'s input for an entry: its module, LNS name, repository, listed version and the
+ *  release files its descriptor names; a downloaded .lgx path checks that file instead. */
+export function checkInput(u, lgxPath) {
+  if (!u) return null;
+  const input = { module: String(u.module || "") };
+  if (u.lnsName) input.lns_name = String(u.lnsName);
+  const d = u.descriptor || null;
+  const repo = d && d.repo ? d.repo : u.entry && u.entry.source ? u.entry.source.repo : "";
+  if (repo) input.repo = String(repo);
+  const rel = d && d.release ? d.release : null;
+  const version = rel && rel.version ? rel.version : u.version;
+  if (version && version !== "unreleased") input.version = String(version);
+  const files = list(rel && rel.files).filter((f) => f && f.file && f.module).map((f) => ({ file: String(f.file), module: String(f.module) }));
+  if (files.length) input.release_files = files;
+  const p = String(lgxPath || "").trim();
+  if (p) input.lgx_paths = [p];
+  return input;
+}
+
+/** What `check_app` read, in one line ("" when it read nothing). */
+export function fetchedLine(v) {
+  const f = v && v.fetched;
+  if (!f) return "";
+  if (f.note) return `Not read: ${clean(f.note)}.`;
+  const parts = [];
+  if (f.metadata && f.metadata !== "not fetched") parts.push(`metadata.json ${clean(f.metadata)}`);
+  if (f.release && f.release !== "not fetched") parts.push(`releases: ${clean(f.release)}`);
+  if (!parts.length) return "";
+  return `Read from GitHub${f.repo ? " (" + clean(f.repo) + ")" : ""}: ${parts.join("; ")}${v.cached ? " (kept from a check a few minutes ago)" : ""}.`;
+}
+
+/** What an add put on Logos Storage before it was signed, in words ("" for nothing). */
+export function uploadedText(u, lnsName) {
+  if (!u) return "";
+  const parts = [];
+  if (u.descriptor_cid) parts.push(`app descriptor ${clean(u.descriptor_cid)}`);
+  if (u.stub_cid) parts.push(`stub site ${clean(u.stub_cid)}`);
+  if (!parts.length) return "";
+  const name = lnsNameText(lnsName || "");
+  return `On Logos Storage: ${parts.join(", ")}.` + (u.stub_cid ? ` Publish the stub at lns://${name || "<name>"} from the Names Wallet (site CID above).` : "");
+}
+
+/** The list item `u` with a fresh verdict (after Check now), so its row shows it too. */
+export function withVerdict(u, v) {
+  if (!u || !v) return u;
+  const out = Object.assign({}, u, { verdict: v, isVerified: !!v.is_verified });
+  return out;
 }
