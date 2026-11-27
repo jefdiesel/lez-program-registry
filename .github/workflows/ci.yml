@@ -25,12 +25,12 @@ jobs:
           curl -L https://risczero.com/install | bash
           echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
+          rzup install cargo-risczero 3.1.0
           rzup install rust
       - uses: Swatinem/rust-cache@v2
       - name: Unit tests
         run: cargo test -p lezreg-types -p lezreg-program
-      - name: Engine tests (real guest on the rc3 state machine)
+      - name: Engine tests (real guest on the v0.4.0 state machine)
         run: cargo test --release -p lezreg-engine-test -- --nocapture --test-threads 1
       - name: SDK tests (mocked sequencer; the e2e test skips without LEZREG_E2E_RPC), CLI tests and build, read-only SDK build
         run: cargo test --release -p lezreg-sdk -p lezreg && cargo build --release -p lezreg && cargo build -p lezreg-sdk --no-default-features
