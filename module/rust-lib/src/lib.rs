@@ -178,8 +178,12 @@ pub trait ProgramRegistryModule: Send + 'static {
     fn plan_add(&mut self, input_json: String) -> String;
 
     /// Confirm step of the unified `+ Add` flow: validates the exact plan/change returned by
-    /// `plan_add` (single-use `change_id`, same caller, unchanged, unexpired, same network) and
-    /// signs/sends it via the same caller-gated signer bridge as `submit`.
+    /// `plan_add` (single-use `change_id`, same caller, unchanged, unexpired, same network), puts
+    /// the `lezreg-app/1` descriptor and the stub site on Logos Storage through Basecamp's
+    /// `storage_module`, then signs/sends the change with the descriptor's Storage CID as the
+    /// entry's `idl` via the same caller-gated signer bridge as `submit` (another app's add waits
+    /// for approval and is uploaded then). A failed upload signs nothing (`code:
+    /// "storage_failed"`); the answer's `uploaded` has `descriptor_cid` and `stub_cid`.
     fn confirm_add(&mut self, plan_json: String) -> String;
 
     /// Runs the three-way claim/verification check (Leg 1 LNS record, Leg 2 `metadata.json` author,
