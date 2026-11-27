@@ -794,7 +794,7 @@ pub fn check_plan_binding(plan: &AddPlan, given: Option<&str>) -> Result<()> {
             shown(&g)
         ),
         None if plan.fetched_remote => bail!(
-            "this plan was read from GitHub: run the dry run first, check it, then send with --yes --plan-sha256 {have}"
+            "this plan was read from GitHub: run the dry run first, check it, then send with --yes --plan-sha256 <the hash the dry run printed>"
         ),
         None => Ok(()),
     }

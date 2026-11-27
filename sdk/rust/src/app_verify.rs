@@ -1020,6 +1020,22 @@ fn verify_unbound(input: &VerifyAppInput) -> VerificationResult {
             );
         }
         LnsAppState::HeldInTrust { name, trust } => {
+            // The trust record names the one entry it holds the name for: another entry that
+            // claims the same name is not that listing (C1/M4).
+            let other_entry = input
+                .binding
+                .as_ref()
+                .is_some_and(|b| b.entry != trust.entry || b.module != trust.module);
+            if other_entry || trust.module != input.module {
+                return fail_leg1(
+                    AppVerdict::Listed,
+                    FailedCheck::LnsHeldInTrust,
+                    format!(
+                        "lns://{name} is held in trust for another listing ({}), not this entry",
+                        trust.entry.to_base58()
+                    ),
+                );
+            }
             return fail_leg1(
                 AppVerdict::ListedHeldInTrust,
                 FailedCheck::LnsHeldInTrust,
@@ -2209,6 +2225,21 @@ mod tests {
         let r = verify_app_entry(&inp);
         assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::LnsForwarded)));
         assert!(!r.verdict.is_verified());
+    }
+
+    #[test]
+    fn c1_held_in_trust_only_for_the_entry_the_trust_record_names() {
+        let listing = AccountId([7; 32]);
+        let e = entry_for("bosphorus_ui", [0; 32]);
+        let mut inp = good_input();
+        inp.lns = LnsAppState::HeldInTrust {
+            name: "bosphorus".into(),
+            trust: TrustRecord { module: "bosphorus_ui".into(), repo: REPO.into(), entry: listing, holder: "Directory".into() },
+        };
+        inp.binding = Some(VerifyBinding::of_entry(listing, &e));
+        assert_eq!(verify_app_entry(&inp).verdict, AppVerdict::ListedHeldInTrust);
+        inp.binding = Some(VerifyBinding::of_entry(AccountId([8; 32]), &e));
+        assert_eq!(verify_app_entry(&inp).verdict, AppVerdict::Listed);
     }
 
     #[test]

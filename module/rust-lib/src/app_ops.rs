@@ -136,6 +136,7 @@ pub fn unified_entry_to_json(u: &UnifiedEntry) -> Value {
         "lns_name": u.lns_name,
         "is_installable": u.is_installable(),
         "is_in_trust": u.is_in_trust(),
+        "claims_in_trust": u.claims_in_trust(),
         "is_delisted": u.is_delisted(),
         "is_backed": u.is_backed(),
         "is_verified": u.is_verified(),

@@ -323,6 +323,15 @@ describe("pure three-check verifier", () => {
     }
   });
 
+  it("c1: held in trust only for the entry the trust record names", () => {
+    const listing = toBase58(new Uint8Array(32).fill(1));
+    const trust = parseTrustRecord(JSON.stringify({ v: 1, module: "bosphorus_ui", repo: REPO, entry: listing, holder: "Dir" }));
+    const lns = { kind: "held_in_trust", name: "bosphorus", trust };
+    const e = { name: "bosphorus_ui", idl: { sha256: "00".repeat(32) } };
+    assert.equal(verifyAppEntry({ ...goodInput(), lns, binding: bindingOf(listing, e) }).verdict, "held_in_trust");
+    assert.equal(verifyAppEntry({ ...goodInput(), lns, binding: bindingOf(toBase58(new Uint8Array(32).fill(2)), e) }).verdict, "listed");
+  });
+
   it("m2: every file for the module is checked", () => {
     const i = goodInput();
     i.release.files.push({ ...i.release.files[0], file: "bosphorus_ui-0.2.0-linux.lgx", downloadUrl: DL_URL.replace("0.2.0.lgx", "0.2.0-linux.lgx"), sha256: "77".repeat(32) });
@@ -445,6 +454,7 @@ describe("unified read model: no entry hides another", () => {
     const copyEntry = mkEntry(other, "0.2.0", "https://github.com/merkle-groot/bosphorus", ["app"], 130);
     const copy = await buildUnifiedEntry({ address: toBase58(new Uint8Array(32).fill(15)), seq: 5, entry: copyEntry, kind: "third-party", verification: vDev.verification });
     assert.equal(copy.isVerified, false);
+    assert.equal(copy.isInTrust, false);
     assert.equal(copy.verdict, "unchecked");
     assert.equal(vDev.isVerified, true);
 

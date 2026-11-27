@@ -483,6 +483,12 @@ const APP_CHECKS_PER_MINUTE_TRUSTED: u32 = 20;
 /// one call can't hold the module (and every wallet's `program_label`) for minutes.
 const LIST_LNS_LOOKUPS: usize = 25;
 const LIST_DESCRIPTOR_FETCHES: usize = 50;
+/// Another app gets less per call: at most a few seconds of the module's thread.
+const LIST_LNS_LOOKUPS_UNTRUSTED: usize = 4;
+const LIST_DESCRIPTOR_FETCHES_UNTRUSTED: usize = 4;
+/// No more reads start once a call has run this long (names or descriptors not read show as
+/// unchecked; the next page or a Retry reads them).
+const LIST_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 /// Fresh checks each caller started, by caller identity: (window start, count).
 static APP_CHECKS: std::sync::Mutex<std::collections::BTreeMap<String, (u64, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
@@ -709,10 +715,21 @@ fn usable_sequencer(url: &str) -> bool {
     if url.starts_with("https://") {
         // A plain host (and port, path) with no credentials, spaces or controls (L2); a public
         // host by the SDK's rules, or this machine.
+        // A plain host (a LAN or Tailscale name is fine: only the host sets it), an optional
+        // port, no credentials, spaces or control characters (L2).
         let rest = &url["https://".len()..];
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let bare = host.split(':').next().unwrap_or("");
-        return lezreg_sdk::app_descriptor::is_safe_https_url(url) || (matches!(bare, "localhost" | "127.0.0.1") && !host.contains('@') && url.bytes().all(|b| b.is_ascii_graphic()));
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        return url.len() <= 256
+            && url.bytes().all(|b| b.is_ascii_graphic())
+            && !authority.contains('@')
+            && !host.is_empty()
+            && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            && !host.starts_with(['.', '-'])
+            && port.is_none_or(|p| !p.is_empty() && p.parse::<u16>().is_ok());
     }
     let Some(rest) = url.strip_prefix("http://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -1545,8 +1562,10 @@ impl ProgramRegistryModule for ProgramRegistry {
             // LIST_LNS_LOOKUPS name reads (through the module's own Names, whose Argon2 cache
             // outlives the call) and LIST_DESCRIPTOR_FETCHES Storage reads; descriptors found
             // missing a minute ago are not fetched again (IDL_MISSES).
-            let mut lns_left = LIST_LNS_LOOKUPS;
-            let mut fetches_left = LIST_DESCRIPTOR_FETCHES;
+            let trusted_caller = trusted(&calling());
+            let mut lns_left = if trusted_caller { LIST_LNS_LOOKUPS } else { LIST_LNS_LOOKUPS_UNTRUSTED };
+            let mut fetches_left = if trusted_caller { LIST_DESCRIPTOR_FETCHES } else { LIST_DESCRIPTOR_FETCHES_UNTRUSTED };
+            let started = std::time::Instant::now();
             let mut names = if check_lns { self.names().ok() } else { None };
             app_ops::assemble_unified_list(
                 &reader,
@@ -1556,7 +1575,7 @@ impl ProgramRegistryModule for ProgramRegistry {
                 filter_name,
                 &resolve_opts,
                 |entry| {
-                    if !fetch_descriptors || fetches_left == 0 {
+                    if !fetch_descriptors || fetches_left == 0 || started.elapsed() >= LIST_BUDGET {
                         return None;
                     }
                     let key = hex::encode(entry.idl.sha256);
@@ -1600,7 +1619,7 @@ impl ProgramRegistryModule for ProgramRegistry {
                     let names = names.as_deref_mut()?;
                     let lns_state = match claimed_name.as_deref() {
                         Some(n) => {
-                            if lns_left == 0 {
+                            if lns_left == 0 || started.elapsed() >= LIST_BUDGET {
                                 return None;
                             }
                             lns_left -= 1;
@@ -1708,6 +1727,7 @@ impl ProgramRegistryModule for ProgramRegistry {
             // is bound to it (entry, module, descriptor hash). Without, it binds to nothing and
             // never marks a listed entry verified.
             let mut bound = None;
+            let mut descriptor_note: Option<String> = None;
             let entry_addr = match input.get("entry").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
                 Some(s) => Some(AccountId::from_base58(s).ok_or_else(|| writes::Failure::input(format!("entry '{}' is not an account id", clean(s))))?),
                 None => None,
@@ -1726,7 +1746,11 @@ impl ProgramRegistryModule for ProgramRegistry {
                     timeouts: lezreg_sdk::storage::Timeouts { manifest: s(2), stream: s(3), dial: s(1) },
                     ..FetchConfig::default()
                 };
-                let desc = idl::fetch_idl(&e.idl, &cfg)
+                let fetched_idl = idl::fetch_idl(&e.idl, &cfg);
+                // A descriptor that could not be read can't be checked: the verdict is then
+                // bound to nothing, so it never marks the entry verified (fails closed).
+                let readable = matches!(fetched_idl, IdlStatus::Ok(_) | IdlStatus::UnknownFormat(_));
+                let desc = fetched_idl
                     .idl()
                     .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
                     .filter(|d| d.module == e.name);
@@ -1743,7 +1767,8 @@ impl ProgramRegistryModule for ProgramRegistry {
                     o.insert("lns_name".into(), json!(lns));
                     o.insert("repo".into(), json!(repo));
                 }
-                bound = Some((lezreg_sdk::VerifyBinding::of_entry(addr, &e), desc));
+                bound = readable.then(|| (lezreg_sdk::VerifyBinding::of_entry(addr, &e), desc));
+                descriptor_note = (!readable).then(|| format!("the entry's descriptor could not be read ({}): the check is not bound to the entry", clean(&js::idl_status(&fetched_idl)["reason"].as_str().unwrap_or("unavailable").to_owned())));
             }
             let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
             let key = app_check_key(&caller.identity(), text("module").unwrap_or_default(), text("lns_name"), text("repo"), entry_addr.as_ref());
@@ -1788,6 +1813,9 @@ impl ProgramRegistryModule for ProgramRegistry {
             )?;
             out["cached"] = json!(false);
             out["checked_at"] = json!(now);
+            if let Some(n) = descriptor_note {
+                out["descriptor_note"] = json!(n);
+            }
             if !local {
                 if self.app_checks.len() > 256 {
                     self.app_checks.retain(|_, (_, _, at, ttl)| now.saturating_sub(*at) < *ttl);
@@ -2655,6 +2683,37 @@ mod tests {
         assert_eq!(claimed["value"]["trust_claim"]["claim_ready"], false, "{claimed}");
         assert_eq!(claimed["value"]["trust_claim"]["evidence_fetched"], false);
         assert!(claimed["value"]["trust_claim"]["transfer_steps"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn h5_only_the_registry_app_reads_local_files_and_reads_are_capped() {
+        let mut m = fresh();
+        as_caller(app("evil_ui"));
+        let lgx = json!({"module": "bosphorus_ui", "lgx_paths": ["/etc/passwd"]}).to_string();
+        assert_eq!(parsed(&m.plan_add(lgx.clone()))["code"], "not_allowed");
+        assert_eq!(parsed(&m.check_claim(lgx.clone()))["code"], "not_allowed");
+        assert_eq!(parsed(&m.check_app(lgx))["code"], "not_allowed");
+        let v = parsed(&m.verify_package("/etc/passwd".into()));
+        assert_ne!(v["success"], true, "{v}");
+        assert!(v.to_string().contains("only the Program Registry app"), "{v}");
+        as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
+        // Never a device, a FIFO or a directory, and never past the cap.
+        assert!(app_ops::read_package_file(std::path::Path::new("/dev/zero")).is_err());
+        assert!(app_ops::read_package_file(&std::env::temp_dir()).is_err());
+        let f = std::env::temp_dir().join(format!("lezreg-h5-{}.lgx", std::process::id()));
+        std::fs::write(&f, b"small").unwrap();
+        assert_eq!(app_ops::read_package_file(&f).unwrap(), b"small");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn l2_sequencer_urls_are_plain_hosts() {
+        assert!(usable_sequencer("https://lez.nameswallet.app/"));
+        assert!(usable_sequencer("https://minim4-5:3040"));
+        assert!(usable_sequencer("http://127.0.0.1:3040"));
+        for bad in ["https://user:pw@host/", "https://host /x", "https://", "https://host:99999/", "https://-x/", "https://ho\u{202e}st/"] {
+            assert!(!usable_sequencer(bad), "{bad}");
+        }
     }
 
     /// The held-in-trust bosphorus_ui listing as the chain holds it.

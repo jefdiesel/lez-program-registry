@@ -402,12 +402,10 @@ pub fn evaluate_claim_with(args: &ClaimArgs, src: ClaimSources<'_>) -> Result<Cl
     if !is_entry_module_name(&args.module) {
         bail!("invalid module name \"{}\"", shown(&args.module));
     }
-    // Anything handed in makes the whole run offline: it reads nothing and never transfers.
-    let fixtures = args.profile_file.is_some()
-        || args.metadata_file.is_some()
-        || args.release_file.is_some()
-        || !args.lgx_files.is_empty()
-        || args.claim_file.is_some();
+    // A profile fixture makes the run offline (nothing is read from the chain or GitHub). Any
+    // other file replaces only its own source; whatever was handed in rather than read by this
+    // tool is checked but never makes a transfer ready.
+    let fixtures = args.profile_file.is_some();
 
     let account = |s: &str, flag: &str| -> Result<AccountId> {
         let bare = s.trim().strip_prefix("Public/").unwrap_or(s.trim());
@@ -552,7 +550,7 @@ pub fn evaluate_claim_with(args: &ClaimArgs, src: ClaimSources<'_>) -> Result<Cl
                         trust_entry: trust_entry.as_ref(),
                         repo_url: repo_url.as_deref(),
                         metadata: &metadata,
-                        metadata_fetched: !fixtures && gh.is_some(),
+                        metadata_fetched: args.metadata_file.is_none() && gh.is_some(),
                         release: cand,
                         release_fetched,
                         claim_file: &claim_file,
@@ -956,6 +954,34 @@ mod tests {
             let tc = r.trust_claim.unwrap();
             assert!(!tc.checks_passed && tc.transfer_steps.is_empty(), "{c:?} {found}");
         }
+    }
+
+    #[test]
+    fn claim_live_name_with_a_local_lgx_still_verifies() {
+        let dir = std::env::temp_dir().join(format!("lezreg-claim-live-lgx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (lgx_bytes, root, msha) = build_lgx("bosphorus_ui", "0.2.0", "lns:bosphorus", &[("variants/darwin-arm64/bosphorus_ui.dylib", b"payload")]);
+        let lgx_path = dir.join("bosphorus_ui-0.2.0.lgx");
+        std::fs::write(&lgx_path, &lgx_bytes).unwrap();
+        let rec = AppRecord {
+            releases: vec![Release { root, sha256: Some(sha256(&lgx_bytes)), manifest: Some(msha), version: Some("0.2.0".into()) }],
+            catalog: None,
+            cid: None,
+            programs: Vec::new(),
+        };
+        let profile = Profile { name: "bosphorus".into(), texts: vec![("app.bosphorus_ui".into(), rec.to_value().unwrap())] };
+        let mut args = base_args("bosphorus_ui");
+        args.name = Some("bosphorus".into());
+        args.repo = Some("https://github.com/merkle-groot/bosphorus".into());
+        args.lgx_files = vec![lgx_path];
+        let http = github_answers(None);
+        let mut prof = |n: &str| -> Result<Option<Profile>> { Ok((n == "bosphorus").then(|| profile.clone())) };
+        let mut ent = |_: &AccountId| -> Result<Option<Entry>> { Ok(None) };
+        let mut named = |_: &str| -> Result<Vec<Entry>> { Ok(Vec::new()) };
+        let report = evaluate_claim_with(&args, ClaimSources { profile: &mut prof, entry: &mut ent, entries_named: &mut named, http: &http, bound: None }).unwrap();
+        assert_eq!(report.verification.verdict, AppVerdict::Verified, "{}", report.verification.reason);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

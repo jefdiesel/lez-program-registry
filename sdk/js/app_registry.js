@@ -1053,7 +1053,7 @@ export function verifyAppEntry(input) {
   return r;
 }
 
-function verifyUnbound({ module, repoUrl = null, lns, metadata, release, siblingRecords = {}, descriptor = null }) {
+function verifyUnbound({ module, repoUrl = null, lns, metadata, release, siblingRecords = {}, descriptor = null, binding = null }) {
   const fail1 = (verdict, check, reason) => ({
     verdict,
     failedCheck: check,
@@ -1074,6 +1074,11 @@ function verifyUnbound({ module, repoUrl = null, lns, metadata, release, sibling
   if (lns.kind === "not_registered") return fail1("listed", "lns_not_registered", `lns://${lns.name} is not registered`);
   if (lns.kind === "ambiguous") return fail1("mismatch", "lns_ambiguous", `lns://${lns.name} has an ambiguous record: ${lns.why ?? ""}`);
   if (lns.kind === "held_in_trust") {
+    const b = binding;
+    const tEntry = lns.trust?.entry ?? null;
+    if ((isObj(b) && (b.entry !== tEntry || b.module !== lns.trust?.module)) || (lns.trust && lns.trust.module !== module)) {
+      return fail1("listed", "lns_held_in_trust", `lns://${lns.name} is held in trust for another listing (${tEntry}), not this entry`);
+    }
     return fail1("held_in_trust", "lns_held_in_trust", `Community listing; lns://${lns.name} is held in trust for ${lns.trust?.repo ?? ""} to claim`);
   }
   if (lns.kind === "not_published") return fail1("listed", "lns_not_published", `lns://${lns.name} has no app.${module} record`);
@@ -1302,10 +1307,10 @@ export async function buildUnifiedEntry({
   const rawVerdict = verification?.verdict ?? null;
   const verdict = (rawVerdict === "verified" || rawVerdict === "verified_digest") && !isVerified ? "unchecked" : rawVerdict;
   const isDelisted = tags.includes(TAG_DELISTED);
-  const isInTrust =
-    tags.includes(TAG_IN_TRUST) ||
-    Boolean(descriptor?.trust?.in_trust) ||
-    (verdict === "held_in_trust" && bindingMatches(verification?.binding, address, entry));
+  // Held in trust only when the name's trust record names this entry (a bound verdict); the
+  // entry's own tag or descriptor is its claim (`claimsInTrust`), never the badge.
+  const isInTrust = verdict === "held_in_trust" && bindingMatches(verification?.binding, address, entry);
+  const claimsInTrust = tags.includes(TAG_IN_TRUST) || Boolean(descriptor?.trust?.in_trust);
   const isInstallable = Boolean(descriptor?.release?.files?.length || descriptor?.catalog);
   const isBacked = kind === "deployer" || Boolean(header) || Boolean(lnsName);
   const normalizedRepo =
@@ -1330,6 +1335,7 @@ export async function buildUnifiedEntry({
     isVerified,
     isDelisted,
     isInTrust,
+    claimsInTrust,
     isInstallable,
     isBacked,
     normalizedRepo,

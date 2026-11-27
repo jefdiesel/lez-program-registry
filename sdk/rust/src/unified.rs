@@ -155,19 +155,22 @@ impl UnifiedEntry {
         self.entry.tags.iter().any(|t| t == TAG_DELISTED)
     }
 
-    /// Whether this entry is marked or verified as held in trust.
+    /// Whether this entry is held in trust: only when the name's own `trust` record names this
+    /// entry (a bound `ListedHeldInTrust` verdict). The entry's own `in-trust` tag or descriptor
+    /// is its claim, never the badge (see [`Self::claims_in_trust`]).
     #[must_use]
     pub fn is_in_trust(&self) -> bool {
-        self.entry.tags.iter().any(|t| t == TAG_IN_TRUST)
-            || self
-                .descriptor
-                .as_ref()
-                .and_then(|d| d.trust.as_ref())
-                .is_some_and(|t| t.in_trust)
-            || self.verification.as_ref().is_some_and(|v| {
+        self.verification.as_ref().is_some_and(|v| {
                 v.verdict == AppVerdict::ListedHeldInTrust
                     && v.binding.as_ref().is_some_and(|b| b.matches(&self.address, &self.entry))
             })
+    }
+
+    /// Whether the entry says of itself that it is held in trust (its tag or descriptor).
+    #[must_use]
+    pub fn claims_in_trust(&self) -> bool {
+        self.entry.tags.iter().any(|t| t == TAG_IN_TRUST)
+            || self.descriptor.as_ref().and_then(|d| d.trust.as_ref()).is_some_and(|t| t.in_trust)
     }
 
     /// Whether this entry ships installable `.lgx` release files or a catalog URL.
@@ -545,6 +548,17 @@ mod tests {
         let mut unbound = u_dev.clone();
         unbound.verification.as_mut().unwrap().binding = None;
         assert!(!unbound.is_verified());
+        // M4: an entry's own in-trust tag is a claim, not the held-in-trust badge.
+        let tagged = UnifiedEntry::from_parts(
+            AccountId([14; 32]),
+            4,
+            make_entry(p, attacker, 1, "bosphorus_ui", "0.2.0", repo, &["app", "in-trust"], "lns:bosphorus", 400),
+            Kind::ThirdParty { publisher: attacker },
+            None,
+            None,
+            None,
+        );
+        assert!(!tagged.is_in_trust() && tagged.claims_in_trust());
         let resolved = resolve_unified_list(vec![u_dev, u_copy], &ResolveOptions::default());
         assert_eq!(resolved.len(), 2);
         assert_eq!(filter_unified_list(&resolved, &UnifiedFilter::Verified).len(), 1);

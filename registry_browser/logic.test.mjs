@@ -176,7 +176,7 @@ for (const f of ["qml/Main.qml", "qml/RegistryLabel.qml"]) {
 
 // check_app (program_registry 0.4.0): what is asked, what was read, what was uploaded.
 const appU = unified({ address: "E", module: "bosphorus_ui", lns_name: "bosphorus", version: "0.2.0", is_pure_app: true,
-  entry: { name: "bosphorus_ui", version: "0.2.0", source: { repo: "https://github.com/x/y" } },
+  entry: { name: "bosphorus_ui", version: "0.2.0", source: { repo: "https://github.com/x/y" }, idl: { sha256: "ab" } },
   descriptor: { repo: "https://github.com/merkle-groot/bosphorus", release: { version: "0.2.0", files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }, { file: "bad" }] } } });
 check("checkInput takes the descriptor's repo, version and release files", checkInput(appU, ""),
   { module: "bosphorus_ui", entry: "E", lns_name: "bosphorus", repo: "https://github.com/merkle-groot/bosphorus", version: "0.2.0", release_files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }] });
@@ -189,7 +189,8 @@ check("fetchedLine: nothing read", fetchedLine({ fetched: { metadata: "not fetch
 check("uploadedText", uploadedText({ descriptor_cid: "zA", stub_cid: "zB" }, "Bosphorus"),
   "On Logos Storage: app descriptor zA, stub site zB. Publish the stub at lns://bosphorus from the Names Wallet (site CID above).");
 check("uploadedText: nothing", uploadedText(null, ""), "");
-check("withVerdict updates the row", withVerdict(appU, { status: "verified_digest", is_verified: true, binding: { entry: "E" } }).isVerified, true);
+check("withVerdict updates the row", withVerdict(appU, { status: "verified_digest", is_verified: true, binding: { entry: "E", module: "bosphorus_ui", descriptor_sha256: "ab" } }).isVerified, true);
+check("c1: withVerdict about an older descriptor is not verified", withVerdict(appU, { status: "verified", is_verified: true, binding: { entry: "E", module: "bosphorus_ui", descriptor_sha256: "cd" } }).isVerified, false);
 check("c1: withVerdict about another entry is not verified", withVerdict(appU, { status: "verified", is_verified: true, binding: { entry: "OTHER" } }).isVerified, false);
 check("c1: withVerdict with no binding is not verified", withVerdict(appU, { status: "verified", is_verified: true }).isVerified, false);
 check("c1: an unbound verified verdict shows as unchecked", rowPills(withVerdict(appU, { status: "verified", is_verified: true }))[0].text, "Listed (unchecked)");

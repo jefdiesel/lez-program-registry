@@ -219,7 +219,7 @@ export function unified(item) {
     verdict: it.verdict || null,
     alternatives: list(it.alternatives),
     // Who wrote this entry, and how many other cards use the same module name: a look-alike
-    // or copy is its own card, never folded into another (program_registry >= 0.4.1).
+    // or copy is its own card, never folded into another (a program_registry newer than 0.4.0).
     author: String(it.author || (e && e.author) || ""),
     sameModule: Number(it.same_module_listings || 0),
     legacy: legacy,
@@ -537,8 +537,12 @@ export function uploadedText(u, lnsName) {
 /** The list item `u` with a fresh verdict (after Check now), so its row shows it too. */
 export function withVerdict(u, v) {
   if (!u || !v) return u;
-  // Verified only when the verdict is about exactly this entry (C1).
-  const bound = !!(v.binding && u.address && v.binding.entry === u.address);
+  // Verified only when the verdict is about exactly this entry, its module and the descriptor
+  // the card shows (C1): an entry updated since the list was read is not the one checked.
+  const b = v.binding;
+  const e = u.entry || {};
+  const bound = !!(b && u.address && b.entry === u.address && b.module === (e.name || u.module)
+    && e.idl && b.descriptor_sha256 === e.idl.sha256);
   const out = Object.assign({}, u, { verdict: v, isVerified: !!v.is_verified && bound });
   return out;
 }
