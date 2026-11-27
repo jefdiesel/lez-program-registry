@@ -17,6 +17,12 @@ use crate::{
 pub const MAX_STUB_HTML_BYTES: usize = 16 * 1024;
 /// Target uncompressed byte range for typical apps (4–6 KB).
 pub const TARGET_STUB_MIN_BYTES: usize = 4 * 1024;
+/// The apps directory page; a stub's "App" link is `<this>#<entry address>`. Absolute, because the
+/// stub is served on `<name>.nameswallet.app`, where a root-relative `/apps` would not exist.
+pub const DIRECTORY_APPS_URL: &str = "https://nameswallet.app/apps/";
+/// Where a developer claims a held-in-trust name or asks for a listing to be removed.
+pub const CLAIM_ISSUE_URL: &str =
+    "https://github.com/jefdiesel/lez-program-registry/issues/new?template=claim-app.yml";
 pub const TARGET_STUB_MAX_BYTES: usize = 8 * 1024;
 
 /// Honest dated status badge displayed in the stub header.
@@ -166,7 +172,7 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
     html.push_str("</div>");
     html.push_str("<div class=\"app-link\">");
     html.push_str(&format!(
-        "<a class=\"btn\" href=\"/apps#{esc_entry}\">App</a>"
+        "<a class=\"btn\" href=\"{DIRECTORY_APPS_URL}#{esc_entry}\">App</a>"
     ));
     html.push_str(&format!(
         "<a class=\"btn btn-s\" href=\"basecamp://registry/entry/{esc_entry}\">Open in Basecamp</a>"
@@ -265,15 +271,29 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
 
     // 6. Install & Claim Steps
     html.push_str("<section id=\"install\"><h2>Install &amp; Verify</h2>");
-    html.push_str("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
-    if d.release.is_some() {
-        html.push_str(&format!(
-            "<pre>lezreg show {esc_entry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get {esc_name} {esc_module} -o {esc_module}.lgx</pre>"
-        ));
-    } else {
-        html.push_str(&format!(
-            "<pre>lezreg show {esc_entry}\n# Build from source in the repository above once cloned</pre>"
-        ));
+    match (&d.release, input.status) {
+        (Some(_), StubStatus::Verified) => {
+            html.push_str("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
+            html.push_str(&format!(
+                "<pre>lezreg show {esc_entry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get {esc_name} {esc_module} -o {esc_module}.lgx</pre>"
+            ));
+        }
+        (Some(rel), _) => {
+            // A listing has no `app.<module>` record, so `lezreg app get` cannot fetch it: the
+            // files come from the developer's own release page and are checked by hash.
+            let files = rel
+                .files
+                .iter()
+                .map(|f| escape_html(&f.file))
+                .collect::<Vec<_>>()
+                .join(" ");
+            html.push_str("<p>Download the files only from the developer&rsquo;s release page above. Check each download (its SHA-256 must match the table), then install them in Basecamp in the order listed.</p>");
+            html.push_str(&format!("<pre>shasum -a 256 {files}\nlezreg show {esc_entry}</pre>"));
+        }
+        (None, _) => {
+            html.push_str("<p>No release file to install yet: build it from the developer&rsquo;s repository, following its instructions.</p>");
+            html.push_str(&format!("<pre>lezreg show {esc_entry}</pre>"));
+        }
     }
     html.push_str("</section>");
 
@@ -286,7 +306,9 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
         html.push_str(&format!(
             "<li>Commit <code>.well-known/lns-claim.txt</code> containing <code>transfer lns:{esc_name} to &lt;YourAccountId&gt;</code> so transfer binds strictly to repository control.</li>"
         ));
-        html.push_str("<li>The trustee verifies against repository <code>HEAD</code> and transfers the name for free (or releases the name and marks this listing retired on request).</li>");
+        html.push_str(&format!(
+            "<li>Open a <a href=\"{CLAIM_ISSUE_URL}\" rel=\"noopener noreferrer\">claim issue</a>. The trustee checks your repository&rsquo;s <code>HEAD</code> and transfers the name to you for free. Want the listing and the name removed instead? Open an issue on the same page and they go at once.</li>"
+        ));
         html.push_str("</ol></section>");
     }
 
@@ -380,7 +402,13 @@ mod tests {
         assert!(!lower.contains("@import"), "no CSS @import");
         assert!(html.contains("default-src 'none'"), "strict CSP present");
         let b58 = entry.to_base58();
-        assert!(html.contains(&format!("href=\"/apps#{b58}\"")));
+        assert!(html.contains(&format!("href=\"https://nameswallet.app/apps/#{b58}\"")));
+        assert!(html.contains(CLAIM_ISSUE_URL), "claim link present");
+        assert!(
+            html.contains("shasum -a 256 bosphorus-0.2.0.lgx bosphorus_ui-0.2.0.lgx"),
+            "a listing's install steps check the release files by hash"
+        );
+        assert!(!html.contains("lezreg app get"), "app get needs an app.<module> record a listing lacks");
         assert!(html.contains(&format!("href=\"basecamp://registry/entry/{b58}\"")));
         assert!(html.contains("Held in trust:"));
         assert!(html.contains("bosphorus_ui-0.2.0.lgx"));

@@ -360,7 +360,7 @@ mod tests {
         assert!(written.publish_command.starts_with("lns publish bosphorus "));
         let html = std::fs::read_to_string(&written.index_path).unwrap();
         assert!(html.contains("Held in trust:"));
-        assert!(html.contains(&format!("/apps#{}", written.entry_address.to_base58())));
+        assert!(html.contains(&format!("https://nameswallet.app/apps/#{}", written.entry_address.to_base58())));
         assert!(!html.to_ascii_lowercase().contains("<script"));
 
         let _ = std::fs::remove_dir_all(&dir);

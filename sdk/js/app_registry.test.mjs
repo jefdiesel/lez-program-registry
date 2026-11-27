@@ -457,7 +457,7 @@ describe("pure auto-fill and 4-6 KB static stub HTML generator", () => {
     assert.equal(html.toLowerCase().includes("<script"), false);
     assert.equal(html.toLowerCase().includes("javascript:"), false);
     assert.ok(html.includes("default-src 'none'"));
-    assert.ok(html.includes(`href="/apps#${entryAddr}"`));
+    assert.ok(html.includes(`href="https://nameswallet.app/apps/#${entryAddr}"`));
     assert.ok(html.includes(`href="basecamp://registry/entry/${entryAddr}"`));
     assert.ok(html.includes("Held in trust:"));
 

@@ -21,6 +21,10 @@ export const MAX_APP_RECORD_BYTES = 512;
 export const MAX_STUB_HTML_BYTES = 16 * 1024;
 export const TARGET_STUB_MIN_BYTES = 4 * 1024;
 export const TARGET_STUB_MAX_BYTES = 6 * 1024;
+/** The apps directory page; a stub's "App" link is `<this>#<entry address>` (absolute: stubs are served on `<name>.nameswallet.app`). */
+export const DIRECTORY_APPS_URL = "https://nameswallet.app/apps/";
+/** Where a developer claims a held-in-trust name or asks for a listing to be removed. */
+export const CLAIM_ISSUE_URL = "https://github.com/jefdiesel/lez-program-registry/issues/new?template=claim-app.yml";
 export const MAX_DEPTH = 64;
 export const MAX_MODULE_LEN = 28;
 export const MAX_NEEDS = 32;
@@ -1590,7 +1594,7 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
   parts.push(`<span>Name: <code>lns://${escName}</code></span>`);
   parts.push(`<span class="badge ${badgeClass}">${badgeText}</span></div>`);
   parts.push('<div class="app-link">');
-  parts.push(`<a class="btn" href="/apps#${escEntry}">App</a>`);
+  parts.push(`<a class="btn" href="${DIRECTORY_APPS_URL}#${escEntry}">App</a>`);
   parts.push(`<a class="btn btn-s" href="basecamp://registry/entry/${escEntry}">Open in Basecamp</a>`);
   parts.push(`<span>Entry: <code>${escEntry}</code> &middot; <code>lezreg show ${escEntry}</code></span>`);
   parts.push("</div></header>");
@@ -1633,11 +1637,17 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
   parts.push("</section>");
 
   parts.push('<section id="install"><h2>Install &amp; Verify</h2>');
-  parts.push("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
-  if (d.release !== null) {
+  if (d.release !== null && status === "verified") {
+    parts.push("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
     parts.push(`<pre>lezreg show ${escEntry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get ${escName} ${escModule} -o ${escModule}.lgx</pre>`);
+  } else if (d.release !== null) {
+    // A listing has no app.<module> record, so `lezreg app get` cannot fetch it: files come from the release page, checked by hash.
+    const files = d.release.files.map((f) => escapeHtml(f.file)).join(" ");
+    parts.push("<p>Download the files only from the developer&rsquo;s release page above. Check each download (its SHA-256 must match the table), then install them in Basecamp in the order listed.</p>");
+    parts.push(`<pre>shasum -a 256 ${files}\nlezreg show ${escEntry}</pre>`);
   } else {
-    parts.push(`<pre>lezreg show ${escEntry}\n# Build from source in the repository above once cloned</pre>`);
+    parts.push("<p>No release file to install yet: build it from the developer&rsquo;s repository, following its instructions.</p>");
+    parts.push(`<pre>lezreg show ${escEntry}</pre>`);
   }
   parts.push("</section>");
 
@@ -1645,7 +1655,7 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
     parts.push('<section id="claim"><h2>Claim or Remove This Name</h2><ol>');
     parts.push(`<li>Add <code>"author": "lns:${escName}"</code> to <code>metadata.json</code> on your repository's default branch.</li>`);
     parts.push(`<li>Commit <code>.well-known/lns-claim.txt</code> containing <code>transfer lns:${escName} to &lt;YourAccountId&gt;</code> so transfer binds strictly to repository control.</li>`);
-    parts.push("<li>The trustee verifies against repository <code>HEAD</code> and transfers the name for free (or releases the name and marks this listing retired on request).</li>");
+    parts.push(`<li>Open a <a href="${CLAIM_ISSUE_URL}" rel="noopener noreferrer">claim issue</a>. The trustee checks your repository&rsquo;s <code>HEAD</code> and transfers the name to you for free. Want the listing and the name removed instead? Open an issue on the same page and they go at once.</li>`);
     parts.push("</ol></section>");
   }
 
