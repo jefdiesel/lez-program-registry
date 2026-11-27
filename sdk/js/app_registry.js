@@ -1649,6 +1649,9 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
   const escName = escapeHtml(name);
   const escDate = escapeHtml(date);
   const escEntry = escapeHtml(entryB58);
+  // `lezreg show` takes a program id or a registry name, never an entry address: the module is the
+  // entry's registry name (H3 binds them), so this lists the entry shown beside it.
+  const escShow = escapeHtml(`lezreg show ${shellQuote(d.module)}`);
 
   const isTrust = status === "held_in_trust" || Boolean(d.trust?.in_trust);
   // A name held in trust vouches for no files: a stub can't say both (M5).
@@ -1684,7 +1687,7 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
   parts.push('<div class="app-link">');
   parts.push(`<a class="btn" href="${DIRECTORY_APPS_URL}#${escEntry}">App</a>`);
   parts.push(`<a class="btn btn-s" href="basecamp://registry/entry/${escEntry}">Open in Basecamp</a>`);
-  parts.push(`<span>Entry: <code>${escEntry}</code> &middot; <code>lezreg show ${escEntry}</code></span>`);
+  parts.push(`<span>Entry: <code>${escEntry}</code> &middot; <code>${escShow}</code></span>`);
   parts.push("</div></header>");
 
   parts.push('<section id="about"><h2>About</h2>');
@@ -1727,16 +1730,16 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
   parts.push('<section id="install"><h2>Install &amp; Verify</h2>');
   if (d.release !== null && status === "verified") {
     parts.push("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
-    parts.push(`<pre>lezreg show ${escEntry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get ${escName} ${escModule} -o ${escModule}.lgx</pre>`);
+    parts.push(`<pre>${escShow}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get ${escName} ${escModule} -o ${escModule}.lgx</pre>`);
   } else if (d.release !== null) {
     // A listing has no app.<module> record, so `lezreg app get` cannot fetch it: files come from the release page, checked by hash.
     // Quoted for the shell, then escaped for HTML (H2).
     const files = d.release.files.map((f) => escapeHtml(shellQuote(f.file))).join(" ");
     parts.push("<p>Download the files only from the developer&rsquo;s release page above. Check each download (its SHA-256 must match the table), then install them in Basecamp in the order listed.</p>");
-    parts.push(`<pre>shasum -a 256 ${files}\nlezreg show ${escEntry}</pre>`);
+    parts.push(`<pre>shasum -a 256 ${files}\n${escShow}</pre>`);
   } else {
     parts.push("<p>No release file to install yet: build it from the developer&rsquo;s repository, following its instructions.</p>");
-    parts.push(`<pre>lezreg show ${escEntry}</pre>`);
+    parts.push(`<pre>${escShow}</pre>`);
   }
   parts.push("</section>");
 

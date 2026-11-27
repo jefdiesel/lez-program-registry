@@ -113,6 +113,9 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
     let esc_name = escape_html(&lns_name);
     let esc_date = escape_html(input.date);
     let esc_entry = escape_html(&entry_b58);
+    // `lezreg show` takes a program id or a registry name, never an entry address: the module is
+    // the entry's registry name (H3 binds them), so this lists the entry shown beside it.
+    let esc_show = escape_html(&format!("lezreg show {}", shell_quote(&d.module)));
 
     let is_trust = input.status == StubStatus::ListedHeldInTrust
         || d.trust.as_ref().is_some_and(|t| t.in_trust);
@@ -184,7 +187,7 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
         "<a class=\"btn btn-s\" href=\"basecamp://registry/entry/{esc_entry}\">Open in Basecamp</a>"
     ));
     html.push_str(&format!(
-        "<span>Entry: <code>{esc_entry}</code> &middot; <code>lezreg show {esc_entry}</code></span>"
+        "<span>Entry: <code>{esc_entry}</code> &middot; <code>{esc_show}</code></span>"
     ));
     html.push_str("</div></header>");
 
@@ -281,7 +284,7 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
         (Some(_), StubStatus::Verified) => {
             html.push_str("<p>Open this entry in Logos Basecamp to verify the LNS record, repository <code>metadata.json</code>, and release package hashes locally before installing.</p>");
             html.push_str(&format!(
-                "<pre>lezreg show {esc_entry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get {esc_name} {esc_module} -o {esc_module}.lgx</pre>"
+                "<pre>{esc_show}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get {esc_name} {esc_module} -o {esc_module}.lgx</pre>"
             ));
         }
         (Some(rel), _) => {
@@ -295,11 +298,11 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
                 .collect::<Vec<_>>()
                 .join(" ");
             html.push_str("<p>Download the files only from the developer&rsquo;s release page above. Check each download (its SHA-256 must match the table), then install them in Basecamp in the order listed.</p>");
-            html.push_str(&format!("<pre>shasum -a 256 {files}\nlezreg show {esc_entry}</pre>"));
+            html.push_str(&format!("<pre>shasum -a 256 {files}\n{esc_show}</pre>"));
         }
         (None, _) => {
             html.push_str("<p>No release file to install yet: build it from the developer&rsquo;s repository, following its instructions.</p>");
-            html.push_str(&format!("<pre>lezreg show {esc_entry}</pre>"));
+            html.push_str(&format!("<pre>{esc_show}</pre>"));
         }
     }
     html.push_str("</section>");
@@ -417,6 +420,8 @@ mod tests {
         );
         assert!(!html.contains("lezreg app get"), "app get needs an app.<module> record a listing lacks");
         assert!(html.contains(&format!("href=\"basecamp://registry/entry/{b58}\"")));
+        assert!(html.contains("lezreg show bosphorus_ui"), "show takes the registry name");
+        assert!(!html.contains(&format!("lezreg show {b58}")), "an entry address is not a show target");
         assert!(html.contains("Held in trust:"));
         assert!(html.contains("bosphorus_ui-0.2.0.lgx"));
         assert!(html.contains("Auto-generated stub for <code>lns://bosphorus</code>."));

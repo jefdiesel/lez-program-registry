@@ -561,6 +561,8 @@ describe("pure auto-fill and 4-6 KB static stub HTML generator", () => {
     assert.ok(html.includes("default-src 'none'"));
     assert.ok(html.includes(`href="https://nameswallet.app/apps/#${entryAddr}"`));
     assert.ok(html.includes(`href="basecamp://registry/entry/${entryAddr}"`));
+    assert.ok(html.includes("lezreg show bosphorus_ui"), "show takes the registry name");
+    assert.equal(html.includes(`lezreg show ${entryAddr}`), false, "an entry address is not a show target");
     assert.ok(html.includes("Held in trust:"));
 
     // Escaping hostile title/description
