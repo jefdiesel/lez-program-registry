@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
-  checkInput, fetchedLine, uploadedText, withVerdict } from "./qml/logic.mjs";
+  checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle } from "./qml/logic.mjs";
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -197,6 +197,15 @@ check("c1: an unbound verified verdict shows as unchecked", rowPills(withVerdict
 check("c2: the pill names the other listings", rowPills(unified({ address: "E", module: "m", is_pure_app: true, same_module_listings: 1 })).some((p) => p.text === "1 other listing of m"), true);
 check("m1: idlSummary cleans IDL fields", idlSummary({ status: "ok", format: "spel\u202e", calls: [{ name: "x\ny" }] }).instructions[0].includes("\n"), false);
 check("c2: a card says how many others share its module", unified({ address: "E", module: "m", same_module_listings: 2, author: "A" }).sameModule, 2);
+check("n8: the detail pill of an unbound check reads unchecked", shownStatus({ status: "verified_digest", is_verified: false, binding: null }, appU), "unchecked");
+check("n8: a check about an older descriptor reads unchecked in the detail", shownStatus({ status: "verified", is_verified: true, binding: { entry: "E", module: "bosphorus_ui", descriptor_sha256: "cd" } }, appU), "unchecked");
+check("n8: a bound check shows its status", shownStatus({ status: "verified_digest", is_verified: true, binding: { entry: "E", module: "bosphorus_ui", descriptor_sha256: "ab" } }, appU), "verified_digest");
+check("n8: no verdict, held in trust or listed", [shownStatus(null, { isInTrust: true }), shownStatus(null, appU)], ["held_in_trust", "listed"]);
+check("n8: mismatch stays mismatch", shownStatus({ status: "mismatch" }, appU), "mismatch");
+check("n8: failedLine says an unbound result is not about this entry", failedLine({ status: "verified_digest", is_verified: false }, appU).startsWith("This result is not about this entry"), true);
+check("c1: the author-not-holder check has words", checkText("author_not_holder").includes("does not hold"), true);
+check("m7: look-alike titles", [hasConfusableTitle("Bosphorus"), hasConfusableTitle("B\u043esphorus"), hasConfusableTitle("\uFF22osphorus"), hasConfusableTitle("\uD835\uDC01osphorus"), hasConfusableTitle("Ελληνικά"), hasConfusableTitle("Café")], [false, true, true, true, false, false]);
+check("m7: the row warns about a look-alike title", rowPills(unified({ address: "E", module: "m", is_pure_app: true, title: "B\u043esphorus" })).some((p) => p.text === "look-alike letters in its title"), true);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

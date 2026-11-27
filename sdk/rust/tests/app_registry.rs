@@ -355,6 +355,7 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
         sibling_records: BTreeMap::new(),
         binding: None,
         descriptor: None,
+        author_holds_name: None,
     });
     assert_eq!(trust_ver.verdict, AppVerdict::ListedHeldInTrust);
     assert_eq!(trust_ver.failed_leg, Some(CheckLeg::Leg1Lns));
@@ -395,6 +396,7 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
         sibling_records: BTreeMap::new(),
         binding: None,
         descriptor: None,
+        author_holds_name: None,
     });
     assert_eq!(dup_ver.verdict, AppVerdict::Mismatch);
     assert_eq!(dup_ver.failed_check, Some(FailedCheck::LnsAmbiguous));
@@ -491,6 +493,7 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
         sibling_records: BTreeMap::new(),
         binding: None,
         descriptor: None,
+        author_holds_name: None,
     });
     assert_eq!(verified_res.verdict, AppVerdict::Verified);
 

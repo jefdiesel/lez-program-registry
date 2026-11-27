@@ -338,8 +338,16 @@ pub struct ClaimSources<'a> {
     pub entry: &'a mut dyn FnMut(&AccountId) -> Result<Option<Entry>>,
     pub entries_named: &'a mut dyn FnMut(&str) -> Result<Vec<Entry>>,
     pub http: &'a dyn github::Http,
-    /// The registry entry the verdict is about, and its descriptor (bound into the verdict).
-    pub bound: Option<(lezreg_sdk::VerifyBinding, Option<lezreg_sdk::AppDescriptor>)>,
+    /// The registry entry the verdict is about, its descriptor (bound into the verdict) and
+    /// whether the entry's author holds the claimed LNS name (C1).
+    pub bound: Option<ClaimBound>,
+}
+
+/// What a claim check about one registry entry is bound to.
+pub struct ClaimBound {
+    pub binding: lezreg_sdk::VerifyBinding,
+    pub descriptor: Option<lezreg_sdk::AppDescriptor>,
+    pub author_holds_name: Option<bool>,
 }
 
 /// The claim check against the live chain and GitHub (or, with fixtures, offline).
@@ -352,14 +360,14 @@ pub fn evaluate_claim(
     evaluate_claim_bound(args, rpc, registry, lns_id, None)
 }
 
-/// [`evaluate_claim`] for one registry entry: the verdict is bound to it and its descriptor
-/// is checked against the LNS record.
+/// [`evaluate_claim`] for one registry entry: the verdict is bound to it, its descriptor is
+/// checked against the LNS record, and its author (the third item) must hold the name.
 pub fn evaluate_claim_bound(
     args: &ClaimArgs,
     rpc: Option<&str>,
     registry: Option<&Registry<HttpRpc>>,
     lns_id: Option<&str>,
-    bound: Option<(lezreg_sdk::VerifyBinding, Option<lezreg_sdk::AppDescriptor>)>,
+    bound: Option<(lezreg_sdk::VerifyBinding, Option<lezreg_sdk::AppDescriptor>, AccountId)>,
 ) -> Result<ClaimReport> {
     let mut names = match (rpc, lns_id) {
         (Some(rpc_url), Some(lns_str)) => {
@@ -372,6 +380,16 @@ pub fn evaluate_claim_bound(
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let bound = match bound {
+        Some((binding, descriptor, author)) => {
+            let author_holds_name = match (names.as_mut(), args.name.as_deref()) {
+                (Some(nm), Some(n)) => Some(nm.held_by(n, &author, now_ms)?),
+                _ => None,
+            };
+            Some(ClaimBound { binding, descriptor, author_holds_name })
+        }
+        None => None,
+    };
     let mut profile = |n: &str| -> Result<Option<Profile>> {
         match names.as_mut() {
             Some(nm) => Ok(nm.profile(n, now_ms)?),
@@ -496,7 +514,11 @@ pub fn evaluate_claim_with(args: &ClaimArgs, src: ClaimSources<'_>) -> Result<Cl
     } else if fixtures {
         (vec![ReleaseCheckInput::NoRelease], false)
     } else if let Some((o, r)) = &gh {
-        let q = github::ReleaseQuery { module: args.module.clone(), version: None, file_modules: Vec::new() };
+        // About an entry, the query is its descriptor's (version, each file's module: N3).
+        let q = match &src.bound {
+            Some(b) => github::ReleaseQuery::for_descriptor(&args.module, b.descriptor.as_ref()),
+            None => github::ReleaseQuery { module: args.module.clone(), version: None, file_modules: Vec::new() },
+        };
         (github::fetch_releases(src.http, o, r, &q).all(), true)
     } else {
         (vec![ReleaseCheckInput::Unavailable(not_github())], false)
@@ -514,8 +536,9 @@ pub fn evaluate_claim_with(args: &ClaimArgs, src: ClaimSources<'_>) -> Result<Cl
             metadata: metadata.clone(),
             release: cand.clone(),
             sibling_records: sibling_records.clone(),
-            binding: src.bound.as_ref().map(|(b, _)| b.clone()),
-            descriptor: src.bound.as_ref().and_then(|(_, d)| d.clone()),
+            binding: src.bound.as_ref().map(|b| b.binding.clone()),
+            descriptor: src.bound.as_ref().and_then(|b| b.descriptor.clone()),
+            author_holds_name: src.bound.as_ref().and_then(|b| b.author_holds_name),
         });
         let passed = v.leg3 == LegOutcome::Passed;
         if verification.is_none() || passed {
@@ -934,7 +957,9 @@ mod tests {
         let tc = report.trust_claim.as_ref().expect("trust claim evaluated");
         assert!(tc.checks_passed, "reasons: {:?}", tc.failure_reasons);
         assert_eq!(tc.destination, Some(dev));
-        assert_eq!(tc.transfer_steps[0], format!("names transfer bosphorus --to {dev} --from {dir_acct}"));
+        // N9: the trust record goes first, while the directory still holds the name.
+        assert_eq!(tc.transfer_steps[0], "names delete-text bosphorus trust");
+        assert_eq!(tc.transfer_steps[1], format!("names transfer bosphorus --to {dev} --from {dir_acct}"));
         assert!(tc.transfer_steps[2].contains(&AccountId([0x88; 32]).to_base58()));
 
         // The claimant's own `--to` never becomes the recipient.

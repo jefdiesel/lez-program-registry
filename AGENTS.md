@@ -1,6 +1,6 @@
 # AGENTS.md: LEZ Program Registry
 
-For coding agents (and people in a hurry). Last checked: 2026-11-20.
+For coding agents (and people in a hurry). Last checked: 2026-11-27.
 
 The registry turns a LEZ program id into a name, version, author, interface file (IDL) and a
 source pointer anyone can rebuild and compare. `lezreg` is its command line. Full docs:
@@ -83,13 +83,18 @@ of program (`docs/CYCLES.md`).
   (needs the risc0 guest toolchain; `cycles_match_docs_cycles_md` checks `docs/CYCLES.md`), and
   `node --test` (JS SDK and the browser's logic). The module's tests run in `module.yml`. The full
   list is README §Tests.
-- The Basecamp module (`module/`, `program_registry` 0.4.1) and its app (`registry_browser`
-  0.2.2, needs module >= 0.4.1): `check_app` fetches an app's `metadata.json` and release
+- The Basecamp module (`module/`, `program_registry` 0.4.2) and its app (`registry_browser`
+  0.2.3, needs module >= 0.4.2): `check_app` fetches an app's `metadata.json` and release
   digests from GitHub (only `raw.githubusercontent.com` and `api.github.com`, no redirects, no
   proxy; the reader is `lezreg_sdk::github`, shared with `lezreg`) for the three checks;
   `confirm_add` uploads the descriptor and stub through Basecamp's `storage_module` before
   signing. Give `check_app` the `entry` address: its verdict is bound to that entry, module and
-  descriptor hash, and a verdict never shows on another entry.
+  descriptor hash, and a verdict never shows on another entry. With `entry`, the module, name,
+  repository, release query and root `metadata.json` come from the chain and the entry's own
+  descriptor (a caller's are ignored); an unreadable, invalid or other-module descriptor is never
+  verified, and the entry's author must hold the LNS name it claims (owner tag, as the site
+  checks). A "verified" stub needs this caller's passing check of the entry as it is now, with
+  that descriptor and name (`lezreg_sdk::verified_stub_allowed`, shared with `lezreg stub`).
 - App listing rules (SDK `unified.rs` / `app_registry.js`): no entry hides or replaces another;
   the only merge is a program's Deployer entry carrying the third-party entries for that same
   program. A forwarded LNS name is never verified. A held-in-trust name goes only to the account

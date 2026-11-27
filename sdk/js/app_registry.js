@@ -1022,8 +1022,10 @@ function descriptorAgrees(d, { module, repoUrl, siblingRecords }, name, record, 
   const want = [...new Set(record.programs ?? [])].sort().join(",");
   const got = [...new Set(d.programs ?? [])].sort().join(",");
   if (want !== got) return `the descriptor's programs are not the ones lns:${name} lists`;
+  // A verified card installs what its descriptor lists: it must list this module's release (C1).
   const rel = d.release;
-  if (!rel) return null;
+  if (!rel) return `the descriptor lists no release, so nothing on the card is what lns:${name} vouches for`;
+  if (!(rel.files ?? []).some((f) => (f.module ?? module) === module)) return `the descriptor lists no release file for module "${module}"`;
   if (version && rel.version !== version) return `the descriptor's release version "${rel.version}" is not the verified ${version}`;
   if (rel.page && !(repoUrl && sameRepoOrigin(repoUrl, rel.page))) return "the descriptor's release page is not on the entry's repository";
   for (const f of rel.files) {
@@ -1031,7 +1033,8 @@ function descriptorAgrees(d, { module, repoUrl, siblingRecords }, name, record, 
     const rawRec = m === module ? record : has(siblingRecords, m) ? siblingRecords[m] : null;
     const rec = typeof rawRec === "string" ? parseAppRecord(rawRec) : rawRec;
     if (!rec) return `the descriptor lists ${f.file} for module "${m}", which lns:${name} does not vouch for`;
-    const idx = rec.releases.findIndex((r) => r.root === f.root && r.sha256 === f.sha256);
+    // The hashes of a release with the descriptor's version, never an older kept one (N5).
+    const idx = rec.releases.findIndex((r) => r.root === f.root && r.sha256 === f.sha256 && (m !== module || r.version == null || r.version === rel.version));
     if (idx === -1) return `the descriptor's ${f.file} is not a release lns:${name} vouches for`;
     const r = rec.releases[idx];
     if (f.manifest && f.manifest !== r.manifest) return `the descriptor's manifest hash for ${f.file} is not the one lns:${name} publishes`;
@@ -1053,7 +1056,7 @@ export function verifyAppEntry(input) {
   return r;
 }
 
-function verifyUnbound({ module, repoUrl = null, lns, metadata, release, siblingRecords = {}, descriptor = null, binding = null }) {
+function verifyUnbound({ module, repoUrl = null, lns, metadata, release, siblingRecords = {}, descriptor = null, binding = null, authorHoldsName = null }) {
   const fail1 = (verdict, check, reason) => ({
     verdict,
     failedCheck: check,
@@ -1093,6 +1096,13 @@ function verifyUnbound({ module, repoUrl = null, lns, metadata, release, sibling
     const r = fail1("listed", "lns_forwarded", `lns://${forwardedFrom} forwards to lns://${name}; a forward is not followed for verification: list the app under lns://${name}`);
     r.forwardedFrom = forwardedFrom;
     return r;
+  }
+  // The entry must be the name's own: its author account holds the name (C1). Only a verdict
+  // about an entry (with a binding) can be verified, so only those need it.
+  if (isObj(binding) && authorHoldsName !== true) {
+    return fail1("listed", "author_not_holder", authorHoldsName === false
+      ? `the entry's author account does not hold lns://${name}: anyone can write lns:${name} in a label`
+      : `whether the entry's author holds lns://${name} was not checked`);
   }
   const accepted = [name];
 
@@ -1302,8 +1312,9 @@ export async function buildUnifiedEntry({
   const labelClaim = parseLnsAuthorClaim(authorLabel);
   const lnsName = descriptor?.lns_name ?? (labelClaim.ok ? labelClaim.name : null);
   const tags = entry.tags ?? [];
-  // A verified verdict about another entry (or none) reads as "unchecked" here (C1).
-  const isVerified = isVerifiedFor(verification, address, entry);
+  // A verified verdict about another entry (or none) reads as "unchecked" here (C1), and so
+  // does one on a card whose descriptor was refused, or an app with no descriptor to show (N1).
+  const isVerified = isVerifiedFor(verification, address, entry) && !descriptorRejected && (!pure || Boolean(descriptor));
   const rawVerdict = verification?.verdict ?? null;
   const verdict = (rawVerdict === "verified" || rawVerdict === "verified_digest") && !isVerified ? "unchecked" : rawVerdict;
   const isDelisted = tags.includes(TAG_DELISTED);

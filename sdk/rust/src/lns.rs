@@ -29,6 +29,7 @@ const ID_DOMAIN: &[u8] = b"logos-names/v5/id";
 const KEY_DOMAIN: &[u8] = b"logos-names/v5/key";
 const NAME_SEED_DOMAIN: &[u8] = b"logos-names/v5/name/";
 const RECORD_SEAL: &[u8] = b"logos-names/v5/record";
+const OWNER_DOMAIN: &[u8] = b"logos-names/v5/owner";
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 /// The program never stores a larger sealed profile; one that is larger didn't come from it.
@@ -202,9 +203,25 @@ pub struct NameRecord {
     pub profile: Option<Profile>,
     /// The NFT deed, on records of version 7 or later.
     pub deed: Option<Deed>,
+    /// The public account the holder set in the profile (`account`), if any.
+    pub profile_account: Option<[u8; 32]>,
+}
+
+/// The owner tag `account` would have as the holder of the name with identifier `id`:
+/// `SHA-256("logos-names/v5/owner" ‖ id ‖ account)` (SPEC.md §3).
+#[must_use]
+pub fn owner_tag(id: &[u8; 32], account: &AccountId) -> [u8; 32] {
+    sha256(&[OWNER_DOMAIN, id.as_slice(), account.0.as_slice()].concat())
 }
 
 impl NameRecord {
+    /// Whether `account` holds this name (its owner tag), or is the public account the holder
+    /// set in the profile. The entry author of an app the name vouches for must be one of them.
+    #[must_use]
+    pub fn held_by(&self, id: &[u8; 32], account: &AccountId) -> bool {
+        self.owner_tag == owner_tag(id, account) || self.profile_account == Some(account.0)
+    }
+
     /// Past its grace period, a fee-mode name counts as unregistered.
     #[must_use]
     pub fn gone(&self, now_ms: u64) -> bool {
@@ -244,6 +261,13 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.byte_vec()?.to_vec())
             .map_err(|_| Error::Invalid("an LNS text is not UTF-8".into()))
     }
+    fn option_bytes32(&mut self) -> Result<Option<[u8; 32]>> {
+        match self.u8()? {
+            0 => Ok(None),
+            1 => self.bytes32().map(Some),
+            _ => Err(Error::Invalid("an LNS option tag is not 0 or 1".into())),
+        }
+    }
     fn option32(&mut self) -> Result<()> {
         match self.u8()? {
             0 => Ok(()),
@@ -258,6 +282,11 @@ impl<'a> Reader<'a> {
 /// is `None`: the name has nothing set.
 #[must_use]
 pub fn open_profile(key: &[u8; 32], sealed: &[u8], name: &str) -> Option<Profile> {
+    open_profile_with_account(key, sealed, name).map(|(p, _)| p)
+}
+
+/// [`open_profile`], with the public account the profile sets (if any).
+fn open_profile_with_account(key: &[u8; 32], sealed: &[u8], name: &str) -> Option<(Profile, Option<[u8; 32]>)> {
     if sealed.len() < NONCE_LEN + TAG_LEN || sealed.len() > MAX_SEALED_RECORD_LEN {
         return None;
     }
@@ -274,7 +303,7 @@ pub fn open_profile(key: &[u8; 32], sealed: &[u8], name: &str) -> Option<Profile
         .ok()?;
     let mut r = Reader(&plain);
     let profile_name = r.string().ok()?;
-    r.option32().ok()?; // account
+    let account = r.option_bytes32().ok()?;
     r.option32().ok()?; // npk
     r.byte_vec().ok()?; // vpk
     let count = r.u32().ok()?;
@@ -282,10 +311,13 @@ pub fn open_profile(key: &[u8; 32], sealed: &[u8], name: &str) -> Option<Profile
     for _ in 0..count {
         texts.push((r.string().ok()?, r.string().ok()?));
     }
-    (profile_name == name).then_some(Profile {
-        name: profile_name,
-        texts,
-    })
+    (profile_name == name).then_some((
+        Profile {
+            name: profile_name,
+            texts,
+        },
+        account,
+    ))
 }
 
 /// Decodes a record `{version, owner_tag, expires, sealed, claimed}` and opens its profile.
@@ -324,10 +356,12 @@ pub fn decode_record(bytes: &[u8], key: &[u8; 32], name: &str) -> Result<NameRec
     if !r.0.is_empty() {
         return Err(Error::Invalid("an LNS record has bytes after its end".into()));
     }
+    let opened = open_profile_with_account(key, sealed, name);
     Ok(NameRecord {
         owner_tag,
         expires,
-        profile: open_profile(key, sealed, name),
+        profile_account: opened.as_ref().and_then(|(_, a)| *a),
+        profile: opened.map(|(p, _)| p),
         deed,
     })
 }
@@ -355,6 +389,24 @@ mod tests {
 
     fn h(s: &str) -> Vec<u8> {
         hex::decode(s).unwrap()
+    }
+
+    /// C1: the owner tag (SPEC.md §3) an entry author must match, as nameswallet.app computes it.
+    #[test]
+    fn c1_owner_tag_binds_a_name_to_its_holder() {
+        let jef = derive("jef");
+        let holder = AccountId([7; 32]);
+        assert_eq!(
+            owner_tag(&jef.id, &holder).to_vec(),
+            h("f02c157bb758f2b11e60a563b6723d379d876bb246e67a7b69d569a2ec35ce8e")
+        );
+        let rec = NameRecord { owner_tag: owner_tag(&jef.id, &holder), expires: NEVER, profile: None, deed: None, profile_account: None };
+        assert!(rec.held_by(&jef.id, &holder));
+        assert!(!rec.held_by(&jef.id, &AccountId([8; 32])));
+        // The public account the holder sets in the profile also counts.
+        let rec = NameRecord { profile_account: Some([8; 32]), ..rec };
+        assert!(rec.held_by(&jef.id, &AccountId([8; 32])));
+        assert!(!rec.held_by(&jef.id, &AccountId([9; 32])));
     }
 
     /// logos-names SPEC.md §10: derivation, the record address and a sealed profile.

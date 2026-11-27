@@ -25,6 +25,42 @@ pub const DIRECTORY_APPS_URL: &str = "https://nameswallet.app/apps/";
 pub const CLAIM_ISSUE_URL: &str =
     "https://github.com/jefdiesel/lez-program-registry/issues/new?template=claim-app.yml";
 
+/// The one gate for writing a "Verified" stub (N2/N4), shared by `lezreg stub` and the Basecamp
+/// module: `v` must be verified and bound to exactly the entry at `address` (its module and
+/// descriptor hash, on chain now), `descriptor` must be the descriptor that check was bound with
+/// (read from the entry, never a caller's), and `lns_name` the name the check verified. A
+/// program's IDL with no descriptor (`checked` is `None`) gives no verified stub.
+pub fn verified_stub_allowed(
+    v: &crate::app_verify::VerificationResult,
+    address: &AccountId,
+    entry: &lezreg_types::Entry,
+    checked: Option<&AppDescriptor>,
+    descriptor: &AppDescriptor,
+    lns_name: &str,
+) -> std::result::Result<(), String> {
+    if !v.is_verified_for(address, entry) {
+        return Err(format!("the three checks for {address} say {}, about {}", v.verdict.status(), match &v.binding {
+            Some(b) if b.matches(address, entry) => "this entry".to_owned(),
+            Some(b) => format!("another entry or descriptor ({})", b.entry),
+            None => "no entry".to_owned(),
+        }));
+    }
+    let Some(checked) = checked else {
+        return Err("the entry holds no app descriptor: a verified stub shows only a checked descriptor".into());
+    };
+    if checked != descriptor || descriptor.module != entry.name {
+        return Err("the stub's descriptor is not the one the entry holds and the check read".into());
+    }
+    let name = lns::parse_name(lns_name).map_err(|e| format!("lns_name: {e}"))?;
+    if v.publisher.as_deref() != Some(name.as_str()) {
+        return Err(format!(
+            "the check verified lns:{}, not lns:{name}",
+            v.publisher.as_deref().map(crate::text::shown).unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
 /// Honest dated status badge displayed in the stub header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StubStatus {
@@ -469,6 +505,62 @@ mod tests {
             "minimal unreleased verified stub size: {} bytes",
             html.len()
         );
+    }
+
+    #[test]
+    fn n2_n4_a_verified_stub_needs_the_checked_entry_descriptor_and_name() {
+        use crate::app_verify::{AppVerdict, LegOutcome, VerificationResult, VerifyBinding};
+        let addr = AccountId([7; 32]);
+        let d = bosphorus_desc();
+        let e = lezreg_types::Entry {
+            schema: 1,
+            kind: 1,
+            flags: 0,
+            program: AccountId([3; 32]),
+            author: AccountId([4; 32]),
+            registrant: AccountId([4; 32]),
+            name: d.module.clone(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: String::new(),
+            tags: Vec::new(),
+            idl: lezreg_types::ContentRef { cid: Vec::new(), sha256: [0x51; 32], size: 1, peer_hint: None },
+            source: lezreg_types::SourceRef { repo: String::new(), commit: vec![0; 20], docker_root: ".".into(), archive: None },
+            build: crate::app_descriptor::no_program_build(&d.module, "metadata.json"),
+            image_id: [0; 32],
+            registered_at: 1,
+            updated_at: 1,
+            revision: 1,
+        };
+        let v = VerificationResult {
+            verdict: AppVerdict::VerifiedDigest,
+            failed_check: None,
+            failed_leg: None,
+            leg1: LegOutcome::Passed,
+            leg2: LegOutcome::Passed,
+            leg3: LegOutcome::Passed,
+            reason: String::new(),
+            publisher: Some("bosphorus".into()),
+            forwarded_from: None,
+            version: Some("0.2.0".into()),
+            unchecked_siblings: Vec::new(),
+            binding: Some(VerifyBinding::of_entry(addr, &e)),
+        };
+        assert_eq!(verified_stub_allowed(&v, &addr, &e, Some(&d), &d, "bosphorus"), Ok(()));
+        // A trojan descriptor next to the genuine entry's verdict.
+        let mut trojan = d.clone();
+        trojan.release.as_mut().unwrap().files[0].sha256 = [0x66; 32];
+        assert!(verified_stub_allowed(&v, &addr, &e, Some(&d), &trojan, "bosphorus").is_err());
+        // Another name than the one verified, no checked descriptor, another entry, an updated one.
+        assert!(verified_stub_allowed(&v, &addr, &e, Some(&d), &d, "attacker").is_err());
+        assert!(verified_stub_allowed(&v, &addr, &e, None, &d, "bosphorus").is_err());
+        assert!(verified_stub_allowed(&v, &AccountId([8; 32]), &e, Some(&d), &d, "bosphorus").is_err());
+        let mut updated = e.clone();
+        updated.idl.sha256 = [0x52; 32];
+        assert!(verified_stub_allowed(&v, &addr, &updated, Some(&d), &d, "bosphorus").is_err());
+        let mut unbound = v.clone();
+        unbound.binding = None;
+        assert!(verified_stub_allowed(&unbound, &addr, &e, Some(&d), &d, "bosphorus").is_err());
     }
 
     #[test]

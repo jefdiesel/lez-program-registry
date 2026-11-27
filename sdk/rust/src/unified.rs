@@ -192,7 +192,7 @@ impl UnifiedEntry {
     #[must_use]
     pub fn verdict(&self) -> Option<AppVerdict> {
         self.verification.as_ref().map(|v| {
-            if v.verdict.is_verified() && !v.is_verified_for(&self.address, &self.entry) {
+            if v.verdict.is_verified() && !self.is_verified() {
                 AppVerdict::Unchecked
             } else {
                 v.verdict
@@ -204,9 +204,14 @@ impl UnifiedEntry {
     /// verdict bound to exactly this entry, module and descriptor hash.
     #[must_use]
     pub fn is_verified(&self) -> bool {
-        self.verification
-            .as_ref()
-            .is_some_and(|v| v.is_verified_for(&self.address, &self.entry))
+        // A card whose descriptor was refused (another module), or an app with no descriptor
+        // to show what is installed, never shows a verdict as verified (N1).
+        let descriptor_ok = self.descriptor_rejected.is_none() && (!self.is_pure_app || self.descriptor.is_some());
+        descriptor_ok
+            && self
+                .verification
+                .as_ref()
+                .is_some_and(|v| v.is_verified_for(&self.address, &self.entry))
     }
 
     /// Normalised repository URL from the descriptor or `entry.source.repo`.
@@ -538,7 +543,29 @@ mod tests {
         let real_addr = AccountId([12; 32]);
         let mut v = ver(AppVerdict::Verified, Some("bosphorus"));
         v.binding = Some(VerifyBinding::of_entry(real_addr, &e_dev));
-        let u_dev = UnifiedEntry::from_parts(real_addr, 2, e_dev, Kind::ThirdParty { publisher: dev }, None, None, Some(v.clone()));
+        let d = crate::app_descriptor::AppDescriptor {
+            module: "bosphorus_ui".into(),
+            title: "Bosphorus".into(),
+            description: String::new(),
+            developer: None,
+            repo: None,
+            lns_name: None,
+            catalog: None,
+            platforms: None,
+            needs: Vec::new(),
+            programs: Vec::new(),
+            release: None,
+            note: None,
+            listed: None,
+            trust: None,
+        };
+        // N1: an app with no descriptor to show, or a refused one, is never shown verified.
+        let bare = UnifiedEntry::from_parts(real_addr, 2, e_dev.clone(), Kind::ThirdParty { publisher: dev }, None, None, Some(v.clone()));
+        assert!(!bare.is_verified() && bare.verdict() == Some(AppVerdict::Unchecked));
+        let other = crate::app_descriptor::AppDescriptor { module: "other_ui".into(), ..d.clone() };
+        let refused = UnifiedEntry::from_parts(real_addr, 2, e_dev.clone(), Kind::ThirdParty { publisher: dev }, None, Some(other), Some(v.clone()));
+        assert!(refused.descriptor_rejected.is_some() && !refused.is_verified());
+        let u_dev = UnifiedEntry::from_parts(real_addr, 2, e_dev, Kind::ThirdParty { publisher: dev }, None, Some(d), Some(v.clone()));
         // The copy carries the genuine entry's verdict (a shared cache, a copied JSON): not its own.
         let u_copy = UnifiedEntry::from_parts(AccountId([13; 32]), 3, e_copy, Kind::ThirdParty { publisher: attacker }, None, None, Some(v));
         assert!(u_dev.is_verified());

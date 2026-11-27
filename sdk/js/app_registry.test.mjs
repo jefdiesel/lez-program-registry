@@ -229,6 +229,7 @@ describe("pure three-check verifier", () => {
       ],
     },
     siblingRecords: {},
+    authorHoldsName: true,
   });
 
   it("verifies full and digest-only passes, plus forwarding and unchecked siblings", () => {
@@ -298,6 +299,30 @@ describe("pure three-check verifier", () => {
     assert.equal(isVerifiedFor(r, real, { name: "bosphorus_ui", idl: { sha256: "52".repeat(32) } }), false);
     assert.equal(isVerifiedFor(r, real, { name: "other_ui", idl: { sha256: "51".repeat(32) } }), false);
     assert.equal(isVerifiedFor(verifyAppEntry(goodInput()), real, entry), false);
+  });
+
+  it("c1: a bound verdict needs the entry author to hold the name", () => {
+    const addr = toBase58(new Uint8Array(32).fill(1));
+    const entry = { name: "bosphorus_ui", idl: { sha256: "51".repeat(32) } };
+    for (const holds of [false, null, undefined]) {
+      const r = verifyAppEntry({ ...goodInput(), binding: bindingOf(addr, entry), descriptor: goodDescriptor(), authorHoldsName: holds });
+      assert.equal(r.verdict, "listed", String(holds));
+      assert.equal(r.failedCheck, "author_not_holder");
+      assert.equal(isVerifiedFor(r, addr, entry), false);
+    }
+  });
+
+  it("c1/n5: the descriptor lists this module's release, with that version's hashes", () => {
+    const noRelease = { ...goodDescriptor(), release: null };
+    assert.equal(verifyAppEntry({ ...goodInput(), descriptor: noRelease }).failedCheck, "descriptor_mismatch");
+    // An older kept release's hashes under the newest version: refused.
+    const rec = { ...goodRecord, releases: [...goodRecord.releases, { root: "11".repeat(32), sha256: "22".repeat(32), manifest: null, version: "0.1.0" }] };
+    const old = goodDescriptor();
+    old.release.files[0] = { ...old.release.files[0], root: "11".repeat(32), sha256: "22".repeat(32), manifest: null };
+    const inp = { ...goodInput(), lns: { kind: "record", name: "bosphorus", forwardedFrom: null, record: rec } };
+    const r = verifyAppEntry({ ...inp, descriptor: old });
+    assert.equal(r.failedCheck, "descriptor_mismatch", r.reason);
+    assert.equal(verifyAppEntry({ ...inp, descriptor: goodDescriptor() }).verdict, "verified");
   });
 
   it("c1: every installable descriptor field must match what the name vouches for", () => {
@@ -422,9 +447,9 @@ describe("unified read model: no entry hides another", () => {
       imageId: "00".repeat(32),
       registeredAt: BigInt(regAt),
     });
-    const bound = async (fill, seq, entry, verdict, kind = "third-party") => {
+    const bound = async (fill, seq, entry, verdict, kind = "third-party", descriptor = { module: "bosphorus_ui", title: "Bosphorus" }) => {
       const address = toBase58(new Uint8Array(32).fill(fill));
-      return buildUnifiedEntry({ address, seq, entry, kind, verification: { verdict, binding: bindingOf(address, entry) } });
+      return buildUnifiedEntry({ address, seq, entry, kind, descriptor, verification: { verdict, binding: bindingOf(address, entry) } });
     };
 
     const delisted = await buildUnifiedEntry({
@@ -457,6 +482,10 @@ describe("unified read model: no entry hides another", () => {
     assert.equal(copy.isInTrust, false);
     assert.equal(copy.verdict, "unchecked");
     assert.equal(vDev.isVerified, true);
+    // N1: an app with no descriptor to show is never shown verified.
+    const bare = await bound(18, 9, mkEntry(dev, "0.2.0", "https://github.com/merkle-groot/bosphorus", ["app"], 140), "verified", "third-party", null);
+    assert.equal(bare.isVerified, false);
+    assert.equal(bare.verdict, "unchecked");
 
     // H3: a descriptor for another module is not used.
     const wrong = await buildUnifiedEntry({ address: toBase58(new Uint8Array(32).fill(16)), seq: 6, entry: mkEntry(other, "1.0.0", "", ["app"], 1, p, "unrelated_app"), kind: "third-party", descriptor: { module: "bosphorus_ui", title: "Bosphorus" }, isPureApp: true });

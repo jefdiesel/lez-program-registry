@@ -453,6 +453,91 @@ pub struct VerifyAppInput {
     /// That entry's `lezreg-app/1` descriptor, when it has one: each installable field must
     /// agree with the LNS record for the verdict to be verified.
     pub descriptor: Option<AppDescriptor>,
+    /// Whether the bound entry's author account holds the claimed LNS name (its owner tag, or
+    /// the public account its profile sets: [`crate::apps::Names::held_by`]). With a `binding`,
+    /// anything but `Some(true)` is never verified: anyone can write `lns:<name>` in a label.
+    pub author_holds_name: Option<bool>,
+}
+
+/// What an entry's IDL slot allows a verdict to be bound with ([`entry_descriptor`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryDescriptor {
+    /// The entry's own `lezreg-app/1` descriptor, for the entry's module.
+    Descriptor(AppDescriptor),
+    /// A real program's own (recognised) IDL, with no descriptor in it.
+    ProgramIdl,
+    /// Nothing can be bound: `mismatch` when the content was read and is wrong (invalid, for
+    /// another module, a pure app without a descriptor, an unknown format); else unreadable.
+    Refused { reason: String, mismatch: bool },
+}
+
+/// The one rule for what an entry's fetched IDL slot lets a verdict be bound with (N1): a
+/// verdict about an entry needs the entry's own descriptor (module = entry name), or, for a
+/// real program only, its recognised IDL with no descriptor in it. Unreadable content, an
+/// invalid descriptor, a descriptor for another module, an IDL in no known format, or a pure
+/// app (at its app id) without a descriptor all fail closed.
+#[must_use]
+pub fn entry_descriptor(entry: &lezreg_types::Entry, fetched: &crate::idl::IdlStatus) -> EntryDescriptor {
+    use crate::idl::IdlStatus;
+    let refused = |reason: String, mismatch: bool| EntryDescriptor::Refused { reason, mismatch };
+    let Some(v) = fetched.idl() else {
+        let why = match fetched {
+            IdlStatus::Unavailable(u) => format!("unavailable ({u:?})"),
+            IdlStatus::HashMismatch { .. } => "the bytes read are not the ones the entry names".into(),
+            IdlStatus::ParseError(e) => format!("not a usable JSON object ({})", text::shown(e)),
+            _ => "not read".into(),
+        };
+        let mismatch = matches!(fetched, IdlStatus::HashMismatch { .. } | IdlStatus::ParseError(_));
+        return refused(format!("the entry's descriptor could not be read: {why}"), mismatch);
+    };
+    match AppDescriptor::extract_from_idl(v) {
+        Err(e) => refused(format!("the entry's descriptor is not valid: {}", text::shown(&e.to_string())), true),
+        Ok(Some(d)) if d.module != entry.name => refused(
+            format!(
+                "the entry's descriptor names module \"{}\", not the entry's \"{}\"",
+                text::shown(&d.module),
+                text::shown(&entry.name)
+            ),
+            true,
+        ),
+        Ok(Some(d)) => EntryDescriptor::Descriptor(d),
+        Ok(None) if crate::app_descriptor::is_app_id(&entry.program, &entry.name) => {
+            refused("the app's entry holds no lezreg-app/1 descriptor".into(), true)
+        }
+        Ok(None) if matches!(fetched, IdlStatus::Ok(_)) => EntryDescriptor::ProgramIdl,
+        Ok(None) => refused("the entry's IDL is in no known format and holds no descriptor".into(), true),
+    }
+}
+
+/// [`entry_descriptor`] as a binding: `Ok((binding, descriptor))` when a verdict may be bound to
+/// the entry at `address`, else `Err((reason, mismatch))`.
+pub fn bind_entry(
+    address: AccountId,
+    entry: &lezreg_types::Entry,
+    fetched: &crate::idl::IdlStatus,
+) -> std::result::Result<(VerifyBinding, Option<AppDescriptor>), (String, bool)> {
+    match entry_descriptor(entry, fetched) {
+        EntryDescriptor::Descriptor(d) => Ok((VerifyBinding::of_entry(address, entry), Some(d))),
+        EntryDescriptor::ProgramIdl => Ok((VerifyBinding::of_entry(address, entry), None)),
+        EntryDescriptor::Refused { reason, mismatch } => Err((reason, mismatch)),
+    }
+}
+
+/// A verdict for an entry whose descriptor could not be bound ([`bind_entry`] refused): never
+/// verified (a verified verdict becomes `Mismatch` when the content was wrong, else `Unchecked`;
+/// a listed one becomes `Mismatch` for wrong content), and bound to nothing.
+#[must_use]
+pub fn unbound_entry_verdict(mut v: VerificationResult, reason: &str, mismatch: bool) -> VerificationResult {
+    if v.verdict.is_verified() || (mismatch && v.verdict == AppVerdict::Listed) {
+        v.verdict = if mismatch { AppVerdict::Mismatch } else { AppVerdict::Unchecked };
+        v.failed_check = mismatch.then_some(FailedCheck::DescriptorMismatch);
+        v.failed_leg = mismatch.then_some(CheckLeg::Leg3Release);
+        v.reason = format!("Not bound to the entry: {}", text::shown(reason));
+        v.publisher = None;
+        v.version = None;
+    }
+    v.binding = None;
+    v
 }
 
 /// What a verdict is about: one registry entry, its module, and the SHA-256 of its descriptor
@@ -569,6 +654,7 @@ pub enum FailedCheck {
     SiblingMismatch,
     SiblingUnvouched,
     DescriptorMismatch,
+    AuthorNotHolder,
 }
 
 impl FailedCheck {
@@ -582,7 +668,8 @@ impl FailedCheck {
             | Self::LnsHeldInTrust
             | Self::LnsNotPublished
             | Self::LnsRecordMalformed
-            | Self::LnsForwarded => CheckLeg::Leg1Lns,
+            | Self::LnsForwarded
+            | Self::AuthorNotHolder => CheckLeg::Leg1Lns,
             Self::MetadataUnavailable
             | Self::MetadataMissing
             | Self::MetadataMalformed
@@ -639,6 +726,7 @@ impl FailedCheck {
             Self::SiblingMismatch => "sibling_mismatch",
             Self::SiblingUnvouched => "sibling_unvouched",
             Self::DescriptorMismatch => "descriptor_mismatch",
+            Self::AuthorNotHolder => "author_not_holder",
         }
     }
 }
@@ -918,9 +1006,14 @@ fn descriptor_agrees(
     if want != got {
         return Err(format!("the descriptor's programs are not the ones lns:{name} lists"));
     }
+    // A verified card installs what its descriptor lists: it must list this module's release
+    // (C1), never only text next to another publisher's verdict.
     let Some(rel) = d.release.as_ref() else {
-        return Ok(());
+        return Err("the descriptor lists no release, so nothing on the card is what lns:{name} vouches for".replace("{name}", name));
     };
+    if !rel.files.iter().any(|f| f.module.as_deref().unwrap_or(input.module.as_str()) == input.module) {
+        return Err(format!("the descriptor lists no release file for module \"{}\"", text::shown(&input.module)));
+    }
     if let Some(v) = version {
         if rel.version != v {
             return Err(format!(
@@ -948,11 +1041,12 @@ fn descriptor_agrees(
                 text::shown(m)
             ));
         };
+        // The hashes of a release with the descriptor's version, never an older kept one (N5).
         let Some((idx, r)) = rec
             .releases
             .iter()
             .enumerate()
-            .find(|(_, r)| r.root == f.root && r.sha256 == Some(f.sha256))
+            .find(|(_, r)| r.root == f.root && r.sha256 == Some(f.sha256) && (m != input.module || r.version.as_deref().is_none_or(|rv| rv == rel.version)))
         else {
             return Err(format!(
                 "the descriptor's {} (sha256 {}) is not a release lns:{name} vouches for",
@@ -1083,6 +1177,18 @@ fn verify_unbound(input: &VerifyAppInput) -> VerificationResult {
         );
         r.forwarded_from = Some(ff.to_owned());
         return r;
+    }
+    // The entry must be the name's own: its author account holds the name (C1). Only a verdict
+    // about an entry (with a binding) can be verified, so only those need it.
+    if input.binding.is_some() && input.author_holds_name != Some(true) {
+        return fail_leg1(
+            AppVerdict::Listed,
+            FailedCheck::AuthorNotHolder,
+            match input.author_holds_name {
+                Some(false) => format!("the entry's author account does not hold lns://{name}: anyone can write lns:{name} in a label"),
+                _ => format!("whether the entry's author holds lns://{name} was not checked"),
+            },
+        );
     }
     let accepted: Vec<&str> = vec![name.as_str()];
 
@@ -1791,9 +1897,10 @@ pub fn check_trust_claim(input: &TrustClaimInput<'_>) -> TrustClaimCheck {
                 .directory_account
                 .map(|d| format!(" --from {}", d.to_base58()))
                 .unwrap_or_default();
+            // The trust record goes while the directory still holds the name (N9).
             vec![
-                format!("names transfer {name} --to {}{from}", dest.to_base58()),
                 format!("names delete-text {name} {TRUST_KEY}"),
+                format!("names transfer {name} --to {}{from}", dest.to_base58()),
                 format!("lezreg update --entry {} --tag delisted --yes", trust.entry.to_base58()),
             ]
         }
@@ -1865,6 +1972,7 @@ mod tests {
             sibling_records: BTreeMap::new(),
             binding: None,
             descriptor: None,
+            author_holds_name: Some(true),
         }
     }
 
@@ -2213,6 +2321,102 @@ mod tests {
     }
 
     #[test]
+    fn c1_a_bound_verdict_needs_the_entry_author_to_hold_the_name() {
+        let addr = AccountId([1; 32]);
+        let e = entry_for("bosphorus_ui", [0x51; 32]);
+        let mut inp = good_input();
+        inp.binding = Some(VerifyBinding::of_entry(addr, &e));
+        inp.descriptor = Some(good_descriptor());
+        for holds in [Some(false), None] {
+            inp.author_holds_name = holds;
+            let r = verify_app_entry(&inp);
+            assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::AuthorNotHolder)), "{holds:?}");
+            assert!(!r.is_verified_for(&addr, &e));
+        }
+        inp.author_holds_name = Some(true);
+        assert!(verify_app_entry(&inp).is_verified_for(&addr, &e));
+    }
+
+    #[test]
+    fn c1_the_descriptor_must_list_this_modules_vouched_release() {
+        // No release at all: a copied card with only text (title, description) is not verified.
+        let mut d = good_descriptor();
+        d.release = None;
+        let mut inp = good_input();
+        inp.descriptor = Some(d);
+        let r = verify_app_entry(&inp);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Mismatch, Some(FailedCheck::DescriptorMismatch)), "{}", r.reason);
+        // Only another module's files.
+        let mut d = good_descriptor();
+        d.release.as_mut().unwrap().files[0].module = Some("bosphorus".into());
+        let mut inp = good_input();
+        inp.sibling_records.insert("bosphorus".into(), good_record());
+        inp.descriptor = Some(d);
+        assert_eq!(verify_app_entry(&inp).verdict, AppVerdict::Mismatch);
+    }
+
+    #[test]
+    fn n5_a_new_version_never_carries_an_old_kept_releases_hashes() {
+        let mut inp = good_input();
+        if let LnsAppState::Record { ref mut record, .. } = inp.lns {
+            record.releases.push(Release { root: [0x11; 32], sha256: Some([0x22; 32]), manifest: None, version: Some("0.1.0".into()) });
+        }
+        let mut d = good_descriptor();
+        let f = &mut d.release.as_mut().unwrap().files[0];
+        (f.root, f.sha256, f.manifest) = ([0x11; 32], [0x22; 32], None);
+        inp.descriptor = Some(d);
+        let r = verify_app_entry(&inp);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Mismatch, Some(FailedCheck::DescriptorMismatch)), "{}", r.reason);
+        // The 0.2.0 hashes under 0.2.0 still verify.
+        let mut inp2 = inp.clone();
+        inp2.descriptor = Some(good_descriptor());
+        assert_eq!(verify_app_entry(&inp2).verdict, AppVerdict::Verified);
+    }
+
+    #[test]
+    fn n1_only_the_entrys_own_descriptor_or_a_programs_idl_binds() {
+        use crate::idl::{IdlStatus, Unavailable};
+        let addr = AccountId([1; 32]);
+        let pure = {
+            let mut e = entry_for("bosphorus_ui", [0x51; 32]);
+            e.program = crate::app_descriptor::app_id("bosphorus_ui").unwrap();
+            e
+        };
+        let program = entry_for("bosphorus_ui", [0x51; 32]);
+        let desc = good_descriptor().to_json_value();
+        let spel = json!({"spec": "spel-v1", "name": "bosphorus", "instructions": []});
+        // The entry's own descriptor binds, with it.
+        let ok = bind_entry(addr, &pure, &IdlStatus::UnknownFormat(desc.clone())).unwrap();
+        assert_eq!(ok.0, VerifyBinding::of_entry(addr, &pure));
+        assert_eq!(ok.1.unwrap().module, "bosphorus_ui");
+        // A descriptor for another module, an invalid one, or a JSON object that is no
+        // descriptor (a pure app), or no known format: refused as a mismatch.
+        let mut other = desc.clone();
+        other["module"] = json!("other_ui");
+        for (what, v) in [
+            ("other module", other),
+            ("invalid", json!({"format": "lezreg-app/1", "module": "bosphorus_ui"})),
+            ("not a descriptor", json!({"note": "download from evil.example"})),
+        ] {
+            let r = bind_entry(addr, &pure, &IdlStatus::UnknownFormat(v.clone()));
+            assert!(matches!(r, Err((_, true))), "{what}: {r:?}");
+            let r = bind_entry(addr, &program, &IdlStatus::UnknownFormat(v));
+            assert!(matches!(r, Err((_, true))), "{what} (program): {r:?}");
+        }
+        // A real program's recognised IDL without a descriptor binds with none; a pure app's not.
+        assert!(matches!(bind_entry(addr, &program, &IdlStatus::Ok(spel.clone())), Ok((_, None))));
+        assert!(matches!(bind_entry(addr, &pure, &IdlStatus::Ok(spel)), Err((_, true))));
+        // Unreadable: refused (not a mismatch).
+        let r = bind_entry(addr, &pure, &IdlStatus::Unavailable(Unavailable::NotFound("x".into())));
+        assert!(matches!(r, Err((_, false))));
+        // A verified verdict whose descriptor could not be bound is never verified.
+        let v = verify_app_entry(&good_input());
+        let un = unbound_entry_verdict(v.clone(), "unreadable", false);
+        assert_eq!((un.verdict, un.binding.clone()), (AppVerdict::Unchecked, None));
+        assert_eq!(unbound_entry_verdict(v, "other module", true).verdict, AppVerdict::Mismatch);
+    }
+
+    #[test]
     fn c1_forwarded_name_is_never_verified() {
         let mut inp = good_input();
         inp.lns = LnsAppState::Record {
@@ -2313,7 +2517,9 @@ mod tests {
         let ok = check_trust_claim(&claim_input(&t, Some(&e), &meta, &rel, &claim));
         assert!(ok.ready, "{:?}", ok.failure_reasons);
         assert_eq!(ok.destination, Some(dev));
-        assert_eq!(ok.transfer_steps[0], format!("names transfer bosphorus --to {dev}"));
+        // N9: the trust record is deleted while the directory still holds the name.
+        assert_eq!(ok.transfer_steps[0], "names delete-text bosphorus trust");
+        assert_eq!(ok.transfer_steps[1], format!("names transfer bosphorus --to {dev}"));
 
         // A claimant's `--to` is a cross-check, never the recipient.
         let mut i = claim_input(&t, Some(&e), &meta, &rel, &claim);

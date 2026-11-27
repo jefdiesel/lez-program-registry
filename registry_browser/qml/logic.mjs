@@ -267,6 +267,7 @@ const CHECK_WORDS = {
   sibling_unvouched: "The release also ships a module the LNS name has no record for.",
   lns_forwarded: "Its LNS name forwards to another name; a forward is not followed for verification.",
   descriptor_mismatch: "The entry's descriptor (files, catalog, programs, repository or page) disagrees with what the LNS name vouches for.",
+  author_not_holder: "The account that wrote this entry does not hold the LNS name it claims (anyone can write lns:<name> in a label).",
 };
 
 /** One check's failure in words, or "" for none. */
@@ -294,10 +295,40 @@ export function legRows(v) {
 }
 
 /** One line on which check decided the verdict, or "" when all passed. */
-export function failedLine(v) {
+export function failedLine(v, u) {
+  if (u && v && (v.status === "verified" || v.status === "verified_digest") && !verdictBoundTo(v, u)) {
+    return v.descriptor_note ? `Not bound to this entry: ${clean(v.descriptor_note)}` : "This result is not about this entry as it is now: check it again.";
+  }
   if (!v || v.is_verified) return "";
   const leg = LEGS.filter((l) => l.key === v.failed_leg)[0];
   return leg ? `Decided by check ${leg.label}: ${checkText(v.failed_check)}` : clean(v.reason);
+}
+
+/** Whether a title mixes Latin, Cyrillic and Greek letters or uses full-width or mathematical
+ *  letters: a look-alike of another app's name (M7). Plain ranges, no Unicode property escapes
+ *  (Qt's JavaScript engine). */
+export function hasConfusableTitle(title) {
+  const s = String(title == null ? "" : title);
+  if (/[\uFF21-\uFF3A\uFF41-\uFF5A]|\uD835[\uDC00-\uDFFF]/.test(s)) return true;
+  const scripts = [/[A-Za-z\u00C0-\u024F]/.test(s), /[\u0400-\u04FF]/.test(s), /[\u0370-\u03FF]/.test(s)].filter(Boolean).length;
+  return scripts > 1;
+}
+
+/** Whether verdict `v` is verified and bound to exactly the card `u` (entry, module, descriptor hash). */
+export function verdictBoundTo(v, u) {
+  if (!v || !v.is_verified || !u) return false;
+  const b = v.binding;
+  const e = u.entry || {};
+  return !!(b && u.address && b.entry === u.address && b.module === (e.name || u.module) && e.idl && b.descriptor_sha256 === e.idl.sha256);
+}
+
+/** The status the detail view shows for verdict `v` on card `u`: a verified status not bound to
+ *  that card (no binding, another entry, an updated descriptor) reads "unchecked" (N8). */
+export function shownStatus(v, u) {
+  if (!v) return u && u.isInTrust ? "held_in_trust" : "listed";
+  const s = v.status;
+  if ((s === "verified" || s === "verified_digest") && !verdictBoundTo(v, u)) return "unchecked";
+  return s;
 }
 
 /** The pills a row shows: the verdict for an app, Deployer/Community and code status for a program. */
@@ -321,6 +352,7 @@ export function rowPills(u) {
   if (u.frozen) out.push({ text: "frozen", tone: "dim" });
   if (u.alternatives.length) out.push({ text: `+${u.alternatives.length} listing${u.alternatives.length === 1 ? "" : "s"}`, tone: "dim" });
   if (u.sameModule > 0) out.push({ text: `${u.sameModule} other listing${u.sameModule === 1 ? "" : "s"} of ${clean(u.module)}`, tone: "warn" });
+  if (hasConfusableTitle(u.title)) out.push({ text: "look-alike letters in its title", tone: "warn" });
   return out;
 }
 
@@ -539,10 +571,6 @@ export function withVerdict(u, v) {
   if (!u || !v) return u;
   // Verified only when the verdict is about exactly this entry, its module and the descriptor
   // the card shows (C1): an entry updated since the list was read is not the one checked.
-  const b = v.binding;
-  const e = u.entry || {};
-  const bound = !!(b && u.address && b.entry === u.address && b.module === (e.name || u.module)
-    && e.idl && b.descriptor_sha256 === e.idl.sha256);
-  const out = Object.assign({}, u, { verdict: v, isVerified: !!v.is_verified && bound });
+  const out = Object.assign({}, u, { verdict: v, isVerified: verdictBoundTo(v, u) });
   return out;
 }

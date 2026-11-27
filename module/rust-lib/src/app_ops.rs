@@ -876,6 +876,8 @@ pub struct Fetched {
     /// The entry the check is about (read from the chain) and its descriptor.
     pub binding: Option<VerifyBinding>,
     pub descriptor: Option<AppDescriptor>,
+    /// Whether the bound entry's author holds the claimed LNS name (C1).
+    pub author_holds_name: Option<bool>,
 }
 
 /// [`run_claim_check`] with fetched evidence; also returns the verdict itself. With several
@@ -1018,6 +1020,7 @@ pub fn run_claim_check_with(
             sibling_records: sibling_records.clone(),
             binding: fetched.binding.clone(),
             descriptor: fetched.descriptor.clone(),
+            author_holds_name: fetched.author_holds_name,
         });
         let passed = v.leg3 == LegOutcome::Passed;
         if chosen.is_none() || passed {

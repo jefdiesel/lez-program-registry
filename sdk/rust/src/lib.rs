@@ -61,12 +61,13 @@ pub use app_descriptor::{
     MAX_DESCRIPTOR_BYTES, PreparedDescriptor, app_id, app_id_unchecked, is_app_id,
     no_commit_source, no_program_build,
 };
-pub use app_stub::{MAX_STUB_HTML_BYTES, StubInput, StubStatus, generate_stub_html};
+pub use app_stub::{MAX_STUB_HTML_BYTES, StubInput, StubStatus, generate_stub_html, verified_stub_allowed};
 pub use app_verify::{
     AppVerdict, CheckLeg, ClaimFileInput, FailedCheck, LegOutcome, LnsAppState,
     ObservedReleaseFile, ReleaseCheckInput, ReleaseFileEvidence, RepoMetadata, RepoMetadataInput,
     TrustClaimCheck, TrustClaimInput, TrustRecord, VerificationResult, VerifyAppInput,
-    VerifyBinding, check_trust_claim, parse_claim_proof, verify_app_entry,
+    VerifyBinding, EntryDescriptor, bind_entry, check_trust_claim, entry_descriptor, parse_claim_proof,
+    unbound_entry_verdict, verify_app_entry,
 };
 pub use error::{Error, Result};
 pub use idl::{FetchConfig, IdlStatus, Peer, Unavailable};

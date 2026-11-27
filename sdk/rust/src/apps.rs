@@ -754,6 +754,19 @@ impl<R: Rpc> Names<R> {
         )
     }
 
+    /// Whether `account` holds the registered name `name` at `now_ms` (its owner tag), or is the
+    /// public account the holder set in its profile; `false` for a name that isn't registered.
+    /// A registry entry claiming `lns:<name>` is that name's only if its author passes (C1).
+    pub fn held_by(&mut self, name: &str, account: &AccountId, now_ms: u64) -> Result<bool> {
+        let name = lns::parse_name(name).map_err(|e| Error::Invalid(format!("\"{}\": {e}", crate::text::shown(name))))?;
+        let derived = self
+            .derived
+            .entry(name.clone())
+            .or_insert_with(|| lns::derive(&name))
+            .clone();
+        Ok(lns::resolve(&self.rpc, &self.lns, &name, &derived, now_ms)?.is_some_and(|r| r.held_by(&derived.id, account)))
+    }
+
     /// [`check_following`] against the chain: the verdict, and the name it forwarded from.
     pub fn verify(&mut self, contents: &Contents, now_ms: u64) -> Result<(Verdict, Option<String>)> {
         check_following(contents, |name| self.profile(name, now_ms))

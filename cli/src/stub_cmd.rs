@@ -103,19 +103,58 @@ pub fn write_stub_folder(
     })
 }
 
-/// [`write_stub_folder`], where `verify(entry address, entry, descriptor)` runs the three checks
-/// for `--status verified`; the stub says verified only if they pass for exactly that entry.
+/// The descriptor a stub for `entry` shows, and the one a verified stub may show (`Some` only
+/// for the entry's own descriptor as read, N4): a descriptor that could not be read, is invalid
+/// or is for another module is never checked; a listed stub then shows the entry's own fields.
+fn stub_descriptor(entry: &lezreg_types::Entry, fetched: &lezreg_sdk::IdlStatus) -> (AppDescriptor, Option<AppDescriptor>) {
+    if let lezreg_sdk::EntryDescriptor::Descriptor(d) = lezreg_sdk::entry_descriptor(entry, fetched) {
+        return (d.clone(), Some(d));
+    }
+    let shown = AppDescriptor {
+        module: entry.name.clone(),
+        title: lezreg_sdk::app_autofill::prettify_title(&entry.name),
+        description: entry.description.clone(),
+        developer: None,
+        repo: (!entry.source.repo.is_empty()).then_some(entry.source.repo.clone()),
+        lns_name: lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label)
+            .ok()
+            .flatten(),
+        catalog: None,
+        platforms: None,
+        needs: Vec::new(),
+        programs: Vec::new(),
+        release: None,
+        note: None,
+        listed: None,
+        trust: entry
+            .tags
+            .iter()
+            .any(|t| t == lezreg_sdk::app_descriptor::TAG_IN_TRUST)
+            .then(|| lezreg_sdk::DescriptorTrust {
+                in_trust: true,
+                holder: Some("Directory Trust Account".into()),
+                claim_repo: (!entry.source.repo.is_empty())
+                    .then_some(entry.source.repo.clone()),
+            }),
+    };
+    (shown, None)
+}
+
+/// [`write_stub_folder`], where `verify(entry address, entry, checked descriptor)` runs the three
+/// checks for `--status verified`; the stub says verified only if they pass for exactly that
+/// entry, with the descriptor read from it, under the name they verified
+/// ([`lezreg_sdk::verified_stub_allowed`]).
 pub fn write_stub_folder_checked(
     args: &StubArgs,
     registry_id: Option<AccountId>,
     registry: Option<&Registry<HttpRpc>>,
-    mut verify: impl FnMut(&AccountId, &lezreg_types::Entry, &AppDescriptor) -> Result<lezreg_sdk::VerificationResult>,
+    mut verify: impl FnMut(&AccountId, &lezreg_types::Entry, Option<&AppDescriptor>) -> Result<lezreg_sdk::VerificationResult>,
 ) -> Result<StubWritten> {
     if !is_entry_module_name(&args.module) {
         bail!("invalid module name \"{}\"", shown(&args.module));
     }
 
-    let (descriptor, chain_entry_addr, chain_entry) = if let Some(desc_path) = &args.descriptor {
+    let (descriptor, chain_entry_addr, chain_entry, checked) = if let Some(desc_path) = &args.descriptor {
         let bytes = std::fs::read(desc_path)
             .with_context(|| format!("cannot read {}", desc_path.display()))?;
         let d = AppDescriptor::parse(&bytes)
@@ -128,7 +167,7 @@ pub fn write_stub_folder_checked(
                 shown(&args.module)
             );
         }
-        (d, None, None)
+        (d, None, None, None)
     } else {
         let reg = registry.ok_or_else(|| {
             anyhow!("no registry configured: pass --descriptor <file.json>, or --rpc and --registry")
@@ -156,39 +195,8 @@ pub fn write_stub_folder_checked(
         };
         let cfg = args.storage.show_fetch_config();
         let fetched = idl::fetch_idl(&entry.idl, &cfg);
-        let desc = fetched
-            .idl()
-            .and_then(|v| AppDescriptor::extract_from_idl(v).ok().flatten())
-            // A descriptor speaks for its entry's own module only (H3).
-            .filter(|d| d.module == entry.name)
-            .unwrap_or_else(|| AppDescriptor {
-                module: entry.name.clone(),
-                title: lezreg_sdk::app_autofill::prettify_title(&entry.name),
-                description: entry.description.clone(),
-                developer: None,
-                repo: (!entry.source.repo.is_empty()).then_some(entry.source.repo.clone()),
-                lns_name: lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label)
-                    .ok()
-                    .flatten(),
-                catalog: None,
-                platforms: None,
-                needs: Vec::new(),
-                programs: Vec::new(),
-                release: None,
-                note: None,
-                listed: None,
-                trust: entry
-                    .tags
-                    .iter()
-                    .any(|t| t == lezreg_sdk::app_descriptor::TAG_IN_TRUST)
-                    .then(|| lezreg_sdk::DescriptorTrust {
-                        in_trust: true,
-                        holder: Some("Directory Trust Account".into()),
-                        claim_repo: (!entry.source.repo.is_empty())
-                            .then_some(entry.source.repo.clone()),
-                    }),
-            });
-        (desc, Some(address), Some(entry))
+        let (desc, checked) = stub_descriptor(&entry, &fetched);
+        (desc, Some(address), Some(entry), checked)
     };
 
     let entry_address = if let Some(addr) = chain_entry_addr {
@@ -230,13 +238,12 @@ pub fn write_stub_folder_checked(
         let Some(entry) = chain_entry.as_ref() else {
             bail!("--status verified checks the entry on chain: run it without --descriptor");
         };
-        let v = verify(&entry_address, entry, &descriptor)?;
-        if !v.is_verified_for(&entry_address, entry) {
-            bail!(
-                "--status verified refused: the three checks for {entry_address} say {} ({})",
-                v.verdict.status(),
-                shown(&v.reason)
-            );
+        let Some(checked) = checked.as_ref() else {
+            bail!("--status verified refused: the entry's own app descriptor could not be read (or is not one for \"{}\"): nothing to check", shown(&args.module));
+        };
+        let v = verify(&entry_address, entry, Some(checked))?;
+        if let Err(why) = lezreg_sdk::verified_stub_allowed(&v, &entry_address, entry, Some(checked), &descriptor, &lns_name) {
+            bail!("--status verified refused: {why} ({})", shown(&v.reason));
         }
     }
 
@@ -295,6 +302,7 @@ pub fn run(
     lns_id: Option<&str>,
 ) -> Result<()> {
     let written = write_stub_folder_checked(&args, registry_id, registry.as_ref(), |addr, entry, desc| {
+        let desc = desc.ok_or_else(|| anyhow!("the entry holds no app descriptor"))?;
         let claim = crate::claim_cmd::ClaimArgs {
             module: entry.name.clone(),
             name: desc.lns_name.clone().or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label).ok().flatten()),
@@ -308,7 +316,7 @@ pub fn run(
             download_url: None,
             claim_file: None,
         };
-        let bound = Some((lezreg_sdk::VerifyBinding::of_entry(*addr, entry), Some(desc.clone())));
+        let bound = Some((lezreg_sdk::VerifyBinding::of_entry(*addr, entry), Some(desc.clone()), entry.author));
         Ok(crate::claim_cmd::evaluate_claim_bound(&claim, rpc.as_deref(), registry.as_ref(), lns_id, bound)?.verification)
     })?;
     out.text(&format!(
@@ -461,6 +469,44 @@ mod tests {
         };
         assert!(write_stub_folder(&args, None, None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn n4_only_the_entrys_own_readable_descriptor_is_checked() {
+        let mut desc = sample_descriptor();
+        desc.trust = None;
+        let mut entry = lezreg_types::Entry {
+            schema: 1,
+            kind: 1,
+            flags: 0,
+            program: app_id("bosphorus_ui").unwrap(),
+            author: AccountId([4; 32]),
+            registrant: AccountId([4; 32]),
+            name: "bosphorus_ui".into(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: "d".into(),
+            tags: Vec::new(),
+            idl: lezreg_types::ContentRef { cid: Vec::new(), sha256: [0x51; 32], size: 1, peer_hint: None },
+            source: lezreg_types::SourceRef { repo: "https://github.com/merkle-groot/bosphorus".into(), commit: vec![0; 20], docker_root: ".".into(), archive: None },
+            build: lezreg_sdk::no_program_build("bosphorus_ui", "metadata.json"),
+            image_id: [0; 32],
+            registered_at: 1,
+            updated_at: 1,
+            revision: 1,
+        };
+        let (shown_d, checked) = stub_descriptor(&entry, &lezreg_sdk::IdlStatus::UnknownFormat(desc.to_json_value()));
+        assert_eq!((shown_d, checked), (desc.clone(), Some(desc.clone())));
+        // Unreadable, or for another module: a listed stub shows the entry's fields, and nothing
+        // is checked (a verified stub is refused before any check runs).
+        let gone = lezreg_sdk::IdlStatus::Unavailable(lezreg_sdk::Unavailable::NotFound("x".into()));
+        let (shown_d, checked) = stub_descriptor(&entry, &gone);
+        assert!(checked.is_none() && shown_d.release.is_none());
+        let mut other = desc.clone();
+        other.module = "other_ui".into();
+        assert!(stub_descriptor(&entry, &lezreg_sdk::IdlStatus::UnknownFormat(other.to_json_value())).1.is_none());
+        entry.name = "other_ui".into();
+        assert!(stub_descriptor(&entry, &lezreg_sdk::IdlStatus::UnknownFormat(desc.to_json_value())).1.is_none());
     }
 
     #[test]

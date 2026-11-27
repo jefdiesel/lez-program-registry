@@ -761,7 +761,7 @@ Item {
                             Layout.fillWidth: true
                             implicitHeight: checkCol.implicitHeight + 16
                             radius: 6; color: root.slate; border.color: root.line
-                            readonly property var badge: Logic.verdictBadge(detail.verdict ? detail.verdict.status : detail.u && detail.u.isInTrust ? "held_in_trust" : "listed")
+                            readonly property var badge: Logic.verdictBadge(Logic.shownStatus(detail.verdict, detail.u))
                             ColumnLayout {
                                 id: checkCol
                                 anchors.fill: parent; anchors.margins: 8; spacing: 5
@@ -773,7 +773,7 @@ Item {
                                 }
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: checkCard.badge.note; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                                 Text { textFormat: Text.PlainText;
-                                    readonly property string line: Logic.failedLine(detail.verdict)
+                                    readonly property string line: Logic.failedLine(detail.verdict, detail.u)
                                     visible: line !== ""
                                     Layout.fillWidth: true; wrapMode: Text.Wrap
                                     text: line
