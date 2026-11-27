@@ -77,6 +77,10 @@ enum BatchOutcome {
     Refused(String),
 }
 
+/// Largest answer read from a sequencer: a hostile or broken one cannot make a reader buffer
+/// more than this (a full registry page is well under 1 MiB).
+pub const MAX_RPC_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// JSON-RPC over HTTP to a LEZ sequencer. Talks to the sequencer the user chose and nothing
 /// else: redirects are refused, and `HTTP(S)_PROXY`/`ALL_PROXY` are ignored unless
 /// `LEZREG_USE_PROXY=1` is set (a proxy the user did not pick for lezreg is someone else
@@ -149,6 +153,8 @@ impl HttpRpc {
         let status = response.status().as_u16();
         let text = response
             .body_mut()
+            .with_config()
+            .limit(MAX_RPC_RESPONSE_BYTES)
             .read_to_string()
             .map_err(|e| self.transport(e.to_string()))?;
         Ok((status, text))

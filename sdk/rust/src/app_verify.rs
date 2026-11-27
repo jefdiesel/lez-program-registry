@@ -2,13 +2,19 @@
 //!
 //! An app entry for `module` claiming LNS name `N` is [`AppVerdict::Verified`] only when all
 //! three legs agree:
-//! 1. **Leg 1 (LNS `app.<module>`):** `N` (following at most one unambiguous `forward`) has an
-//!    unambiguous `app.<module>` record naming the release hashes.
+//! 1. **Leg 1 (LNS `app.<module>`):** `N` itself has an unambiguous `app.<module>` record naming
+//!    the release hashes. A name that `forward`s elsewhere is never verified: anyone can point
+//!    their own name at someone else's, so a forward proves nothing about who published the app.
 //! 2. **Leg 2 (Repository `metadata.json`):** default-branch `metadata.json` has `name == module`
-//!    and normalised `author == "lns:<N>"` (matching `N` or the forwarded-from name).
+//!    and normalised `author == "lns:<N>"`.
 //! 3. **Leg 3 (Release `.lgx` files on that exact repository):** download URLs belong strictly to
 //!    the same host and `<owner>/<repo>` as `entry.source.repo`, and the `.lgx` hashes (SHA-256,
 //!    recomputed Merkle root, `manifest.json` SHA-256, version, author) agree with Leg 1.
+//!
+//! The verdict is bound ([`VerifyBinding`]) to one registry entry, its module and its
+//! descriptor's hash, and every installable field of that descriptor (release files, CIDs,
+//! catalog, programs, repository, release page) must agree with the LNS record: another entry
+//! that copies the name and repository gets its own verdict, never this one.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +22,7 @@ use lezreg_types::AccountId;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    app_descriptor::{has_unsafe_text, is_entry_module_name, is_safe_https_url},
+    app_descriptor::{AppDescriptor, has_unsafe_text, is_entry_module_name, is_safe_https_url},
     apps::{APP_KEY_PREFIX, AUTHOR_PREFIX, AppRecord, Forward, MAX_VALUE, Release, forward_of, strict_json},
     error::{Error, Result},
     lns::{self, Entry as LnsEntry, Profile},
@@ -338,13 +344,27 @@ impl LnsAppState {
             Forward::None => (name, None, profile),
             Forward::Ambiguous(why) => return Self::Ambiguous { name, why },
             Forward::To(target) => match forwarded_profile {
+                // The target forwarding again (or ambiguously) is a chain no reader follows.
+                Some(fp) if !matches!(forward_of(&target, fp), Forward::None) => {
+                    return Self::Ambiguous {
+                        name: target,
+                        why: "the name it forwards to forwards again".into(),
+                    };
+                }
                 Some(fp) => (target, Some(name), fp),
                 None => return Self::NotRegistered { name: target },
             },
         };
         let trust = match active_profile.entry(TRUST_KEY) {
             LnsEntry::One(val) => TrustRecord::parse(val).ok(),
-            LnsEntry::Absent | LnsEntry::Duplicate => None,
+            LnsEntry::Absent => None,
+            // Readers disagree on which of two `trust` records counts: fail closed.
+            LnsEntry::Duplicate => {
+                return Self::Ambiguous {
+                    name: target_name,
+                    why: format!("{TRUST_KEY} is set more than once"),
+                };
+            }
         };
         let app_key = format!("{APP_KEY_PREFIX}{module}");
         match active_profile.entry(&app_key) {
@@ -427,6 +447,39 @@ pub struct VerifyAppInput {
     pub release: ReleaseCheckInput,
     /// Optional LNS `app.<sibling>` records for multi-file releases.
     pub sibling_records: BTreeMap<String, AppRecord>,
+    /// The registry entry this check is about; copied into the result. A consumer shows the
+    /// verdict only on the entry it names ([`VerificationResult::is_verified_for`]).
+    pub binding: Option<VerifyBinding>,
+    /// That entry's `lezreg-app/1` descriptor, when it has one: each installable field must
+    /// agree with the LNS record for the verdict to be verified.
+    pub descriptor: Option<AppDescriptor>,
+}
+
+/// What a verdict is about: one registry entry, its module, and the SHA-256 of its descriptor
+/// (the entry's on-chain `idl.sha256`). A verdict about one entry is never shown on another.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VerifyBinding {
+    pub entry: AccountId,
+    pub module: String,
+    pub descriptor_sha256: [u8; 32],
+}
+
+impl VerifyBinding {
+    /// The binding of the entry at `address`.
+    #[must_use]
+    pub fn of_entry(address: AccountId, entry: &lezreg_types::Entry) -> Self {
+        Self {
+            entry: address,
+            module: entry.name.clone(),
+            descriptor_sha256: entry.idl.sha256,
+        }
+    }
+
+    /// Whether this binding names exactly the entry at `address`.
+    #[must_use]
+    pub fn matches(&self, address: &AccountId, entry: &lezreg_types::Entry) -> bool {
+        self.entry == *address && self.module == entry.name && self.descriptor_sha256 == entry.idl.sha256
+    }
 }
 
 /// Honest unified app verification verdict (PLAN-APP-REGISTRY-v2 §4.2).
@@ -494,6 +547,7 @@ pub enum FailedCheck {
     LnsHeldInTrust,
     LnsNotPublished,
     LnsRecordMalformed,
+    LnsForwarded,
     MetadataUnavailable,
     MetadataMissing,
     MetadataMalformed,
@@ -513,6 +567,8 @@ pub enum FailedCheck {
     ManifestHashMismatch,
     VersionMismatch,
     SiblingMismatch,
+    SiblingUnvouched,
+    DescriptorMismatch,
 }
 
 impl FailedCheck {
@@ -525,7 +581,8 @@ impl FailedCheck {
             | Self::LnsAmbiguous
             | Self::LnsHeldInTrust
             | Self::LnsNotPublished
-            | Self::LnsRecordMalformed => CheckLeg::Leg1Lns,
+            | Self::LnsRecordMalformed
+            | Self::LnsForwarded => CheckLeg::Leg1Lns,
             Self::MetadataUnavailable
             | Self::MetadataMissing
             | Self::MetadataMalformed
@@ -544,7 +601,9 @@ impl FailedCheck {
             | Self::FileHashMismatch
             | Self::ManifestHashMismatch
             | Self::VersionMismatch
-            | Self::SiblingMismatch => CheckLeg::Leg3Release,
+            | Self::SiblingMismatch
+            | Self::SiblingUnvouched
+            | Self::DescriptorMismatch => CheckLeg::Leg3Release,
         }
     }
 
@@ -558,6 +617,7 @@ impl FailedCheck {
             Self::LnsHeldInTrust => "lns_held_in_trust",
             Self::LnsNotPublished => "lns_not_published",
             Self::LnsRecordMalformed => "lns_record_malformed",
+            Self::LnsForwarded => "lns_forwarded",
             Self::MetadataUnavailable => "metadata_unavailable",
             Self::MetadataMissing => "metadata_missing",
             Self::MetadataMalformed => "metadata_malformed",
@@ -577,6 +637,8 @@ impl FailedCheck {
             Self::ManifestHashMismatch => "manifest_hash_mismatch",
             Self::VersionMismatch => "version_mismatch",
             Self::SiblingMismatch => "sibling_mismatch",
+            Self::SiblingUnvouched => "sibling_unvouched",
+            Self::DescriptorMismatch => "descriptor_mismatch",
         }
     }
 }
@@ -607,6 +669,17 @@ pub struct VerificationResult {
     pub version: Option<String>,
     /// Sibling `.lgx` modules present in the release that had no `app.<sibling>` record on the name.
     pub unchecked_siblings: Vec<String>,
+    /// The entry this verdict is about (copied from [`VerifyAppInput::binding`]).
+    pub binding: Option<VerifyBinding>,
+}
+
+impl VerificationResult {
+    /// Verified, and about exactly the entry at `address` (same module, same descriptor hash).
+    /// A result with no binding, or another entry's, is never verified for this one.
+    #[must_use]
+    pub fn is_verified_for(&self, address: &AccountId, entry: &lezreg_types::Entry) -> bool {
+        self.verdict.is_verified() && self.binding.as_ref().is_some_and(|b| b.matches(address, entry))
+    }
 }
 
 fn fail_leg1(verdict: AppVerdict, check: FailedCheck, reason: String) -> VerificationResult {
@@ -622,6 +695,7 @@ fn fail_leg1(verdict: AppVerdict, check: FailedCheck, reason: String) -> Verific
         forwarded_from: None,
         version: None,
         unchecked_siblings: Vec::new(),
+        binding: None,
     }
 }
 
@@ -797,9 +871,124 @@ fn check_one_file(
     }
 }
 
+/// Whether every installable field of `d` agrees with what `lns:<name>` vouches for: the module,
+/// the name, the repository, the release page, each release file (root, SHA-256, manifest and
+/// Storage CID), the catalog and the programs. `Err` says the first that does not.
+fn descriptor_agrees(
+    d: &AppDescriptor,
+    input: &VerifyAppInput,
+    name: &str,
+    record: &AppRecord,
+    version: Option<&str>,
+) -> std::result::Result<(), String> {
+    if d.module != input.module {
+        return Err(format!(
+            "the descriptor names module \"{}\", the entry \"{}\"",
+            text::shown(&d.module),
+            text::shown(&input.module)
+        ));
+    }
+    if let Some(n) = d.lns_name.as_deref() {
+        if lns::parse_name(n).ok().as_deref() != Some(name) {
+            return Err(format!("the descriptor names lns:{}, not lns:{name}", text::shown(n)));
+        }
+    }
+    if d.trust.as_ref().is_some_and(|t| t.in_trust) {
+        return Err("the descriptor says the name is held in trust".into());
+    }
+    let repo = input.repo_url.as_deref().and_then(normalize_repo_url);
+    if let Some(r) = d.repo.as_deref() {
+        if normalize_repo_url(r).is_none() || normalize_repo_url(r) != repo {
+            return Err(format!(
+                "the descriptor's repository \"{}\" is not the entry's",
+                text::shown(r)
+            ));
+        }
+    }
+    if let Some(c) = d.catalog.as_deref() {
+        if record.catalog.as_deref() != Some(c) {
+            return Err(format!(
+                "the descriptor's catalog \"{}\" is not the one lns:{name} publishes",
+                text::shown(c)
+            ));
+        }
+    }
+    let want: std::collections::BTreeSet<&AccountId> = record.programs.iter().collect();
+    let got: std::collections::BTreeSet<&AccountId> = d.programs.iter().collect();
+    if want != got {
+        return Err(format!("the descriptor's programs are not the ones lns:{name} lists"));
+    }
+    let Some(rel) = d.release.as_ref() else {
+        return Ok(());
+    };
+    if let Some(v) = version {
+        if rel.version != v {
+            return Err(format!(
+                "the descriptor's release version \"{}\" is not the verified {}",
+                text::shown(&rel.version),
+                text::shown(v)
+            ));
+        }
+    }
+    if let Some(page) = rel.page.as_deref() {
+        if !input.repo_url.as_deref().is_some_and(|r| same_repo_origin(r, page)) {
+            return Err(format!(
+                "the descriptor's release page \"{}\" is not on the entry's repository",
+                text::shown(page)
+            ));
+        }
+    }
+    for f in &rel.files {
+        let m = f.module.as_deref().unwrap_or(input.module.as_str());
+        let rec = if m == input.module { Some(record) } else { input.sibling_records.get(m) };
+        let Some(rec) = rec else {
+            return Err(format!(
+                "the descriptor lists {} for module \"{}\", which lns:{name} does not vouch for",
+                text::shown(&f.file),
+                text::shown(m)
+            ));
+        };
+        let Some((idx, r)) = rec
+            .releases
+            .iter()
+            .enumerate()
+            .find(|(_, r)| r.root == f.root && r.sha256 == Some(f.sha256))
+        else {
+            return Err(format!(
+                "the descriptor's {} (sha256 {}) is not a release lns:{name} vouches for",
+                text::shown(&f.file),
+                hex::encode(f.sha256)
+            ));
+        };
+        if f.manifest.is_some() && f.manifest != r.manifest {
+            return Err(format!(
+                "the descriptor's manifest hash for {} is not the one lns:{name} publishes",
+                text::shown(&f.file)
+            ));
+        }
+        if let Some(cid) = f.cid.as_deref() {
+            // The record's `cid` is its newest release's .lgx; any other CID is unvouched.
+            if idx != 0 || rec.cid.as_deref() != Some(cid) {
+                return Err(format!(
+                    "the descriptor's Logos Storage CID for {} is not the one lns:{name} publishes",
+                    text::shown(&f.file)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs the honest three-way verification check purely on supplied inputs (no network or I/O).
+/// The result carries `input.binding`: it is about that entry only.
 #[must_use]
 pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
+    let mut r = verify_unbound(input);
+    r.binding = input.binding.clone();
+    r
+}
+
+fn verify_unbound(input: &VerifyAppInput) -> VerificationResult {
     // ── Leg 1: LNS app.<module> record ───────────────────────────────────────────────
     let (name, forwarded_from, record) = match &input.lns {
         LnsAppState::NoName => {
@@ -866,12 +1055,20 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
         } => (name.clone(), forwarded_from.clone(), record),
     };
 
-    let mut accepted: Vec<&str> = vec![name.as_str()];
+    // A forward is set by the forwarding name alone, without the target's consent: following
+    // it would let anyone show another publisher's record as their own. Never verified.
     if let Some(ff) = forwarded_from.as_deref() {
-        if ff != name.as_str() {
-            accepted.push(ff);
-        }
+        let mut r = fail_leg1(
+            AppVerdict::Listed,
+            FailedCheck::LnsForwarded,
+            format!(
+                "lns://{ff} forwards to lns://{name}; a forward is not followed for verification: list the app under lns://{name}"
+            ),
+        );
+        r.forwarded_from = Some(ff.to_owned());
+        return r;
     }
+    let accepted: Vec<&str> = vec![name.as_str()];
 
     // ── Leg 2: Repository default-branch metadata.json ───────────────────────────────
     match &input.metadata {
@@ -889,6 +1086,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                 forwarded_from,
                 version: None,
                 unchecked_siblings: Vec::new(),
+                binding: None,
             };
         }
         RepoMetadataInput::Missing => {
@@ -905,6 +1103,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                 forwarded_from,
                 version: None,
                 unchecked_siblings: Vec::new(),
+                binding: None,
             };
         }
         RepoMetadataInput::Present(raw) => {
@@ -924,6 +1123,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                         forwarded_from,
                         version: None,
                         unchecked_siblings: Vec::new(),
+                        binding: None,
                     };
                 }
             };
@@ -947,6 +1147,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                         forwarded_from,
                         version: None,
                         unchecked_siblings: Vec::new(),
+                        binding: None,
                     };
                 }
                 Ok(Some(claimed)) if accepted.contains(&claimed.as_str()) => {}
@@ -970,6 +1171,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                         forwarded_from,
                         version: None,
                         unchecked_siblings: Vec::new(),
+                        binding: None,
                     };
                 }
                 Err(e) => {
@@ -989,6 +1191,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                         forwarded_from,
                         version: None,
                         unchecked_siblings: Vec::new(),
+                        binding: None,
                     };
                 }
             }
@@ -1013,6 +1216,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                     forwarded_from,
                     version: None,
                     unchecked_siblings: Vec::new(),
+                    binding: None,
                 };
             }
         }
@@ -1034,6 +1238,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                 forwarded_from,
                 version: None,
                 unchecked_siblings: Vec::new(),
+                binding: None,
             };
         }
         ReleaseCheckInput::Unavailable(why) => {
@@ -1050,6 +1255,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                 forwarded_from,
                 version: None,
                 unchecked_siblings: Vec::new(),
+                binding: None,
             };
         }
         ReleaseCheckInput::Files(files) => files,
@@ -1070,6 +1276,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
             forwarded_from,
             version: None,
             unchecked_siblings: Vec::new(),
+            binding: None,
         };
     };
     for f in files {
@@ -1092,11 +1299,14 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                 forwarded_from,
                 version: None,
                 unchecked_siblings: Vec::new(),
+                binding: None,
             };
         }
     }
 
-    let Some(target) = files.iter().find(|f| f.module == input.module) else {
+    // Every file the release ships for the module is checked, not only the first.
+    let targets: Vec<&ObservedReleaseFile> = files.iter().filter(|f| f.module == input.module).collect();
+    if targets.is_empty() {
         let reason = format!(
             "Release contains no .lgx file for module \"{}\"",
             text::shown(&input.module)
@@ -1113,11 +1323,18 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
             forwarded_from,
             version: None,
             unchecked_siblings: Vec::new(),
+            binding: None,
         };
-    };
+    }
 
-    let (mut all_full, matched_version) = match check_one_file(&input.module, &accepted, record, target)
-    {
+    let checked: std::result::Result<Vec<(bool, Option<String>)>, (FailedCheck, String)> = targets
+        .iter()
+        .map(|f| check_one_file(&input.module, &accepted, record, f))
+        .collect();
+    let (mut all_full, matched_version) = match checked.map(|all| {
+        let full = all.iter().all(|(f, _)| *f);
+        (full, all.into_iter().next().and_then(|(_, v)| v))
+    }) {
         Ok(ok) => ok,
         Err((check, reason)) => {
             return VerificationResult {
@@ -1132,6 +1349,7 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                 forwarded_from,
                 version: None,
                 unchecked_siblings: Vec::new(),
+                binding: None,
             };
         }
     };
@@ -1163,11 +1381,55 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
                         forwarded_from,
                         version: None,
                         unchecked_siblings,
+                        binding: None,
                     };
                 }
             }
         } else {
             unchecked_siblings.push(sib.module.clone());
+        }
+    }
+    if !unchecked_siblings.is_empty() {
+        // A module the name does not vouch for would be installed with the app: not verified.
+        unchecked_siblings.sort();
+        unchecked_siblings.dedup();
+        let reason = format!(
+            "The release also ships {} with no app.<module> record on lns://{name}",
+            unchecked_siblings.iter().map(|m| text::shown(m)).collect::<Vec<_>>().join(", ")
+        );
+        return VerificationResult {
+            verdict: AppVerdict::Listed,
+            failed_check: Some(FailedCheck::SiblingUnvouched),
+            failed_leg: Some(CheckLeg::Leg3Release),
+            leg1: LegOutcome::Passed,
+            leg2: LegOutcome::Passed,
+            leg3: LegOutcome::Failed(FailedCheck::SiblingUnvouched, reason.clone()),
+            reason,
+            publisher: None,
+            forwarded_from,
+            version: None,
+            unchecked_siblings,
+            binding: None,
+        };
+    }
+
+    if let Some(d) = input.descriptor.as_ref() {
+        if let Err(why) = descriptor_agrees(d, input, &name, record, matched_version.as_deref()) {
+            let reason = format!("The entry's descriptor disagrees with lns://{name}: {why}");
+            return VerificationResult {
+                verdict: AppVerdict::Mismatch,
+                failed_check: Some(FailedCheck::DescriptorMismatch),
+                failed_leg: Some(CheckLeg::Leg3Release),
+                leg1: LegOutcome::Passed,
+                leg2: LegOutcome::Passed,
+                leg3: LegOutcome::Failed(FailedCheck::DescriptorMismatch, reason.clone()),
+                reason,
+                publisher: None,
+                forwarded_from,
+                version: None,
+                unchecked_siblings,
+                binding: None,
+            };
         }
     }
 
@@ -1195,6 +1457,343 @@ pub fn verify_app_entry(input: &VerifyAppInput) -> VerificationResult {
         forwarded_from,
         version: matched_version,
         unchecked_siblings,
+        binding: None,
+    }
+}
+
+/// The repository's `.well-known/lns-claim.txt`, the one proof of who a held-in-trust name goes
+/// to. Only [`ClaimFileInput::Fetched`] (read by the tool from the trust record's repository at
+/// `HEAD`) can make a transfer ready; a file handed in is checked and shown, never trusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimFileInput {
+    /// Read by this tool from `raw.githubusercontent.com/<owner>/<repo>/HEAD/.well-known/lns-claim.txt`.
+    Fetched(String),
+    /// Supplied by whoever runs the check (a local file, an app's input): never authority.
+    Given(String),
+    /// The repository has none.
+    Missing,
+    /// Could not be read.
+    Unavailable(String),
+}
+
+/// Largest claim file read.
+pub const MAX_CLAIM_FILE_BYTES: usize = 4 * 1024;
+
+/// Parses a claim file: exactly one line `transfer lns:<name> to <AccountId>` (blank lines and
+/// `#` comments aside). Anything else, including a second `transfer` line, is refused, so a
+/// file cannot name two recipients that two readers would pick differently.
+pub fn parse_claim_proof(text_in: &str) -> std::result::Result<(String, AccountId), String> {
+    if text_in.len() > MAX_CLAIM_FILE_BYTES {
+        return Err(format!("the claim file is larger than {MAX_CLAIM_FILE_BYTES} bytes"));
+    }
+    let mut found: Option<(String, AccountId)> = None;
+    for raw_line in text_in.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() != 4 || !parts[0].eq_ignore_ascii_case("transfer") || !parts[2].eq_ignore_ascii_case("to") {
+            return Err(format!(
+                "the claim file has a line that is not `transfer lns:<name> to <AccountId>`: \"{}\"",
+                text::shown(line)
+            ));
+        }
+        if found.is_some() {
+            return Err("the claim file has more than one transfer line".into());
+        }
+        let name = lns::parse_name(parts[1]).map_err(|e| format!("claim file name \"{}\": {e}", text::shown(parts[1])))?;
+        let bare = parts[3].strip_prefix("Public/").unwrap_or(parts[3]);
+        let dest = AccountId::from_base58(bare)
+            .ok_or_else(|| format!("claim file destination \"{}\" is not an account id", text::shown(parts[3])))?;
+        found = Some((name, dest));
+    }
+    found.ok_or_else(|| "the claim file must contain a line `transfer lns:<name> to <AccountId>`".into())
+}
+
+/// Everything a held-in-trust claim is checked against. `*_fetched` says the tool itself read
+/// that evidence from the trust record's repository; evidence handed in never makes `ready`.
+#[derive(Debug, Clone)]
+pub struct TrustClaimInput<'a> {
+    pub module: &'a str,
+    pub lns_name: &'a str,
+    /// The `trust` record on `lns_name` (written by the directory account that holds it).
+    pub trust: &'a TrustRecord,
+    /// The registry entry at `trust.entry`, read from the chain (`None`: absent or unread).
+    pub trust_entry: Option<&'a lezreg_types::Entry>,
+    /// A repository the caller asked about: must be the trust record's.
+    pub repo_url: Option<&'a str>,
+    pub metadata: &'a RepoMetadataInput,
+    pub metadata_fetched: bool,
+    pub release: &'a ReleaseCheckInput,
+    pub release_fetched: bool,
+    pub claim_file: &'a ClaimFileInput,
+    /// The recipient the claimant asked for (`--to`): only a cross-check, never the recipient.
+    pub to: Option<AccountId>,
+    pub directory_account: Option<AccountId>,
+}
+
+/// What [`check_trust_claim`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustClaimCheck {
+    /// The account the repository's claim file names (the only possible recipient).
+    pub destination: Option<AccountId>,
+    pub trust_record_ok: bool,
+    pub entry_ok: bool,
+    pub metadata_ok: bool,
+    pub claim_file_ok: bool,
+    pub release_ok: bool,
+    /// Every piece of evidence was read by the tool from the repository (none handed in).
+    pub evidence_fetched: bool,
+    /// All checks passed on fetched evidence: the transfer steps are printed.
+    pub ready: bool,
+    pub failure_reasons: Vec<String>,
+    /// For the directory account, only when `ready`; the recipient is `destination`.
+    pub transfer_steps: Vec<String>,
+}
+
+/// Checks a held-in-trust claim (PLAN-APP-REGISTRY-v2 §4.3). The transfer goes only to the
+/// account in the repository's own `.well-known/lns-claim.txt`, and only when the trust record,
+/// the entry it names, `metadata.json` and a release on that repository all agree, every one of
+/// them read by the tool. Refused otherwise; a source-only app (no release) is claimed by hand.
+#[must_use]
+pub fn check_trust_claim(input: &TrustClaimInput<'_>) -> TrustClaimCheck {
+    let name = input.lns_name;
+    let module = input.module;
+    let trust = input.trust;
+    let mut failures: Vec<String> = Vec::new();
+
+    let mut trust_record_ok = trust.module == module;
+    if !trust_record_ok {
+        failures.push(format!(
+            "the trust record on lns://{name} is for module \"{}\", not \"{}\"",
+            text::shown(&trust.module),
+            text::shown(module)
+        ));
+    }
+    if let Some(repo) = input.repo_url {
+        if normalize_repo_url(&trust.repo).is_none() || normalize_repo_url(&trust.repo) != normalize_repo_url(repo) {
+            trust_record_ok = false;
+            failures.push(format!(
+                "the trust record's repository \"{}\" is not \"{}\"",
+                text::shown(&trust.repo),
+                text::shown(repo)
+            ));
+        }
+    }
+
+    let entry_ok = match input.trust_entry {
+        None => {
+            failures.push(format!(
+                "the entry the trust record names ({}) could not be read from the registry",
+                trust.entry.to_base58()
+            ));
+            false
+        }
+        Some(e) => {
+            let mut ok = true;
+            if e.name != module {
+                ok = false;
+                failures.push(format!(
+                    "the entry {} is for module \"{}\", not \"{}\"",
+                    trust.entry.to_base58(),
+                    text::shown(&e.name),
+                    text::shown(module)
+                ));
+            }
+            if normalize_repo_url(&e.source.repo).is_none() || normalize_repo_url(&e.source.repo) != normalize_repo_url(&trust.repo) {
+                ok = false;
+                failures.push(format!(
+                    "the entry {} lists repository \"{}\", not the trust record's",
+                    trust.entry.to_base58(),
+                    text::shown(&e.source.repo)
+                ));
+            }
+            ok
+        }
+    };
+
+    let metadata_ok = match input.metadata {
+        RepoMetadataInput::Present(raw) => match RepoMetadata::parse(raw) {
+            Ok(meta) => {
+                let mut ok = true;
+                if meta.name != module {
+                    ok = false;
+                    failures.push(format!(
+                        "metadata.json names module \"{}\", expected \"{}\"",
+                        text::shown(&meta.name),
+                        text::shown(module)
+                    ));
+                }
+                match meta.lns_author_claim() {
+                    Ok(Some(c)) if c == name => {}
+                    Ok(Some(other)) => {
+                        ok = false;
+                        failures.push(format!("metadata.json claims \"lns:{other}\", expected \"lns:{name}\""));
+                    }
+                    Ok(None) => {
+                        ok = false;
+                        failures.push(format!("metadata.json does not declare \"author\": \"lns:{name}\""));
+                    }
+                    Err(e) => {
+                        ok = false;
+                        failures.push(format!("metadata.json has an invalid LNS author: {e}"));
+                    }
+                }
+                ok
+            }
+            Err(e) => {
+                failures.push(format!("metadata.json is malformed: {e}"));
+                false
+            }
+        },
+        RepoMetadataInput::Missing => {
+            failures.push("the repository has no metadata.json".into());
+            false
+        }
+        RepoMetadataInput::Unavailable(why) => {
+            failures.push(format!("could not read metadata.json: {}", text::shown(why)));
+            false
+        }
+    };
+
+    let (claim_text, claim_fetched) = match input.claim_file {
+        ClaimFileInput::Fetched(t) => (Some(t.as_str()), true),
+        ClaimFileInput::Given(t) => (Some(t.as_str()), false),
+        ClaimFileInput::Missing => {
+            failures.push("the repository has no .well-known/lns-claim.txt naming the account to transfer to".into());
+            (None, false)
+        }
+        ClaimFileInput::Unavailable(why) => {
+            failures.push(format!("could not read .well-known/lns-claim.txt: {}", text::shown(why)));
+            (None, false)
+        }
+    };
+    let mut destination = None;
+    let claim_file_ok = match claim_text.map(parse_claim_proof) {
+        None => false,
+        Some(Err(e)) => {
+            failures.push(e);
+            false
+        }
+        Some(Ok((pname, pdest))) => {
+            let mut ok = true;
+            if pname != name {
+                ok = false;
+                failures.push(format!("the claim file names lns:{pname}, not lns:{name}"));
+            }
+            if let Some(to) = input.to {
+                if to != pdest {
+                    ok = false;
+                    failures.push(format!(
+                        "the requested recipient {to} is not the claim file's {pdest}: the name goes only to the account the repository names"
+                    ));
+                }
+            }
+            if ok {
+                destination = Some(pdest);
+            }
+            ok
+        }
+    };
+
+    let release_ok = match input.release {
+        ReleaseCheckInput::NoRelease => {
+            failures.push(
+                "no release with a .lgx package was found on the repository (a source-only app is claimed by hand)".into(),
+            );
+            false
+        }
+        ReleaseCheckInput::Unavailable(why) => {
+            failures.push(format!("could not check release files: {}", text::shown(why)));
+            false
+        }
+        ReleaseCheckInput::Files(files) => {
+            let mut ok = !files.is_empty();
+            let mut saw_target = false;
+            for f in files {
+                if !same_repo_origin(&trust.repo, &f.download_url) {
+                    ok = false;
+                    failures.push(format!(
+                        "{}: download URL \"{}\" is not on the trust record's repository",
+                        text::shown(&f.file),
+                        text::shown(&f.download_url)
+                    ));
+                }
+                saw_target |= f.module == module;
+                match &f.evidence {
+                    ReleaseFileEvidence::Full {
+                        computed_root,
+                        manifest_root,
+                        manifest_name,
+                        manifest_author,
+                        ..
+                    } => {
+                        if computed_root != manifest_root {
+                            ok = false;
+                            failures.push(format!("{}: recomputed package root does not match its manifest", text::shown(&f.file)));
+                        }
+                        if manifest_name != &f.module {
+                            ok = false;
+                            failures.push(format!("{}: manifest names module \"{}\"", text::shown(&f.file), text::shown(manifest_name)));
+                        }
+                        if parse_lns_author_claim(manifest_author).ok().flatten().as_deref() != Some(name) {
+                            ok = false;
+                            failures.push(format!("{}: manifest author does not claim lns:{name}", text::shown(&f.file)));
+                        }
+                    }
+                    // A digest proves the file is on the repository's release only when the
+                    // tool read it there itself.
+                    ReleaseFileEvidence::DigestOnly { .. } if !input.release_fetched => {
+                        ok = false;
+                        failures.push(format!(
+                            "{}: only a digest was given, not read from the repository",
+                            text::shown(&f.file)
+                        ));
+                    }
+                    ReleaseFileEvidence::DigestOnly { .. } => {}
+                }
+            }
+            if !saw_target {
+                ok = false;
+                failures.push(format!("the release has no package for module \"{}\"", text::shown(module)));
+            }
+            ok
+        }
+    };
+
+    let evidence_fetched = input.metadata_fetched && claim_fetched && input.release_fetched && input.trust_entry.is_some();
+    if !evidence_fetched {
+        failures.push(
+            "some evidence was handed in rather than read from the repository and the chain: nothing is transferred on it".into(),
+        );
+    }
+    let ready = trust_record_ok && entry_ok && metadata_ok && claim_file_ok && release_ok && evidence_fetched && destination.is_some();
+    let transfer_steps = match (ready, destination) {
+        (true, Some(dest)) => {
+            let from = input
+                .directory_account
+                .map(|d| format!(" --from {}", d.to_base58()))
+                .unwrap_or_default();
+            vec![
+                format!("names transfer {name} --to {}{from}", dest.to_base58()),
+                format!("names delete-text {name} {TRUST_KEY}"),
+                format!("lezreg update --entry {} --tag delisted --yes", trust.entry.to_base58()),
+            ]
+        }
+        _ => Vec::new(),
+    };
+    TrustClaimCheck {
+        destination,
+        trust_record_ok,
+        entry_ok,
+        metadata_ok,
+        claim_file_ok,
+        release_ok,
+        evidence_fetched,
+        ready,
+        failure_reasons: failures,
+        transfer_steps,
     }
 }
 
@@ -1248,6 +1847,8 @@ mod tests {
                 },
             }]),
             sibling_records: BTreeMap::new(),
+            binding: None,
+            descriptor: None,
         }
     }
 
@@ -1443,7 +2044,7 @@ mod tests {
             });
         }
         let r = verify_app_entry(&inp);
-        assert_eq!(r.verdict, AppVerdict::Verified);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::SiblingUnvouched)));
         assert_eq!(r.unchecked_siblings, vec!["bosphorus".to_owned()]);
     }
 
@@ -1457,8 +2058,8 @@ mod tests {
             trust: None,
         };
         let r = verify_app_entry(&inp);
-        assert_eq!(r.verdict, AppVerdict::Verified);
-        assert_eq!(r.publisher.as_deref(), Some("merklegroot"));
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::LnsForwarded)));
+        assert_eq!(r.publisher, None);
         assert_eq!(r.forwarded_from.as_deref(), Some("bosphorus"));
 
         let tr = TrustRecord {
@@ -1469,6 +2070,259 @@ mod tests {
         };
         let s = tr.to_value().unwrap();
         assert_eq!(TrustRecord::parse(&s).unwrap(), tr);
+    }
+
+
+    fn entry_for(module: &str, idl_sha: [u8; 32]) -> lezreg_types::Entry {
+        lezreg_types::Entry {
+            schema: 1,
+            kind: 1,
+            flags: 0,
+            program: AccountId([3; 32]),
+            author: AccountId([4; 32]),
+            registrant: AccountId([4; 32]),
+            name: module.into(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: String::new(),
+            tags: Vec::new(),
+            idl: lezreg_types::ContentRef { cid: Vec::new(), sha256: idl_sha, size: 1, peer_hint: None },
+            source: lezreg_types::SourceRef { repo: REPO.into(), commit: vec![0; 20], docker_root: ".".into(), archive: None },
+            build: crate::app_descriptor::no_program_build(module, "metadata.json"),
+            image_id: [0; 32],
+            registered_at: 1,
+            updated_at: 1,
+            revision: 1,
+        }
+    }
+
+    fn good_descriptor() -> AppDescriptor {
+        AppDescriptor {
+            module: "bosphorus_ui".into(),
+            title: "Bosphorus".into(),
+            description: "A test app".into(),
+            developer: None,
+            repo: Some(REPO.into()),
+            lns_name: Some("bosphorus".into()),
+            catalog: None,
+            platforms: None,
+            needs: Vec::new(),
+            programs: Vec::new(),
+            release: Some(crate::app_descriptor::DescriptorRelease {
+                version: "0.2.0".into(),
+                page: Some("https://github.com/merkle-groot/bosphorus/releases/tag/basecamp-v0.2.0".into()),
+                files: vec![crate::app_descriptor::DescriptorReleaseFile {
+                    file: "bosphorus_ui-0.2.0.lgx".into(),
+                    module: Some("bosphorus_ui".into()),
+                    sha256: [0xbb; 32],
+                    root: [0xaa; 32],
+                    manifest: Some([0xcc; 32]),
+                    cid: None,
+                }],
+            }),
+            note: None,
+            listed: None,
+            trust: None,
+        }
+    }
+
+    #[test]
+    fn c1_verdict_is_bound_to_one_entry_module_and_descriptor_hash() {
+        let real = AccountId([1; 32]);
+        let copy = AccountId([2; 32]);
+        let e = entry_for("bosphorus_ui", [0x51; 32]);
+        let mut inp = good_input();
+        inp.binding = Some(VerifyBinding::of_entry(real, &e));
+        inp.descriptor = Some(good_descriptor());
+        let r = verify_app_entry(&inp);
+        assert_eq!(r.verdict, AppVerdict::Verified, "{}", r.reason);
+        assert!(r.is_verified_for(&real, &e));
+        // Another entry (same name and repo copied), another descriptor, another module: no.
+        assert!(!r.is_verified_for(&copy, &e));
+        assert!(!r.is_verified_for(&real, &entry_for("bosphorus_ui", [0x52; 32])));
+        assert!(!r.is_verified_for(&real, &entry_for("other_ui", [0x51; 32])));
+        // No binding at all: never verified for any entry.
+        inp.binding = None;
+        assert!(!verify_app_entry(&inp).is_verified_for(&real, &e));
+    }
+
+    #[test]
+    fn c1_descriptor_fields_must_match_what_the_name_vouches_for() {
+        type Tamper = fn(&mut AppDescriptor);
+        let cases: [(&str, Tamper); 10] = [
+            ("trojan file hash", |d| d.release.as_mut().unwrap().files[0].sha256 = [0x66; 32]),
+            ("extra trojan file", |d| {
+                let mut f = d.release.as_ref().unwrap().files[0].clone();
+                f.file = "bosphorus_ui-0.2.0-x.lgx".into();
+                f.sha256 = [0x67; 32];
+                d.release.as_mut().unwrap().files.push(f);
+            }),
+            ("unvouched sibling file", |d| {
+                let mut f = d.release.as_ref().unwrap().files[0].clone();
+                f.module = Some("bosphorus".into());
+                d.release.as_mut().unwrap().files.push(f);
+            }),
+            ("unvouched cid", |d| d.release.as_mut().unwrap().files[0].cid = Some("zdj7WAttackerCid0000000000".into())),
+            ("catalog", |d| d.catalog = Some("https://evil.example/logos-repo.json".into())),
+            ("programs", |d| d.programs = vec![AccountId([9; 32])]),
+            ("release page", |d| d.release.as_mut().unwrap().page = Some("https://evil.example/download".into())),
+            ("repo", |d| d.repo = Some("https://github.com/attacker/bosphorus".into())),
+            ("version", |d| d.release.as_mut().unwrap().version = "99.0.0".into()),
+            ("module", |d| d.module = "other_ui".into()),
+        ];
+        for (what, tamper) in cases {
+            let mut d = good_descriptor();
+            tamper(&mut d);
+            let mut inp = good_input();
+            inp.descriptor = Some(d);
+            let r = verify_app_entry(&inp);
+            assert_eq!((r.verdict, r.failed_check), (AppVerdict::Mismatch, Some(FailedCheck::DescriptorMismatch)), "{what}");
+            assert_eq!(r.publisher, None, "{what}");
+        }
+        // A held-in-trust descriptor never reads as verified.
+        let mut d = good_descriptor();
+        d.trust = Some(crate::app_descriptor::DescriptorTrust { in_trust: true, holder: None, claim_repo: None });
+        let mut inp = good_input();
+        inp.descriptor = Some(d);
+        assert_eq!(verify_app_entry(&inp).verdict, AppVerdict::Mismatch);
+        // The CID the record publishes for its newest release is fine.
+        let mut inp = good_input();
+        if let LnsAppState::Record { ref mut record, .. } = inp.lns {
+            record.cid = Some("zdj7WGoodCid00000000000000".into());
+        }
+        let mut d = good_descriptor();
+        d.release.as_mut().unwrap().files[0].cid = Some("zdj7WGoodCid00000000000000".into());
+        inp.descriptor = Some(d);
+        assert_eq!(verify_app_entry(&inp).verdict, AppVerdict::Verified);
+    }
+
+    #[test]
+    fn c1_forwarded_name_is_never_verified() {
+        let mut inp = good_input();
+        inp.lns = LnsAppState::Record {
+            name: "bosphorus".into(),
+            forwarded_from: Some("evil-alias".into()),
+            record: good_record(),
+            trust: None,
+        };
+        inp.metadata = RepoMetadataInput::Present(r#"{"name":"bosphorus_ui","author":"lns:evil-alias"}"#.into());
+        let r = verify_app_entry(&inp);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::LnsForwarded)));
+        assert!(!r.verdict.is_verified());
+    }
+
+    #[test]
+    fn m2_every_file_for_the_module_is_checked() {
+        let mut inp = good_input();
+        if let ReleaseCheckInput::Files(ref mut files) = inp.release {
+            let mut trojan = files[0].clone();
+            trojan.file = "bosphorus_ui-0.2.0-linux.lgx".into();
+            trojan.download_url = DL_URL.replace("bosphorus_ui-0.2.0.lgx", "bosphorus_ui-0.2.0-linux.lgx");
+            trojan.sha256 = [0x77; 32];
+            files.push(trojan);
+        }
+        let r = verify_app_entry(&inp);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Mismatch, Some(FailedCheck::FileHashMismatch)));
+    }
+
+    #[test]
+    fn m4_duplicate_trust_and_forward_chains_are_ambiguous() {
+        let t = TrustRecord { module: "bosphorus_ui".into(), repo: REPO.into(), entry: AccountId([7; 32]), holder: "Directory".into() }
+            .to_value()
+            .unwrap();
+        let p = Profile { name: "bosphorus".into(), texts: vec![(TRUST_KEY.into(), t.clone()), (TRUST_KEY.into(), t)] };
+        assert!(matches!(LnsAppState::from_profiles(Some("bosphorus"), "bosphorus_ui", Some(&p), None), LnsAppState::Ambiguous { .. }));
+        let a = Profile { name: "a".into(), texts: vec![("forward".into(), "b".into())] };
+        let b = Profile { name: "b".into(), texts: vec![("forward".into(), "c".into())] };
+        assert!(matches!(LnsAppState::from_profiles(Some("a"), "bosphorus_ui", Some(&a), Some(&b)), LnsAppState::Ambiguous { .. }));
+    }
+
+    fn trust() -> TrustRecord {
+        TrustRecord { module: "bosphorus_ui".into(), repo: REPO.into(), entry: AccountId([7; 32]), holder: "Directory Trust Account".into() }
+    }
+
+    fn claim_input<'a>(
+        t: &'a TrustRecord,
+        e: Option<&'a lezreg_types::Entry>,
+        meta: &'a RepoMetadataInput,
+        rel: &'a ReleaseCheckInput,
+        claim: &'a ClaimFileInput,
+    ) -> TrustClaimInput<'a> {
+        TrustClaimInput {
+            module: "bosphorus_ui",
+            lns_name: "bosphorus",
+            trust: t,
+            trust_entry: e,
+            repo_url: None,
+            metadata: meta,
+            metadata_fetched: true,
+            release: rel,
+            release_fetched: true,
+            claim_file: claim,
+            to: None,
+            directory_account: None,
+        }
+    }
+
+    #[test]
+    fn c3_transfer_goes_only_to_the_account_the_repository_names() {
+        let dev = AccountId([0x21; 32]);
+        let attacker = AccountId([0x66; 32]);
+        let t = trust();
+        let e = entry_for("bosphorus_ui", [0; 32]);
+        let meta = RepoMetadataInput::Present(r#"{"name":"bosphorus_ui","author":"lns:bosphorus"}"#.into());
+        let rel = ReleaseCheckInput::Files(vec![ObservedReleaseFile {
+            module: "bosphorus_ui".into(),
+            file: "bosphorus_ui-0.2.0.lgx".into(),
+            download_url: DL_URL.into(),
+            sha256: [0xbb; 32],
+            evidence: ReleaseFileEvidence::DigestOnly { version: None },
+        }]);
+        let claim = ClaimFileInput::Fetched(format!("# claim\ntransfer lns:bosphorus to {dev}\n"));
+        let ok = check_trust_claim(&claim_input(&t, Some(&e), &meta, &rel, &claim));
+        assert!(ok.ready, "{:?}", ok.failure_reasons);
+        assert_eq!(ok.destination, Some(dev));
+        assert_eq!(ok.transfer_steps[0], format!("names transfer bosphorus --to {dev}"));
+
+        // A claimant's `--to` is a cross-check, never the recipient.
+        let mut i = claim_input(&t, Some(&e), &meta, &rel, &claim);
+        i.to = Some(attacker);
+        let r = check_trust_claim(&i);
+        assert!(!r.ready && r.transfer_steps.is_empty() && r.destination.is_none());
+
+        // No claim file, a handed-in one, or two transfer lines: refused.
+        for c in [
+            ClaimFileInput::Missing,
+            ClaimFileInput::Given(format!("transfer lns:bosphorus to {attacker}")),
+            ClaimFileInput::Fetched(format!("transfer lns:bosphorus to {dev}\ntransfer lns:bosphorus to {attacker}")),
+            ClaimFileInput::Fetched(format!("transfer lns:other to {dev}")),
+        ] {
+            let r = check_trust_claim(&claim_input(&t, Some(&e), &meta, &rel, &c));
+            assert!(!r.ready && r.transfer_steps.is_empty(), "{c:?}");
+        }
+        // The entry the trust record names must be read and match.
+        assert!(!check_trust_claim(&claim_input(&t, None, &meta, &rel, &claim)).ready);
+        let other = entry_for("other_ui", [0; 32]);
+        assert!(!check_trust_claim(&claim_input(&t, Some(&other), &meta, &rel, &claim)).ready);
+        // No release, digests that were handed in, or metadata handed in: refused.
+        assert!(!check_trust_claim(&claim_input(&t, Some(&e), &meta, &ReleaseCheckInput::NoRelease, &claim)).ready);
+        let mut i = claim_input(&t, Some(&e), &meta, &rel, &claim);
+        i.release_fetched = false;
+        assert!(!check_trust_claim(&i).ready);
+        let mut i = claim_input(&t, Some(&e), &meta, &rel, &claim);
+        i.metadata_fetched = false;
+        assert!(!check_trust_claim(&i).ready);
+    }
+
+    #[test]
+    fn c3_claim_file_parser_takes_exactly_one_line() {
+        let a = AccountId([0x21; 32]);
+        assert_eq!(parse_claim_proof(&format!("transfer lns:alice to {a}")).unwrap(), ("alice".into(), a));
+        assert_eq!(parse_claim_proof(&format!("# x\n\ntransfer lns:alice to Public/{a}\n")).unwrap().1, a);
+        assert!(parse_claim_proof(&format!("transfer lns:alice to {a}\ntransfer lns:alice to {a}")).is_err());
+        assert!(parse_claim_proof(&format!("hello\ntransfer lns:alice to {a}")).is_err());
+        assert!(parse_claim_proof("").is_err());
+        assert!(parse_claim_proof(&"#".repeat(MAX_CLAIM_FILE_BYTES + 1)).is_err());
     }
 
     #[test]

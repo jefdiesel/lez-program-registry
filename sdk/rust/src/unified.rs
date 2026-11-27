@@ -2,9 +2,16 @@
 //!
 //! Apps and programs share one list item type ([`UnifiedEntry`]): an entry simply may or may not
 //! have a live on-chain `ProgramHeader` behind it. [`resolve_unified_list`] implements the shared
-//! canonical resolution and deduplication rules across every client.
+//! canonical resolution rules across every client.
+//!
+//! No entry can hide or replace another. Anyone can register an entry that copies another app's
+//! module, title, LNS name, repository and any version number, so none of those is a key two
+//! entries may be merged on. The one merge: a real program's Deployer entry (written with the
+//! program's own key, so nobody else can) carries the third-party entries about that same
+//! program as attributed alternatives. Every other entry is its own card, and cards that share a
+//! module name say how many others do ([`UnifiedEntry::same_module_listings`]).
 
-use std::{cmp::Ordering, collections::{BTreeMap, HashMap, HashSet}};
+use std::{cmp::Ordering, collections::{BTreeMap, HashMap}};
 
 use lezreg_types::{AccountId, Entry};
 
@@ -56,8 +63,14 @@ pub struct UnifiedEntry {
     pub lns_name: Option<String>,
     /// Three-way verification result when evaluated for an app/LNS entry.
     pub verification: Option<VerificationResult>,
-    /// Lower-ranked or superseded entries collapsed into this canonical card.
+    /// Third-party entries about the same real program, under its Deployer entry (attributed
+    /// by their own address and author); empty for every other card.
     pub alternatives: Vec<UnifiedEntry>,
+    /// How many other cards in the resolved list use the same module name (look-alikes, forks
+    /// or copies): a UI says so on the card. Set by [`resolve_unified_list`].
+    pub same_module_listings: usize,
+    /// Why a descriptor was not used (it names another module than the entry), if one was.
+    pub descriptor_rejected: Option<String>,
 }
 
 impl UnifiedEntry {
@@ -74,6 +87,18 @@ impl UnifiedEntry {
     ) -> Self {
         let is_pure_app = is_app_id(&entry.program, &entry.name);
         let freshness = Freshness::of(&entry, header.as_ref());
+        // A descriptor speaks for the entry's own module only.
+        let (descriptor, descriptor_rejected) = match descriptor {
+            Some(d) if d.module != entry.name => (
+                None,
+                Some(format!(
+                    "the descriptor names module \"{}\", not the entry's \"{}\"",
+                    crate::text::shown(&d.module),
+                    crate::text::shown(&entry.name)
+                )),
+            ),
+            other => (other, None),
+        };
         let lns_name = descriptor
             .as_ref()
             .and_then(|d| d.lns_name.clone())
@@ -90,6 +115,8 @@ impl UnifiedEntry {
             lns_name,
             verification,
             alternatives: Vec::new(),
+            same_module_listings: 0,
+            descriptor_rejected,
         }
     }
 
@@ -137,7 +164,10 @@ impl UnifiedEntry {
                 .as_ref()
                 .and_then(|d| d.trust.as_ref())
                 .is_some_and(|t| t.in_trust)
-            || self.verdict() == Some(AppVerdict::ListedHeldInTrust)
+            || self.verification.as_ref().is_some_and(|v| {
+                v.verdict == AppVerdict::ListedHeldInTrust
+                    && v.binding.as_ref().is_some_and(|b| b.matches(&self.address, &self.entry))
+            })
     }
 
     /// Whether this entry ships installable `.lgx` release files or a catalog URL.
@@ -154,16 +184,26 @@ impl UnifiedEntry {
         self.kind == Kind::Deployer || self.header.is_some() || self.lns_name.is_some()
     }
 
-    /// The app verification verdict, if evaluated.
+    /// The app verification verdict, if evaluated. A verified verdict about another entry (or
+    /// about none) reads as `Unchecked` here: it never shows on this card.
     #[must_use]
     pub fn verdict(&self) -> Option<AppVerdict> {
-        self.verification.as_ref().map(|v| v.verdict)
+        self.verification.as_ref().map(|v| {
+            if v.verdict.is_verified() && !v.is_verified_for(&self.address, &self.entry) {
+                AppVerdict::Unchecked
+            } else {
+                v.verdict
+            }
+        })
     }
 
-    /// Whether the entry passed the three-way check (`Verified` or `VerifiedDigest`).
+    /// Whether the entry passed the three-way check (`Verified` or `VerifiedDigest`) in a
+    /// verdict bound to exactly this entry, module and descriptor hash.
     #[must_use]
     pub fn is_verified(&self) -> bool {
-        self.verdict().is_some_and(AppVerdict::is_verified)
+        self.verification
+            .as_ref()
+            .is_some_and(|v| v.is_verified_for(&self.address, &self.entry))
     }
 
     /// Normalised repository URL from the descriptor or `entry.source.repo`.
@@ -301,44 +341,13 @@ fn parse_semver_key(s: &str) -> Option<SemverKey> {
     })
 }
 
-/// Ranks two competing entries within the same canonical group; returns `Ordering::Greater` if
-/// `a` outranks `b`.
-fn rank_entries(a: &UnifiedEntry, b: &UnifiedEntry) -> Ordering {
-    // 1. Verified > unverified
-    a.is_verified()
-        .cmp(&b.is_verified())
-        // 2. Full Verified > VerifiedDigest
-        .then_with(|| {
-            (a.verdict() == Some(AppVerdict::Verified))
-                .cmp(&(b.verdict() == Some(AppVerdict::Verified)))
-        })
-        // 3. Deployer > ThirdParty
-        .then_with(|| (a.kind == Kind::Deployer).cmp(&(b.kind == Kind::Deployer)))
-        // 4. Newest release version wins
-        .then_with(|| compare_versions(a.effective_version(), b.effective_version()))
-        // 5. Tie-broken by oldest registered_at (smaller timestamp wins)
-        .then_with(|| b.entry.registered_at.cmp(&a.entry.registered_at))
-        // 6. Final deterministic tie-breaker: lowest seq
-        .then_with(|| b.seq.cmp(&a.seq))
-}
-
-fn collapse_group(mut group: Vec<UnifiedEntry>) -> UnifiedEntry {
-    group.sort_by(|a, b| rank_entries(b, a));
-    let mut winner = group.remove(0);
-    winner.alternatives.extend(group);
-    winner
-}
-
-/// Applies the PLAN-APP-REGISTRY-v2 §2.4 canonical resolution and deduplication rules:
-/// 1. Hide `"delisted"` entries by default.
+/// Applies the PLAN-APP-REGISTRY-v2 §2.4 resolution rules, with no entry able to hide another:
+/// 1. Hide `"delisted"` entries by default (an entry delists only itself).
 /// 2. Optionally hide unbacked third-party entries.
-/// 3. For real programs (`!is_pure_app`), a Deployer entry outranks third-party entries for the
-///    same `program` ID.
-/// 4. For a `module` (`entry.name`), any `Verified` entry supersedes unverified community /
-///    held-in-trust entries for that module; two distinct `Verified` repos stay separate.
-/// 5. Multiple unverified listings for the same `(module, normalized_repo)` collapse into one
-///    card (newest release version, tie-broken by oldest `registered_at`); different repos stay
-///    separate so forks/spoofs never silently impersonate each other.
+/// 3. A real program's Deployer entry carries the third-party entries for the same program id
+///    as `alternatives`; without a Deployer entry each stays its own card.
+/// 4. Every other entry (every pure app among them) is its own card, whatever its module, title,
+///    repository, version or verdict; `same_module_listings` counts the others sharing a module.
 #[must_use]
 pub fn resolve_unified_list(
     items: Vec<UnifiedEntry>,
@@ -350,98 +359,34 @@ pub fn resolve_unified_list(
         .filter(|i| opts.include_unbacked || i.is_backed())
         .collect();
 
-    // First pass: collapse multiple entries targeting the same real (non-synthetic) program ID
-    // (Deployer always outranks third-party on the same program ID).
     let mut by_real_program: BTreeMap<AccountId, Vec<UnifiedEntry>> = BTreeMap::new();
-    let mut pure_apps: Vec<UnifiedEntry> = Vec::new();
+    let mut out: Vec<UnifiedEntry> = Vec::new();
     for item in filtered {
         if item.is_pure_app {
-            pure_apps.push(item);
+            out.push(item);
         } else {
-            by_real_program
-                .entry(item.entry.program)
-                .or_default()
-                .push(item);
+            by_real_program.entry(item.entry.program).or_default().push(item);
+        }
+    }
+    for (_, mut group) in by_real_program {
+        // Only the program's own key writes its Deployer entry (one per program).
+        match group.iter().position(|i| i.kind == Kind::Deployer) {
+            Some(idx) => {
+                let mut dep = group.remove(idx);
+                group.sort_by(|a, b| b.seq.cmp(&a.seq).then_with(|| a.address.cmp(&b.address)));
+                dep.alternatives.extend(group);
+                out.push(dep);
+            }
+            None => out.extend(group),
         }
     }
 
-    let mut stage1: Vec<UnifiedEntry> = by_real_program
-        .into_values()
-        .map(collapse_group)
-        .collect();
-    stage1.extend(pure_apps);
-
-    // Identify modules that have at least one Verified entry.
-    let mut verified_modules: HashSet<String> = HashSet::new();
-    for item in &stage1 {
-        if item.is_verified() {
-            verified_modules.insert(item.entry.name.clone());
-        }
+    let mut per_module: HashMap<String, usize> = HashMap::new();
+    for item in &out {
+        *per_module.entry(item.entry.name.clone()).or_default() += 1;
     }
-
-    // Group by module name to apply §2.4 superseding and repo-based deduplication.
-    let mut by_module: HashMap<String, Vec<UnifiedEntry>> = HashMap::new();
-    for item in stage1 {
-        by_module
-            .entry(item.entry.name.clone())
-            .or_default()
-            .push(item);
-    }
-
-    let mut out: Vec<UnifiedEntry> = Vec::new();
-    for (module, group) in by_module {
-        if verified_modules.contains(&module) {
-            let (verified, unverified): (Vec<UnifiedEntry>, Vec<UnifiedEntry>) =
-                group.into_iter().partition(UnifiedEntry::is_verified);
-
-            // Two distinct verified repos sharing a module name stay separate (§2.4 rule 4).
-            let mut verified_by_repo: BTreeMap<Option<String>, Vec<UnifiedEntry>> = BTreeMap::new();
-            for v in verified {
-                verified_by_repo
-                    .entry(v.normalized_repo())
-                    .or_default()
-                    .push(v);
-            }
-            let mut winners: Vec<UnifiedEntry> = verified_by_repo
-                .into_values()
-                .map(collapse_group)
-                .collect();
-            winners.sort_by(|a, b| rank_entries(b, a));
-
-            // Attach superseded unverified app entries to the matching verified winner.
-            // Keep unrelated deployed real programs (different repo, non-pure-app, non-in-trust) visible.
-            for u in unverified {
-                let u_repo = u.normalized_repo();
-                let same_repo_idx = u_repo
-                    .as_ref()
-                    .and_then(|r| winners.iter().position(|w| w.normalized_repo().as_deref() == Some(r.as_str())));
-                if let Some(idx) = same_repo_idx {
-                    winners[idx].alternatives.push(u);
-                } else if u.is_pure_app || u.is_in_trust() || u.kind != Kind::Deployer {
-                    winners[0].alternatives.push(u);
-                } else {
-                    out.push(u);
-                }
-            }
-            out.extend(winners);
-        } else {
-            // No verified entry for this module: collapse same normalized repo, keep different repos separate.
-            let mut by_repo: BTreeMap<String, Vec<UnifiedEntry>> = BTreeMap::new();
-            let mut no_repo: BTreeMap<AccountId, Vec<UnifiedEntry>> = BTreeMap::new();
-            for item in group {
-                if let Some(repo) = item.normalized_repo() {
-                    by_repo.entry(repo).or_default().push(item);
-                } else {
-                    no_repo.entry(item.entry.program).or_default().push(item);
-                }
-            }
-            for repo_group in by_repo.into_values() {
-                out.push(collapse_group(repo_group));
-            }
-            for bare_group in no_repo.into_values() {
-                out.push(collapse_group(bare_group));
-            }
-        }
+    for item in &mut out {
+        item.same_module_listings = per_module.get(&item.entry.name).copied().unwrap_or(1).saturating_sub(1);
     }
 
     // Newest seq first (global registry order), deterministic tie-break on address.
@@ -471,8 +416,8 @@ pub fn filter_unified_list<'a>(
 mod tests {
     use super::*;
     use crate::{
-        app_descriptor::{app_id, no_program_build},
-        app_verify::{AppVerdict, LegOutcome, VerificationResult},
+        app_descriptor::{AppDescriptor, app_id, no_program_build},
+        app_verify::{AppVerdict, LegOutcome, VerificationResult, VerifyBinding},
     };
     use lezreg_types::{ContentRef, SourceRef};
 
@@ -532,7 +477,15 @@ mod tests {
             forwarded_from: None,
             version: Some("0.2.0".into()),
             unchecked_siblings: Vec::new(),
+            binding: None,
         }
+    }
+
+    /// A unified entry whose verdict is bound to itself.
+    fn bound(address: AccountId, seq: u64, e: Entry, kind: Kind, v: VerificationResult) -> UnifiedEntry {
+        let mut v = v;
+        v.binding = Some(VerifyBinding::of_entry(address, &e));
+        UnifiedEntry::from_parts(address, seq, e, kind, None, None, Some(v))
     }
 
     #[test]
@@ -549,80 +502,96 @@ mod tests {
     }
 
     #[test]
-    fn verified_supersedes_held_in_trust_and_community_entries() {
+    fn c2_a_verified_entry_never_hides_another_app() {
         let p = app_id("bosphorus_ui").unwrap();
         let trustee = AccountId([1; 32]);
         let dev = AccountId([2; 32]);
+        let attacker = AccountId([3; 32]);
         let e_trust = make_entry(p, trustee, 1, "bosphorus_ui", "0.2.0", "https://github.com/merkle-groot/bosphorus", &["app", "in-trust"], "lns:bosphorus", 100);
         let e_dev = make_entry(p, dev, 1, "bosphorus_ui", "0.2.0", "https://github.com/merkle-groot/bosphorus", &["app"], "lns:bosphorus", 200);
+        // A self-verified look-alike from another repository and name.
+        let e_evil = make_entry(p, attacker, 1, "bosphorus_ui", "9.9.9", "https://github.com/attacker/bosphorus", &["app"], "lns:b0sphorus", 300);
 
-        let u_trust = UnifiedEntry::from_parts(
-            AccountId([11; 32]),
-            1,
-            e_trust,
-            Kind::ThirdParty { publisher: trustee },
-            None,
-            None,
-            Some(ver(AppVerdict::ListedHeldInTrust, None)),
-        );
-        let u_dev = UnifiedEntry::from_parts(
-            AccountId([12; 32]),
-            2,
-            e_dev,
-            Kind::ThirdParty { publisher: dev },
-            None,
-            None,
-            Some(ver(AppVerdict::Verified, Some("bosphorus"))),
-        );
+        let u_trust = bound(AccountId([11; 32]), 1, e_trust, Kind::ThirdParty { publisher: trustee }, ver(AppVerdict::ListedHeldInTrust, None));
+        let u_dev = bound(AccountId([12; 32]), 2, e_dev, Kind::ThirdParty { publisher: dev }, ver(AppVerdict::Verified, Some("bosphorus")));
+        let u_evil = bound(AccountId([13; 32]), 3, e_evil, Kind::ThirdParty { publisher: attacker }, ver(AppVerdict::Verified, Some("b0sphorus")));
 
-        let resolved = resolve_unified_list(vec![u_trust, u_dev], &ResolveOptions::default());
-        assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].entry.author, dev);
-        assert_eq!(resolved[0].alternatives.len(), 1);
-        assert_eq!(resolved[0].alternatives[0].entry.author, trustee);
+        let resolved = resolve_unified_list(vec![u_trust, u_dev, u_evil], &ResolveOptions::default());
+        assert_eq!(resolved.len(), 3, "every entry keeps its own card");
+        assert!(resolved.iter().all(|u| u.alternatives.is_empty()));
+        assert!(resolved.iter().all(|u| u.same_module_listings == 2), "each card says two others share the module");
+        let authors: Vec<AccountId> = resolved.iter().map(|u| u.entry.author).collect();
+        assert!(authors.contains(&trustee) && authors.contains(&dev) && authors.contains(&attacker));
     }
 
     #[test]
-    fn multiple_unverified_same_repo_collapse_by_version_then_oldest() {
+    fn c1_a_copied_entry_does_not_inherit_another_entrys_verdict() {
         let p = app_id("bosphorus_ui").unwrap();
+        let dev = AccountId([2; 32]);
+        let attacker = AccountId([3; 32]);
+        let repo = "https://github.com/merkle-groot/bosphorus";
+        let e_dev = make_entry(p, dev, 1, "bosphorus_ui", "0.2.0", repo, &["app"], "lns:bosphorus", 200);
+        let e_copy = make_entry(p, attacker, 1, "bosphorus_ui", "99.0.0", repo, &["app"], "lns:bosphorus", 300);
+        let real_addr = AccountId([12; 32]);
+        let mut v = ver(AppVerdict::Verified, Some("bosphorus"));
+        v.binding = Some(VerifyBinding::of_entry(real_addr, &e_dev));
+        let u_dev = UnifiedEntry::from_parts(real_addr, 2, e_dev, Kind::ThirdParty { publisher: dev }, None, None, Some(v.clone()));
+        // The copy carries the genuine entry's verdict (a shared cache, a copied JSON): not its own.
+        let u_copy = UnifiedEntry::from_parts(AccountId([13; 32]), 3, e_copy, Kind::ThirdParty { publisher: attacker }, None, None, Some(v));
+        assert!(u_dev.is_verified());
+        assert!(!u_copy.is_verified());
+        assert_eq!(u_copy.verdict(), Some(AppVerdict::Unchecked));
+        // An unbound verdict is not verified either.
+        let mut unbound = u_dev.clone();
+        unbound.verification.as_mut().unwrap().binding = None;
+        assert!(!unbound.is_verified());
+        let resolved = resolve_unified_list(vec![u_dev, u_copy], &ResolveOptions::default());
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(filter_unified_list(&resolved, &UnifiedFilter::Verified).len(), 1);
+    }
+
+    #[test]
+    fn h1_a_higher_version_never_replaces_another_entry() {
+        let p = app_id("bosphorus_ui").unwrap();
+        let repo = "https://github.com/merkle-groot/bosphorus";
         let a = AccountId([1; 32]);
         let b = AccountId([2; 32]);
-        let c = AccountId([3; 32]);
-        let repo = "https://github.com/merkle-groot/bosphorus";
-        // Newer version beats older version; same version tie-broken by oldest registered_at.
         let i1 = UnifiedEntry::from_parts(
             AccountId([11; 32]),
             1,
-            make_entry(p, a, 1, "bosphorus_ui", "0.1.0", repo, &["app"], "lns:a", 10),
+            make_entry(p, a, 1, "bosphorus_ui", "0.2.0", repo, &["app", "in-trust"], "lns:bosphorus", 10),
             Kind::ThirdParty { publisher: a },
             None,
             None,
-            Some(ver(AppVerdict::Listed, None)),
+            None,
         );
         let i2 = UnifiedEntry::from_parts(
             AccountId([12; 32]),
             2,
-            make_entry(p, b, 1, "bosphorus_ui", "0.2.0", "https://GitHub.com/merkle-groot/Bosphorus.git", &["app"], "lns:b", 50),
+            make_entry(p, b, 1, "bosphorus_ui", "99.0.0", "https://GitHub.com/merkle-groot/Bosphorus.git", &["app"], "lns:bosphorus", 50),
             Kind::ThirdParty { publisher: b },
             None,
             None,
-            Some(ver(AppVerdict::Listed, None)),
-        );
-        let i3 = UnifiedEntry::from_parts(
-            AccountId([13; 32]),
-            3,
-            make_entry(p, c, 1, "bosphorus_ui", "0.2.0", repo, &["app"], "lns:c", 30),
-            Kind::ThirdParty { publisher: c },
             None,
-            None,
-            Some(ver(AppVerdict::Listed, None)),
         );
+        let resolved = resolve_unified_list(vec![i1, i2], &ResolveOptions::default());
+        assert_eq!(resolved.len(), 2);
+        assert!(resolved.iter().any(|u| u.entry.author == a && u.alternatives.is_empty()));
+    }
 
-        let resolved = resolve_unified_list(vec![i1, i2, i3], &ResolveOptions::default());
-        assert_eq!(resolved.len(), 1);
-        // c has version 0.2.0 and earlier registered_at (30 < 50).
-        assert_eq!(resolved[0].entry.author, c);
-        assert_eq!(resolved[0].alternatives.len(), 2);
+    #[test]
+    fn h3_a_descriptor_for_another_module_is_not_used() {
+        let p = app_id("unrelated_app").unwrap();
+        let e = make_entry(p, AccountId([1; 32]), 1, "unrelated_app", "1.0.0", "https://github.com/a/b", &["app"], "", 10);
+        let d = AppDescriptor::from_json_value(&serde_json::json!({
+            "format": "lezreg-app/1", "module": "bosphorus_ui", "title": "Bosphorus", "description": "x"
+        }));
+        if let Ok(d) = d {
+            let u = UnifiedEntry::from_parts(AccountId([9; 32]), 1, e, Kind::ThirdParty { publisher: AccountId([1; 32]) }, None, Some(d), None);
+            assert!(u.descriptor.is_none());
+            assert!(u.descriptor_rejected.is_some());
+            assert_eq!(u.title(), "unrelated_app");
+        }
     }
 
     #[test]
@@ -630,30 +599,10 @@ mod tests {
         let p = app_id("chat_ui").unwrap();
         let a = AccountId([1; 32]);
         let b = AccountId([2; 32]);
-        let fork1 = UnifiedEntry::from_parts(
-            AccountId([21; 32]),
-            1,
-            make_entry(p, a, 1, "chat_ui", "1.0.0", "https://github.com/alice/chat", &["app"], "lns:alice", 10),
-            Kind::ThirdParty { publisher: a },
-            None,
-            None,
-            Some(ver(AppVerdict::Listed, None)),
-        );
-        let fork2 = UnifiedEntry::from_parts(
-            AccountId([22; 32]),
-            2,
-            make_entry(p, b, 1, "chat_ui", "1.0.0", "https://github.com/bob/chat", &["app"], "lns:bob", 20),
-            Kind::ThirdParty { publisher: b },
-            None,
-            None,
-            Some(ver(AppVerdict::Listed, None)),
-        );
-        assert_eq!(resolve_unified_list(vec![fork1.clone(), fork2.clone()], &ResolveOptions::default()).len(), 2);
-
-        let mut v1 = fork1;
-        v1.verification = Some(ver(AppVerdict::Verified, Some("alice")));
-        let mut v2 = fork2;
-        v2.verification = Some(ver(AppVerdict::Verified, Some("bob")));
+        let fork1 = make_entry(p, a, 1, "chat_ui", "1.0.0", "https://github.com/alice/chat", &["app"], "lns:alice", 10);
+        let fork2 = make_entry(p, b, 1, "chat_ui", "1.0.0", "https://github.com/bob/chat", &["app"], "lns:bob", 20);
+        let v1 = bound(AccountId([21; 32]), 1, fork1, Kind::ThirdParty { publisher: a }, ver(AppVerdict::Verified, Some("alice")));
+        let v2 = bound(AccountId([22; 32]), 2, fork2, Kind::ThirdParty { publisher: b }, ver(AppVerdict::Verified, Some("bob")));
         assert_eq!(resolve_unified_list(vec![v1, v2], &ResolveOptions::default()).len(), 2);
     }
 

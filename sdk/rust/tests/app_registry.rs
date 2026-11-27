@@ -8,7 +8,7 @@ use lezreg_sdk::{
     AppDescriptor, AppVerdict, CheckLeg, DescriptorTrust, FailedCheck, Freshness, Header, Kind,
     LnsAppState, ObservedReleaseFile, ProgramStatus, ReleaseCheckInput, ReleaseFileEvidence,
     RepoInspectInput, RepoMetadataInput, ResolveOptions, StubInput, StubStatus, TrustRecord,
-    UnifiedEntry, UnifiedFilter, VerifyAppInput,
+    UnifiedEntry, UnifiedFilter, VerifyAppInput, VerifyBinding,
     app_autofill::{AutofillReleaseFile, AutofillReleaseInput, autofill_app, deterministic_entry_address},
     app_descriptor::{NO_PROGRAM_COMMIT, app_id, is_app_id, is_no_program_build, is_zero_commit},
     app_stub::{MAX_STUB_HTML_BYTES, TARGET_STUB_MAX_BYTES, TARGET_STUB_MIN_BYTES, generate_stub_html},
@@ -353,6 +353,8 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
         metadata: RepoMetadataInput::Missing,
         release: ReleaseCheckInput::NoRelease,
         sibling_records: BTreeMap::new(),
+        binding: None,
+        descriptor: None,
     });
     assert_eq!(trust_ver.verdict, AppVerdict::ListedHeldInTrust);
     assert_eq!(trust_ver.failed_leg, Some(CheckLeg::Leg1Lns));
@@ -391,6 +393,8 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
         ),
         release: ReleaseCheckInput::NoRelease,
         sibling_records: BTreeMap::new(),
+        binding: None,
+        descriptor: None,
     });
     assert_eq!(dup_ver.verdict, AppVerdict::Mismatch);
     assert_eq!(dup_ver.failed_check, Some(FailedCheck::LnsAmbiguous));
@@ -444,10 +448,13 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
         revision: 1,
     };
 
+    let trust_onchain = mk_onchain(trustee, app_id("bosphorus_ui").unwrap(), 1, "bosphorus_ui");
+    let mut trust_ver = trust_ver;
+    trust_ver.binding = Some(VerifyBinding::of_entry(entry_addr, &trust_onchain));
     let trust_item = UnifiedEntry::from_parts(
         entry_addr,
         1,
-        mk_onchain(trustee, app_id("bosphorus_ui").unwrap(), 1, "bosphorus_ui"),
+        trust_onchain,
         Kind::ThirdParty { publisher: trustee },
         None,
         Some(draft.descriptor.clone()),
@@ -482,13 +489,18 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
             },
         }]),
         sibling_records: BTreeMap::new(),
+        binding: None,
+        descriptor: None,
     });
     assert_eq!(verified_res.verdict, AppVerdict::Verified);
 
+    let dev_onchain = mk_onchain(dev, app_id("bosphorus_ui").unwrap(), 1, "bosphorus_ui");
+    let mut verified_res = verified_res;
+    verified_res.binding = Some(VerifyBinding::of_entry(AccountId([0x88; 32]), &dev_onchain));
     let dev_item = UnifiedEntry::from_parts(
         AccountId([0x88; 32]),
         2,
-        mk_onchain(dev, app_id("bosphorus_ui").unwrap(), 1, "bosphorus_ui"),
+        dev_onchain,
         Kind::ThirdParty { publisher: dev },
         None,
         Some(draft.descriptor),
@@ -512,10 +524,11 @@ fn lns_profile_resolution_and_end_to_end_unified_list() {
     assert_eq!(prog_item.freshness, Freshness::Fresh);
     assert_eq!(prog_item.program_status(), ProgramStatus::Fresh);
 
+    // C2: the verified developer entry does not hide the held-in-trust listing; both are shown.
     let unified = resolve_unified_list(vec![trust_item, dev_item, prog_item], &ResolveOptions::default());
-    assert_eq!(unified.len(), 2);
+    assert_eq!(unified.len(), 3);
     assert_eq!(filter_unified_list(&unified, &UnifiedFilter::Verified).len(), 1);
     assert_eq!(filter_unified_list(&unified, &UnifiedFilter::HasProgram).len(), 1);
-    assert_eq!(filter_unified_list(&unified, &UnifiedFilter::Installable).len(), 1);
+    assert_eq!(filter_unified_list(&unified, &UnifiedFilter::Installable).len(), 2);
     assert_eq!(filter_unified_list(&unified, &UnifiedFilter::Mine(dev)).len(), 2);
 }

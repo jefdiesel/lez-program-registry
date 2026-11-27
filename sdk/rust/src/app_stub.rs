@@ -8,7 +8,7 @@
 use lezreg_types::AccountId;
 
 use crate::{
-    app_descriptor::{AppDescriptor, clean_inline_text, is_iso_date, is_safe_https_url},
+    app_descriptor::{AppDescriptor, clean_inline_text, is_iso_date, is_safe_https_url, shell_quote},
     error::{Error, Result},
     lns,
 };
@@ -17,13 +17,13 @@ use crate::{
 pub const MAX_STUB_HTML_BYTES: usize = 16 * 1024;
 /// Target uncompressed byte range for typical apps (4–6 KB).
 pub const TARGET_STUB_MIN_BYTES: usize = 4 * 1024;
+pub const TARGET_STUB_MAX_BYTES: usize = 8 * 1024;
 /// The apps directory page; a stub's "App" link is `<this>#<entry address>`. Absolute, because the
 /// stub is served on `<name>.nameswallet.app`, where a root-relative `/apps` would not exist.
 pub const DIRECTORY_APPS_URL: &str = "https://nameswallet.app/apps/";
 /// Where a developer claims a held-in-trust name or asks for a listing to be removed.
 pub const CLAIM_ISSUE_URL: &str =
     "https://github.com/jefdiesel/lez-program-registry/issues/new?template=claim-app.yml";
-pub const TARGET_STUB_MAX_BYTES: usize = 8 * 1024;
 
 /// Honest dated status badge displayed in the stub header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +116,12 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
 
     let is_trust = input.status == StubStatus::ListedHeldInTrust
         || d.trust.as_ref().is_some_and(|t| t.in_trust);
+    // A name held in trust vouches for no files: a stub can't say both (M5).
+    if input.status == StubStatus::Verified && is_trust {
+        return Err(Error::Invalid(
+            "a held-in-trust listing can't be marked verified".into(),
+        ));
+    }
 
     let (badge_class, badge_text) = match input.status {
         StubStatus::Verified => ("b-ok", format!("Verified on {esc_date}")),
@@ -284,7 +290,8 @@ pub fn generate_stub_html(input: &StubInput<'_>) -> Result<String> {
             let files = rel
                 .files
                 .iter()
-                .map(|f| escape_html(&f.file))
+                // Quoted for the shell, then escaped for HTML (H2).
+                .map(|f| escape_html(&shell_quote(&f.file)))
                 .collect::<Vec<_>>()
                 .join(" ");
             html.push_str("<p>Download the files only from the developer&rsquo;s release page above. Check each download (its SHA-256 must match the table), then install them in Basecamp in the order listed.</p>");
@@ -457,5 +464,21 @@ mod tests {
             "minimal unreleased verified stub size: {} bytes",
             html.len()
         );
+    }
+
+    #[test]
+    fn m5_held_in_trust_stub_is_never_verified() {
+        let entry = AccountId([7; 32]);
+        let mut d = bosphorus_desc();
+        d.trust = Some(DescriptorTrust { in_trust: true, holder: None, claim_repo: None });
+        let r = generate_stub_html(&StubInput {
+            descriptor: &d,
+            entry_address: &entry,
+            lns_name: "bosphorus",
+            status: StubStatus::Verified,
+            date: "2026-11-26",
+            trust_holder: None,
+        });
+        assert!(r.is_err());
     }
 }

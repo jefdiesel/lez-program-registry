@@ -218,33 +218,64 @@ pub fn is_safe_https_url(url: &str) -> bool {
     if lower == "localhost" || lower.ends_with(".localhost") {
         return false;
     }
-    if let Some(octets) = parse_ipv4(&lower) {
-        if is_private_or_loopback_ipv4(octets) {
-            return false;
-        }
+    // A host whose last label is a number (`127.1`, `0177.0.0.1`, `0x7f.0.0.1`, `2130706433`)
+    // is an IPv4 literal to resolvers and browsers: only a canonical dotted quad of a public
+    // address passes.
+    let last = lower.rsplit('.').next().unwrap_or("");
+    if last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x") {
+        return parse_ipv4(&lower).is_some_and(|o| !is_non_public_ipv4(o));
     }
     true
 }
 
+/// A canonical dotted-quad IPv4 address: four decimal octets, no leading zeros.
 fn parse_ipv4(host: &str) -> Option<[u8; 4]> {
-    let mut parts = host.split('.');
-    let a: u8 = parts.next()?.parse().ok()?;
-    let b: u8 = parts.next()?.parse().ok()?;
-    let c: u8 = parts.next()?.parse().ok()?;
-    let d: u8 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() != 4 {
         return None;
     }
-    Some([a, b, c, d])
+    let mut out = [0u8; 4];
+    for (o, p) in out.iter_mut().zip(parts) {
+        if p.is_empty() || p.len() > 3 || !p.bytes().all(|b| b.is_ascii_digit()) || (p.len() > 1 && p.starts_with('0')) {
+            return None;
+        }
+        *o = p.parse().ok()?;
+    }
+    Some(out)
 }
 
-fn is_private_or_loopback_ipv4(o: [u8; 4]) -> bool {
+/// Loopback, private, link-local, shared (CGNAT), benchmarking, protocol, multicast and
+/// reserved ranges: nothing a public app should be served from.
+fn is_non_public_ipv4(o: [u8; 4]) -> bool {
     o[0] == 0
         || o[0] == 10
         || o[0] == 127
+        || (o[0] == 100 && (64..=127).contains(&o[1]))
         || (o[0] == 169 && o[1] == 254)
         || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 192 && o[1] == 0 && o[2] == 2)
         || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 198 && (18..=19).contains(&o[1]))
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+        || o[0] >= 224
+}
+
+/// `s` as one POSIX shell word: unchanged when it holds only characters no shell treats
+/// specially (`A-Z a-z 0-9 . _ - / : @ % + = ,`, and not starting with `-`), else in single
+/// quotes with each `'` written `'\''`. Every untrusted value in a printed command goes
+/// through it.
+#[must_use]
+pub fn shell_quote(s: &str) -> String {
+    let plain = !s.is_empty()
+        && !s.starts_with('-')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/:@%+=,".contains(&b));
+    if plain {
+        s.to_owned()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 /// Whether `s` is an ISO calendar date `YYYY-MM-DD`.
@@ -263,19 +294,26 @@ pub fn is_iso_date(s: &str) -> bool {
     let Ok(day) = s[8..10].parse::<u8>() else {
         return false;
     };
-    (1970..=9999).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1970..=9999).contains(&year) && (1..=days).contains(&day)
 }
 
-/// Whether `s` is a safe single filename (no path separators, `..`, spaces, or HTML/shell chars).
+/// Whether `s` is a safe single filename: 1–128 of `A-Z a-z 0-9 . _ - +`, not starting with
+/// `.` or `-`, no `..` (so never a path, an option, or anything a shell or HTML reads specially).
 #[must_use]
 pub fn is_safe_filename(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && !s.contains("..")
-        && !s.starts_with('.')
-        && s.bytes().all(|b| {
-            (0x21..=0x7e).contains(&b) && !matches!(b, b'/' | b'\\' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'$')
-        })
+        && !s.starts_with(['.', '-'])
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
 }
 
 fn parse_lower_hex32(s: &str, field: &str) -> Result<[u8; 32]> {
@@ -1141,5 +1179,52 @@ mod tests {
         let s = no_commit_source("https://offlinezcash.com/");
         assert!(validate::source_ref(&s).is_ok());
         assert!(is_zero_commit(&s.commit));
+    }
+
+    #[test]
+    fn h4_ip_literals_only_as_public_canonical_quads() {
+        for bad in [
+            "https://0177.0.0.1/x",
+            "https://0x7f.0.0.1/x",
+            "https://127.1/x",
+            "https://127.0.1/x",
+            "https://2130706433/x",
+            "https://100.64.0.1/x",
+            "https://169.254.169.254/latest",
+            "https://10.0.0.1/",
+            "https://192.168.1.96/",
+            "https://224.0.0.1/",
+            "https://01.2.3.4/",
+            "https://a.0x10/",
+        ] {
+            assert!(!is_safe_https_url(bad), "{bad}");
+        }
+        for good in ["https://8.8.8.8/x", "https://github.com/o/r", "https://a1.example.com/", "https://x.io:8443/a?b=1"] {
+            assert!(is_safe_https_url(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn h2_filenames_are_plain_and_commands_are_quoted() {
+        for bad in ["a.lgx;id", "a|b.lgx", "$(id).lgx", "a b.lgx", "-rf.lgx", ".hidden", "a/b.lgx", "a&b.lgx", "a(1).lgx", "x*.lgx", "a\u{202e}.lgx"] {
+            assert!(!is_safe_filename(bad), "{bad}");
+        }
+        for good in ["bosphorus_ui-0.2.0.lgx", "names_ui-0.17.0-darwin-arm64.lgx", "app-1.0.0+build.1.lgx"] {
+            assert!(is_safe_filename(good), "{good}");
+        }
+        assert_eq!(shell_quote("bosphorus_ui-0.2.0.lgx"), "bosphorus_ui-0.2.0.lgx");
+        assert_eq!(shell_quote("https://github.com/o/r"), "https://github.com/o/r");
+        assert_eq!(shell_quote("https://x.io/a?b=1&c=$(id)"), "'https://x.io/a?b=1&c=$(id)'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote("-n"), "'-n'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn l5_iso_dates_are_real_calendar_days() {
+        assert!(is_iso_date("2026-02-28") && is_iso_date("2024-02-29") && is_iso_date("2000-02-29"));
+        for bad in ["2026-02-29", "2026-02-31", "2026-04-31", "1900-02-29", "2026-13-01", "2026-00-10"] {
+            assert!(!is_iso_date(bad), "{bad}");
+        }
     }
 }

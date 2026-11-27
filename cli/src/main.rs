@@ -967,7 +967,10 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             let lns = lns.or_else(|| net.lns.map(|l| l.to_base58()));
             claim_cmd::run(out, args, net.rpc().ok(), reader(&net).ok(), lns.as_deref())?
         }
-        Command::Stub(args) => stub_cmd::run(out, args, net.registry, reader(&net).ok())?,
+        Command::Stub(args) => {
+            let lns = lns.or_else(|| net.lns.map(|l| l.to_base58()));
+            stub_cmd::run(out, args, net.registry, reader(&net).ok(), net.rpc().ok(), lns.as_deref())?
+        }
         Command::Migrate(args) => migrate_cmd::run(out, args, net.registry)?,
         Command::App { cmd } => {
             // --lns / LEZREG_LNS, else the network's LNS program (a network file's lns_registry).

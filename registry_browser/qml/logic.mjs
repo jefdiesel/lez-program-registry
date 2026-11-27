@@ -63,17 +63,18 @@ export function freshnessText(f) {
  * "unavailable: …", idl}` answers of program_registry before 0.3. */
 export function idlSummary(v) {
   if (!v) return { ok: false, text: "IDL not loaded", instructions: [] };
-  const fmt = v.format ? ` (${v.format}${v.format_version ? " " + v.format_version : ""})` : "";
+  // Every field came from Storage or the chain: one inert line each (M1).
+  const fmt = v.format ? ` (${clean(v.format)}${v.format_version ? " " + clean(v.format_version) : ""})` : "";
   if (v.status === "ok") {
     const calls = Array.isArray(v.calls) && v.calls.length ? v.calls.map((c) => c && c.name)
       : v.idl && Array.isArray(v.idl.instructions) ? v.idl.instructions.map((i) => i && i.name) : [];
-    const ins = calls.filter(Boolean);
+    const ins = calls.filter(Boolean).map((n) => clean(n));
     return { ok: true, text: `IDL${fmt}: ${ins.length} instruction${ins.length === 1 ? "" : "s"} (checked against the chain's sha256)`, instructions: ins };
   }
   if (v.status === "unknown-format")
     return { ok: true, text: `IDL available${fmt}, format not recognised: the bytes match the chain, but this app can't read its calls.`, instructions: [] };
   const why = v.reason || String(v.status || "unknown").replace(/^unavailable:\s*/, "");
-  return { ok: false, text: `IDL unavailable: ${String(why).replace(/^unavailable:\s*/, "")}. The entry still shows; its interface can't be read right now.`, instructions: [] };
+  return { ok: false, text: `IDL unavailable: ${clean(String(why).replace(/^unavailable:\s*/, ""))}. The entry still shows; its interface can't be read right now.`, instructions: [] };
 }
 
 /** A `program_label` answer as the words a RegistryLabel shows. */
@@ -217,6 +218,10 @@ export function unified(item) {
     descriptor: desc,
     verdict: it.verdict || null,
     alternatives: list(it.alternatives),
+    // Who wrote this entry, and how many other cards use the same module name: a look-alike
+    // or copy is its own card, never folded into another (program_registry >= 0.4.1).
+    author: String(it.author || (e && e.author) || ""),
+    sameModule: Number(it.same_module_listings || 0),
     legacy: legacy,
   };
 }
@@ -259,6 +264,9 @@ const CHECK_WORDS = {
   manifest_hash_mismatch: "A package's manifest.json SHA-256 differs from the LNS record's.",
   version_mismatch: "The release version differs from the LNS record's.",
   sibling_mismatch: "Another module the same name publishes disagrees with its own record.",
+  sibling_unvouched: "The release also ships a module the LNS name has no record for.",
+  lns_forwarded: "Its LNS name forwards to another name; a forward is not followed for verification.",
+  descriptor_mismatch: "The entry's descriptor (files, catalog, programs, repository or page) disagrees with what the LNS name vouches for.",
 };
 
 /** One check's failure in words, or "" for none. */
@@ -297,7 +305,10 @@ export function rowPills(u) {
   const out = [];
   const isApp = u.isPureApp || !!u.verdict;
   if (isApp) {
-    const b = verdictBadge(u.verdict ? u.verdict.status : u.isInTrust ? "held_in_trust" : "listed");
+    let status = u.verdict ? u.verdict.status : u.isInTrust ? "held_in_trust" : "listed";
+    // A verified verdict that is not bound to this entry never shows as verified here.
+    if ((status === "verified" || status === "verified_digest") && !u.isVerified) status = "unchecked";
+    const b = verdictBadge(status);
     out.push({ text: b.text, tone: b.tone });
   }
   if (u.hasProgram) {
@@ -309,6 +320,7 @@ export function rowPills(u) {
   }
   if (u.frozen) out.push({ text: "frozen", tone: "dim" });
   if (u.alternatives.length) out.push({ text: `+${u.alternatives.length} listing${u.alternatives.length === 1 ? "" : "s"}`, tone: "dim" });
+  if (u.sameModule > 0) out.push({ text: `${u.sameModule} other listing${u.sameModule === 1 ? "" : "s"} of ${clean(u.module)}`, tone: "warn" });
   return out;
 }
 
@@ -482,6 +494,9 @@ export function claimLines(v) {
 export function checkInput(u, lgxPath) {
   if (!u) return null;
   const input = { module: String(u.module || "") };
+  // The check is about this entry: the module reads its name, repository and descriptor from
+  // the chain and binds the verdict to it.
+  if (u.address) input.entry = String(u.address);
   if (u.lnsName) input.lns_name = String(u.lnsName);
   const d = u.descriptor || null;
   const repo = d && d.repo ? d.repo : u.entry && u.entry.source ? u.entry.source.repo : "";
@@ -522,6 +537,8 @@ export function uploadedText(u, lnsName) {
 /** The list item `u` with a fresh verdict (after Check now), so its row shows it too. */
 export function withVerdict(u, v) {
   if (!u || !v) return u;
-  const out = Object.assign({}, u, { verdict: v, isVerified: !!v.is_verified });
+  // Verified only when the verdict is about exactly this entry (C1).
+  const bound = !!(v.binding && u.address && v.binding.entry === u.address);
+  const out = Object.assign({}, u, { verdict: v, isVerified: !!v.is_verified && bound });
   return out;
 }

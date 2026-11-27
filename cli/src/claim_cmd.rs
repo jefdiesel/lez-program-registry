@@ -1,38 +1,36 @@
 //! `lezreg claim <module>`: runs the honest three-way verification check (Leg 1 LNS name record,
 //! Leg 2 repository `metadata.json` author, Leg 3 release `.lgx` hashes) and prints the verdict.
 //!
-//! For a name held in trust by the directory account, also checks developer repo control
-//! (`metadata.json` author + module, optional `.well-known/lns-claim.txt`, and release `.lgx`
-//! hashes if present) and prints the exact transfer step the directory account runs once the
-//! checks pass (PLAN-APP-REGISTRY-v2 §4.3, BUILD-2 Part 2).
+//! For a name held in trust by the directory account, also checks the claim
+//! ([`lezreg_sdk::check_trust_claim`]) and prints the transfer step the directory account runs
+//! once it passes (PLAN-APP-REGISTRY-v2 §4.3). The name goes only to the account the trust
+//! record's repository names in its own `.well-known/lns-claim.txt`, read by this tool from
+//! GitHub, never to an account a claimant asks for (`--to` is only checked against it); the
+//! entry the trust record names, `metadata.json` and a release on that repository must agree.
+//! Local fixtures (`--profile-file`, `--metadata-file`, `--claim-file`, `--lgx`, …) run the same
+//! checks offline but never make a transfer ready.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use clap::Args;
 use lezreg_sdk::{
-    AppVerdict, HttpRpc, LegOutcome, LnsAppState, ObservedReleaseFile, Registry, ReleaseCheckInput,
-    ReleaseFileEvidence, RepoMetadata, RepoMetadataInput, TrustRecord, VerificationResult,
-    VerifyAppInput,
+    AppVerdict, ClaimFileInput, HttpRpc, LegOutcome, LnsAppState, ObservedReleaseFile, Registry,
+    ReleaseCheckInput, ReleaseFileEvidence, RepoMetadataInput, TrustClaimInput, TrustRecord,
+    VerificationResult, VerifyAppInput,
     app_autofill::suggest_lns_name,
-    app_descriptor::{is_entry_module_name, is_safe_https_url},
-    app_verify::{normalize_repo_url, parse_lns_author_claim, same_repo_origin},
+    app_descriptor::{is_entry_module_name, shell_quote},
     apps::{self, AppRecord, Forward, Names},
+    check_trust_claim, github,
     lgx::Contents,
     lns::{self, Profile},
     text::shown,
     verify_app_entry,
 };
-use lezreg_types::{AccountId, pda::sha256};
+use lezreg_types::{AccountId, Entry, pda::sha256};
 use serde_json::{Value, json};
 
-use crate::{add_cmd::parse_github_repo, args, out::Out};
-
-const MAX_REMOTE_JSON: u64 = 256 * 1024;
+use crate::{args, out::Out};
 
 #[derive(Args, Clone, Debug)]
 pub struct ClaimArgs {
@@ -44,7 +42,8 @@ pub struct ClaimArgs {
     /// Repository URL (`https://github.com/owner/repo`).
     #[arg(long)]
     pub repo: Option<String>,
-    /// Developer's destination LEZ account ID (for held-in-trust directory transfer step).
+    /// The account the claimant asked for: only checked against the repository's
+    /// `.well-known/lns-claim.txt`, which alone names the recipient.
     #[arg(long)]
     pub to: Option<String>,
     /// Directory trust account ID holding the name in trust (printed in transfer steps).
@@ -65,7 +64,8 @@ pub struct ClaimArgs {
     /// Download URL origin to associate with local `--lgx` files (defaults to `<repo>/releases/download/<ver>/<file>`).
     #[arg(long)]
     pub download_url: Option<String>,
-    /// Local `.well-known/lns-claim.txt` proof file (`transfer lns:<name> to <AccountId>`).
+    /// Local `.well-known/lns-claim.txt` (offline / testing; never makes a transfer ready: the
+    /// real one is read from the repository).
     #[arg(long)]
     pub claim_file: Option<PathBuf>,
 }
@@ -77,6 +77,8 @@ pub struct TrustClaimCheck {
     pub trust: TrustRecord,
     pub destination: Option<AccountId>,
     pub trust_record_ok: bool,
+    pub entry_ok: bool,
+    pub evidence_fetched: bool,
     pub metadata_ok: bool,
     pub claim_file_ok: Option<bool>,
     pub release_ok: bool,
@@ -94,29 +96,6 @@ pub struct ClaimReport {
     pub repo_url: Option<String>,
     pub verification: VerificationResult,
     pub trust_claim: Option<TrustClaimCheck>,
-}
-
-/// Parses `.well-known/lns-claim.txt` for a line `transfer lns:<name> to <AccountId>`.
-pub fn parse_claim_proof(text: &str) -> Result<(String, AccountId)> {
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() == 4
-            && parts[0].eq_ignore_ascii_case("transfer")
-            && parts[2].eq_ignore_ascii_case("to")
-        {
-            let name = lns::parse_name(parts[1])
-                .map_err(|e| anyhow!("claim proof LNS name \"{}\": {e}", shown(parts[1])))?;
-            let bare = parts[3].strip_prefix("Public/").unwrap_or(parts[3]);
-            let dest = AccountId::from_base58(bare)
-                .ok_or_else(|| anyhow!("claim proof destination \"{}\" is not a valid base58 account id", shown(parts[3])))?;
-            return Ok((name, dest));
-        }
-    }
-    bail!("claim proof must contain a line: transfer lns:<name> to <AccountId>")
 }
 
 /// Parses a local JSON LNS profile fixture (`{"name": "...", "texts": [["k", "v"]], "forwarded_profile"?: ...}`).
@@ -316,418 +295,283 @@ fn collect_siblings(profile: Option<&Profile>, target_module: &str) -> BTreeMap<
     out
 }
 
-fn fetch_remote_metadata(repo_url: &str) -> RepoMetadataInput {
-    let Some((owner, repo)) = parse_github_repo(repo_url) else {
-        return RepoMetadataInput::Unavailable("non-GitHub repository URL; pass --metadata-file".into());
-    };
-    let url = format!("https://raw.githubusercontent.com/{owner}/{repo}/HEAD/metadata.json");
-    if !is_safe_https_url(&url) {
-        return RepoMetadataInput::Unavailable("unsafe URL".into());
-    }
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .max_redirects(2)
-        .http_status_as_error(false)
-        .build();
-    let agent: ureq::Agent = config.into();
-    match agent.get(&url).header("User-Agent", "lezreg").call() {
-        Ok(mut resp) => match resp.status().as_u16() {
-            200..=299 => match resp
-                .body_mut()
-                .with_config()
-                .limit(MAX_REMOTE_JSON)
-                .read_to_string()
-            {
-                Ok(text) => RepoMetadataInput::Present(text),
-                Err(e) => RepoMetadataInput::Unavailable(e.to_string()),
-            },
-            404 => RepoMetadataInput::Missing,
-            code => RepoMetadataInput::Unavailable(format!("HTTP {code}")),
-        },
-        Err(e) => RepoMetadataInput::Unavailable(e.to_string()),
-    }
-}
-
-fn evaluate_trust_claim(
-    module: &str,
+/// The SDK's claim check, in the shape `lezreg claim` reports.
+fn trust_claim_report(
+    input: &TrustClaimInput<'_>,
     lns_name: &str,
     trust: &TrustRecord,
-    repo_url: Option<&str>,
-    metadata: &RepoMetadataInput,
-    release: &ReleaseCheckInput,
-    destination: Option<AccountId>,
-    claim_proof: Option<Result<(String, AccountId)>>,
-    directory_account: Option<AccountId>,
 ) -> TrustClaimCheck {
-    let mut failure_reasons = Vec::new();
-
-    // 1. Trust record matches requested module and repo.
-    let mut trust_record_ok = trust.module == module;
-    if !trust_record_ok {
-        failure_reasons.push(format!(
-            "trust record on lns://{lns_name} is for module \"{}\", not \"{}\"",
-            shown(&trust.module),
-            shown(module)
-        ));
-    }
-    if let Some(repo) = repo_url {
-        if normalize_repo_url(&trust.repo) != normalize_repo_url(repo) {
-            trust_record_ok = false;
-            failure_reasons.push(format!(
-                "trust record repo \"{}\" does not match \"{}\"",
-                shown(&trust.repo),
-                shown(repo)
-            ));
-        }
-    }
-
-    // 2. Repository default-branch metadata.json author == "lns:<lns_name>" & name == module.
-    let metadata_ok = match metadata {
-        RepoMetadataInput::Present(raw) => match RepoMetadata::parse(raw) {
-            Ok(meta) => {
-                let mut ok = true;
-                if meta.name != module {
-                    ok = false;
-                    failure_reasons.push(format!(
-                        "metadata.json names module \"{}\", expected \"{}\"",
-                        shown(&meta.name),
-                        shown(module)
-                    ));
-                }
-                match meta.lns_author_claim() {
-                    Ok(Some(claimed)) if claimed == lns_name => {}
-                    Ok(Some(other)) => {
-                        ok = false;
-                        failure_reasons.push(format!(
-                            "metadata.json claims \"lns:{other}\", expected \"lns:{lns_name}\""
-                        ));
-                    }
-                    Ok(None) => {
-                        ok = false;
-                        failure_reasons.push(format!(
-                            "metadata.json does not declare \"author\": \"lns:{lns_name}\""
-                        ));
-                    }
-                    Err(e) => {
-                        ok = false;
-                        failure_reasons.push(format!("metadata.json has invalid LNS author: {e}"));
-                    }
-                }
-                ok
-            }
-            Err(e) => {
-                failure_reasons.push(format!("metadata.json is malformed: {e}"));
-                false
-            }
-        },
-        RepoMetadataInput::Missing => {
-            failure_reasons.push("repository has no metadata.json".into());
-            false
-        }
-        RepoMetadataInput::Unavailable(why) => {
-            failure_reasons.push(format!("could not read metadata.json: {}", shown(why)));
-            false
-        }
-    };
-
-    // 3. Optional .well-known/lns-claim.txt binding destination LEZ account to repo HEAD.
-    let mut resolved_dest = destination;
-    let claim_file_ok = match claim_proof {
-        None => None,
-        Some(Ok((proof_name, proof_dest))) => {
-            let mut ok = true;
-            if proof_name != lns_name {
-                ok = false;
-                failure_reasons.push(format!(
-                    "claim proof names lns:{proof_name}, expected lns:{lns_name}"
-                ));
-            }
-            if let Some(given_dest) = destination {
-                if given_dest != proof_dest {
-                    ok = false;
-                    failure_reasons.push(format!(
-                        "claim proof destination {proof_dest} does not match --to {given_dest}"
-                    ));
-                }
-            } else {
-                resolved_dest = Some(proof_dest);
-            }
-            Some(ok)
-        }
-        Some(Err(e)) => {
-            failure_reasons.push(format!("claim proof invalid: {e}"));
-            Some(false)
-        }
-    };
-
-    // 4. Release .lgx checks (required when a release exists; source-only apps may have NoRelease).
-    let release_ok = match release {
-        ReleaseCheckInput::NoRelease => true,
-        ReleaseCheckInput::Unavailable(why) => {
-            failure_reasons.push(format!("could not check release files: {}", shown(why)));
-            false
-        }
-        ReleaseCheckInput::Files(files) => {
-            let mut ok = true;
-            let mut saw_target = false;
-            for f in files {
-                if !same_repo_origin(&trust.repo, &f.download_url) {
-                    ok = false;
-                    failure_reasons.push(format!(
-                        "{}: download URL \"{}\" does not belong to trust repo \"{}\"",
-                        shown(&f.file),
-                        shown(&f.download_url),
-                        shown(&trust.repo)
-                    ));
-                }
-                if f.module == module {
-                    saw_target = true;
-                }
-                if let ReleaseFileEvidence::Full {
-                    computed_root,
-                    manifest_root,
-                    manifest_name,
-                    manifest_author,
-                    ..
-                } = &f.evidence
-                {
-                    if computed_root != manifest_root {
-                        ok = false;
-                        failure_reasons.push(format!("{}: recomputed Merkle root mismatch", shown(&f.file)));
-                    }
-                    if manifest_name != &f.module {
-                        ok = false;
-                        failure_reasons.push(format!(
-                            "{}: manifest module \"{}\" != \"{}\"",
-                            shown(&f.file),
-                            shown(manifest_name),
-                            shown(&f.module)
-                        ));
-                    }
-                    if parse_lns_author_claim(manifest_author).ok().flatten().as_deref()
-                        != Some(lns_name)
-                    {
-                        ok = false;
-                        failure_reasons.push(format!(
-                            "{}: manifest author \"{}\" does not claim lns:{lns_name}",
-                            shown(&f.file),
-                            shown(manifest_author)
-                        ));
-                    }
-                }
-            }
-            if !saw_target {
-                ok = false;
-                failure_reasons.push(format!(
-                    "release files do not contain a package for module \"{}\"",
-                    shown(module)
-                ));
-            }
-            ok
-        }
-    };
-
-    let checks_passed =
-        trust_record_ok && metadata_ok && release_ok && claim_file_ok.unwrap_or(true);
-
-    let dest_display = resolved_dest
-        .map(|d| d.to_base58())
-        .unwrap_or_else(|| "<DeveloperAccountId>".into());
-    let dir_note = directory_account
-        .map(|d| format!(" --from {d}"))
-        .unwrap_or_default();
-
-    let transfer_steps = if checks_passed {
+    let c = check_trust_claim(input);
+    let developer_steps = if c.ready {
         vec![
-            format!("names transfer {lns_name} --to {dest_display}{dir_note}"),
-            format!("names delete-text {lns_name} trust"),
-            format!("lezreg update --entry {} --tag delisted --yes", trust.entry),
+            format!("lezreg app record <{}.lgx>  # then run the printed `names set-text` command", input.module),
+            format!(
+                "lezreg add {} --module {} --name {lns_name}  # dry run: check the plan, then add --yes --plan-sha256 <printed hash>",
+                shell_quote(&trust.repo),
+                input.module
+            ),
         ]
     } else {
         Vec::new()
     };
-
-    let developer_steps = if checks_passed {
-        vec![
-            format!("lezreg app record <{module}.lgx>  # then run the printed `names set-text` command"),
-            format!("lezreg add {} --module {module} --name {lns_name} --yes", trust.repo),
-        ]
-    } else {
-        Vec::new()
-    };
-
     TrustClaimCheck {
         lns_name: lns_name.to_owned(),
         trust: trust.clone(),
-        destination: resolved_dest,
-        trust_record_ok,
-        metadata_ok,
-        claim_file_ok,
-        release_ok,
-        checks_passed,
-        failure_reasons,
-        transfer_steps,
+        destination: c.destination,
+        trust_record_ok: c.trust_record_ok,
+        entry_ok: c.entry_ok,
+        evidence_fetched: c.evidence_fetched,
+        metadata_ok: c.metadata_ok,
+        claim_file_ok: Some(c.claim_file_ok),
+        release_ok: c.release_ok,
+        checks_passed: c.ready,
+        failure_reasons: c.failure_reasons,
+        transfer_steps: c.transfer_steps,
         developer_steps,
     }
 }
 
-/// Pure/offline-friendly claim evaluator. Uses local fixtures when supplied and falls back to
-/// live RPC/LNS/GitHub reads only when fixtures are omitted.
+/// What [`evaluate_claim_with`] reads from: the chain (LNS profiles, registry entries) and
+/// GitHub. `lezreg claim` passes the live sequencer and [`github::Https`]; tests pass fixtures.
+pub struct ClaimSources<'a> {
+    pub profile: &'a mut dyn FnMut(&str) -> Result<Option<Profile>>,
+    pub entry: &'a mut dyn FnMut(&AccountId) -> Result<Option<Entry>>,
+    pub entries_named: &'a mut dyn FnMut(&str) -> Result<Vec<Entry>>,
+    pub http: &'a dyn github::Http,
+    /// The registry entry the verdict is about, and its descriptor (bound into the verdict).
+    pub bound: Option<(lezreg_sdk::VerifyBinding, Option<lezreg_sdk::AppDescriptor>)>,
+}
+
+/// The claim check against the live chain and GitHub (or, with fixtures, offline).
 pub fn evaluate_claim(
     args: &ClaimArgs,
     rpc: Option<&str>,
     registry: Option<&Registry<HttpRpc>>,
     lns_id: Option<&str>,
 ) -> Result<ClaimReport> {
+    evaluate_claim_bound(args, rpc, registry, lns_id, None)
+}
+
+/// [`evaluate_claim`] for one registry entry: the verdict is bound to it and its descriptor
+/// is checked against the LNS record.
+pub fn evaluate_claim_bound(
+    args: &ClaimArgs,
+    rpc: Option<&str>,
+    registry: Option<&Registry<HttpRpc>>,
+    lns_id: Option<&str>,
+    bound: Option<(lezreg_sdk::VerifyBinding, Option<lezreg_sdk::AppDescriptor>)>,
+) -> Result<ClaimReport> {
+    let mut names = match (rpc, lns_id) {
+        (Some(rpc_url), Some(lns_str)) => {
+            let lns_prog = AccountId::from_base58(lns_str.trim())
+                .ok_or_else(|| anyhow!("--lns is not a base58 program id: {lns_str}"))?;
+            Some(Names::new(HttpRpc::new(rpc_url), lns_prog))
+        }
+        _ => None,
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let mut profile = |n: &str| -> Result<Option<Profile>> {
+        match names.as_mut() {
+            Some(nm) => Ok(nm.profile(n, now_ms)?),
+            None => Ok(None),
+        }
+    };
+    let mut entry = |a: &AccountId| -> Result<Option<Entry>> {
+        match registry {
+            Some(r) => Ok(r.entry(a)?),
+            None => Ok(None),
+        }
+    };
+    let mut entries_named = |m: &str| -> Result<Vec<Entry>> {
+        match registry {
+            Some(r) => Ok(r.by_name(m, 20)?.into_iter().filter_map(|i| i.entry).collect()),
+            None => Ok(Vec::new()),
+        }
+    };
+    let http = github::Https::default();
+    evaluate_claim_with(
+        args,
+        ClaimSources { profile: &mut profile, entry: &mut entry, entries_named: &mut entries_named, http: &http, bound },
+    )
+}
+
+/// [`evaluate_claim`] with its sources given.
+pub fn evaluate_claim_with(args: &ClaimArgs, src: ClaimSources<'_>) -> Result<ClaimReport> {
     if !is_entry_module_name(&args.module) {
         bail!("invalid module name \"{}\"", shown(&args.module));
     }
+    // Anything handed in makes the whole run offline: it reads nothing and never transfers.
+    let fixtures = args.profile_file.is_some()
+        || args.metadata_file.is_some()
+        || args.release_file.is_some()
+        || !args.lgx_files.is_empty()
+        || args.claim_file.is_some();
 
-    let destination = args
-        .to
-        .as_deref()
-        .map(|s| {
-            let bare = s.trim().strip_prefix("Public/").unwrap_or(s.trim());
-            AccountId::from_base58(bare).ok_or_else(|| anyhow!("--to '{s}' is not an account id"))
-        })
-        .transpose()?;
-    let directory_account = args
-        .directory_account
-        .as_deref()
-        .map(|s| {
-            let bare = s.trim().strip_prefix("Public/").unwrap_or(s.trim());
-            AccountId::from_base58(bare)
-                .ok_or_else(|| anyhow!("--directory-account '{s}' is not an account id"))
-        })
-        .transpose()?;
+    let account = |s: &str, flag: &str| -> Result<AccountId> {
+        let bare = s.trim().strip_prefix("Public/").unwrap_or(s.trim());
+        AccountId::from_base58(bare).ok_or_else(|| anyhow!("{flag} '{s}' is not an account id"))
+    };
+    let destination = args.to.as_deref().map(|s| account(s, "--to")).transpose()?;
+    let directory_account = args.directory_account.as_deref().map(|s| account(s, "--directory-account")).transpose()?;
 
-    // Resolve LNS name & repo from flags, or from on-chain registry entry when online and no fixtures.
+    // The LNS name and repository: from the flags, else from the one entry using this module.
     let mut lns_name = args.name.clone();
     let mut repo_url = args.repo.clone();
-    if (lns_name.is_none() || repo_url.is_none()) && args.profile_file.is_none() {
-        if let Some(reg) = registry {
-            if let Ok(entries) = reg.by_name(&args.module, 20) {
-                if let Some(e) = entries.into_iter().filter_map(|i| i.entry).next() {
-                    if lns_name.is_none() {
-                        lns_name = parse_lns_author_claim(&e.author_label).ok().flatten();
-                    }
-                    if repo_url.is_none() && !e.source.repo.is_empty() {
-                        repo_url = Some(e.source.repo);
-                    }
+    if (lns_name.is_none() || repo_url.is_none()) && !fixtures {
+        let named = (src.entries_named)(&args.module)?;
+        match named.as_slice() {
+            [] => {}
+            [e] => {
+                if lns_name.is_none() {
+                    lns_name = lezreg_sdk::app_verify::parse_lns_author_claim(&e.author_label).ok().flatten();
+                }
+                if repo_url.is_none() && !e.source.repo.is_empty() {
+                    repo_url = Some(e.source.repo.clone());
                 }
             }
+            many => bail!(
+                "{} entries use module \"{}\": pass --name and --repo for the one to check",
+                many.len(),
+                shown(&args.module)
+            ),
         }
     }
 
-    // Load LNS profile (fixture or live sequencer).
+    // The LNS profile: a fixture, or the chain.
     let (profile, forwarded_profile) = if let Some(pf) = &args.profile_file {
-        let text =
-            std::fs::read_to_string(pf).with_context(|| format!("cannot read {}", pf.display()))?;
+        let text = std::fs::read_to_string(pf).with_context(|| format!("cannot read {}", pf.display()))?;
         let (p, fp) = parse_profile_fixture(&text)?;
         if lns_name.is_none() {
             lns_name = p.as_ref().map(|pr| pr.name.clone());
         }
         (p, fp)
     } else {
-        let target_name = lns_name
-            .clone()
-            .unwrap_or_else(|| suggest_lns_name(&args.module));
-        lns_name = Some(target_name.clone());
-        if let (Some(rpc_url), Some(lns_str)) = (rpc, lns_id) {
-            let lns_prog = AccountId::from_base58(lns_str.trim())
-                .ok_or_else(|| anyhow!("--lns is not a base58 program id: {lns_str}"))?;
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            let mut names = Names::new(HttpRpc::new(rpc_url), lns_prog);
-            let p = names.profile(&target_name, now_ms)?;
+        let target = lns_name.clone().unwrap_or_else(|| suggest_lns_name(&args.module));
+        lns_name = Some(target.clone());
+        if fixtures {
+            (None, None)
+        } else {
+            let p = (src.profile)(&target)?;
             let fp = match p.as_ref().map(|pr| apps::forward_of(&pr.name, pr)) {
-                Some(Forward::To(t)) => names.profile(&t, now_ms)?,
+                Some(Forward::To(t)) => (src.profile)(&t)?,
                 _ => None,
             };
             (p, fp)
-        } else {
-            (None, None)
         }
     };
 
-    let lns_state = LnsAppState::from_profiles(
-        lns_name.as_deref(),
-        &args.module,
-        profile.as_ref(),
-        forwarded_profile.as_ref(),
-    );
+    let lns_state = LnsAppState::from_profiles(lns_name.as_deref(), &args.module, profile.as_ref(), forwarded_profile.as_ref());
 
-    // If held in trust and --repo was omitted, use trust.repo.
+    // A held-in-trust name is checked against the repository its trust record names.
     if repo_url.is_none() {
         if let LnsAppState::HeldInTrust { trust, .. } = &lns_state {
             repo_url = Some(trust.repo.clone());
         }
     }
+    let gh = if fixtures { None } else { repo_url.as_deref().and_then(github::github_repo) };
+    let not_github = || "not a GitHub repository (https://github.com/<owner>/<repo>): pass --metadata-file and --lgx to check offline".to_owned();
 
-    // Leg 2: metadata.json
+    // Leg 2: metadata.json, read from the repository's HEAD.
     let metadata = if let Some(mf) = &args.metadata_file {
         if mf.exists() {
-            RepoMetadataInput::Present(
-                std::fs::read_to_string(mf)
-                    .with_context(|| format!("cannot read {}", mf.display()))?,
-            )
+            RepoMetadataInput::Present(std::fs::read_to_string(mf).with_context(|| format!("cannot read {}", mf.display()))?)
         } else {
             RepoMetadataInput::Missing
         }
-    } else if args.profile_file.is_some() {
+    } else if fixtures {
         RepoMetadataInput::Missing
-    } else if let Some(ref repo) = repo_url {
-        fetch_remote_metadata(repo)
+    } else if let Some((o, r)) = &gh {
+        github::fetch_metadata(src.http, o, r, "metadata.json")
     } else {
-        RepoMetadataInput::Missing
+        RepoMetadataInput::Unavailable(not_github())
     };
 
-    // Leg 3: release files
-    let release = if let Some(rf) = &args.release_file {
-        let text =
-            std::fs::read_to_string(rf).with_context(|| format!("cannot read {}", rf.display()))?;
-        parse_release_evidence_fixture(&text)?
+    // Leg 3: release files: given, else the repository's releases (SHA-256 digests).
+    let (release_candidates, release_fetched) = if let Some(rf) = &args.release_file {
+        let text = std::fs::read_to_string(rf).with_context(|| format!("cannot read {}", rf.display()))?;
+        (vec![parse_release_evidence_fixture(&text)?], false)
     } else if !args.lgx_files.is_empty() {
-        ReleaseCheckInput::Files(observed_from_local_lgx(
-            &args.lgx_files,
-            repo_url.as_deref(),
-            args.download_url.as_deref(),
-        )?)
+        let files = observed_from_local_lgx(&args.lgx_files, repo_url.as_deref(), args.download_url.as_deref())?;
+        (vec![ReleaseCheckInput::Files(files)], false)
+    } else if fixtures {
+        (vec![ReleaseCheckInput::NoRelease], false)
+    } else if let Some((o, r)) = &gh {
+        let q = github::ReleaseQuery { module: args.module.clone(), version: None, file_modules: Vec::new() };
+        (github::fetch_releases(src.http, o, r, &q).all(), true)
     } else {
-        ReleaseCheckInput::NoRelease
+        (vec![ReleaseCheckInput::Unavailable(not_github())], false)
     };
 
     let active_profile = forwarded_profile.as_ref().or(profile.as_ref());
     let sibling_records = collect_siblings(active_profile, &args.module);
 
-    let verification = verify_app_entry(&VerifyAppInput {
-        module: args.module.clone(),
-        repo_url: repo_url.clone(),
-        lns: lns_state.clone(),
-        metadata: metadata.clone(),
-        release: release.clone(),
-        sibling_records,
-    });
-
-    let claim_proof = args.claim_file.as_deref().map(|p: &Path| {
-        std::fs::read_to_string(p)
-            .with_context(|| format!("cannot read {}", p.display()))
-            .and_then(|t| parse_claim_proof(&t))
-    });
+    let mut verification: Option<(ReleaseCheckInput, VerificationResult)> = None;
+    for cand in &release_candidates {
+        let v = verify_app_entry(&VerifyAppInput {
+            module: args.module.clone(),
+            repo_url: repo_url.clone(),
+            lns: lns_state.clone(),
+            metadata: metadata.clone(),
+            release: cand.clone(),
+            sibling_records: sibling_records.clone(),
+            binding: src.bound.as_ref().map(|(b, _)| b.clone()),
+            descriptor: src.bound.as_ref().and_then(|(_, d)| d.clone()),
+        });
+        let passed = v.leg3 == LegOutcome::Passed;
+        if verification.is_none() || passed {
+            verification = Some((cand.clone(), v));
+        }
+        if passed {
+            break;
+        }
+    }
+    let (_, verification) = verification.ok_or_else(|| anyhow!("no release input"))?;
 
     let trust_claim = match &lns_state {
-        LnsAppState::HeldInTrust { name, trust } => Some(evaluate_trust_claim(
-            &args.module,
-            name,
-            trust,
-            repo_url.as_deref(),
-            &metadata,
-            &release,
-            destination,
-            claim_proof,
-            directory_account,
-        )),
+        LnsAppState::HeldInTrust { name, trust } => {
+            let claim_file = if let Some(p) = &args.claim_file {
+                ClaimFileInput::Given(std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?)
+            } else if fixtures {
+                ClaimFileInput::Missing
+            } else if let Some((o, r)) = &gh {
+                github::fetch_claim_file(src.http, o, r)
+            } else {
+                ClaimFileInput::Unavailable(not_github())
+            };
+            let trust_entry = if fixtures { None } else { (src.entry)(&trust.entry)? };
+            // The first release candidate the claim accepts, else the first.
+            let mut chosen: Option<TrustClaimCheck> = None;
+            for cand in &release_candidates {
+                let tc = trust_claim_report(
+                    &TrustClaimInput {
+                        module: &args.module,
+                        lns_name: name,
+                        trust,
+                        trust_entry: trust_entry.as_ref(),
+                        repo_url: repo_url.as_deref(),
+                        metadata: &metadata,
+                        metadata_fetched: !fixtures && gh.is_some(),
+                        release: cand,
+                        release_fetched,
+                        claim_file: &claim_file,
+                        to: destination,
+                        directory_account,
+                    },
+                    name,
+                    trust,
+                );
+                let ready = tc.checks_passed;
+                if chosen.is_none() || ready {
+                    chosen = Some(tc);
+                }
+                if ready {
+                    break;
+                }
+            }
+            chosen
+        }
         _ => None,
     };
 
@@ -775,6 +619,8 @@ pub fn report_to_json(r: &ClaimReport) -> Value {
             "entry": tc.trust.entry.to_base58(),
             "destination": tc.destination.map(|d| d.to_base58()),
             "trust_record_ok": tc.trust_record_ok,
+            "entry_ok": tc.entry_ok,
+            "evidence_fetched": tc.evidence_fetched,
             "metadata_ok": tc.metadata_ok,
             "claim_file_ok": tc.claim_file_ok,
             "release_ok": tc.release_ok,
@@ -841,8 +687,9 @@ pub fn run(
             tc.lns_name, tc.trust.holder, tc.trust.entry
         ));
         out.text(&format!(
-            "  claim checks  trust_record={}  metadata={}  release={}{}",
+            "  claim checks  trust_record={}  entry={}  metadata={}  release={}{}",
             if tc.trust_record_ok { "PASS" } else { "FAIL" },
+            if tc.entry_ok { "PASS" } else { "FAIL" },
             if tc.metadata_ok { "PASS" } else { "FAIL" },
             if tc.release_ok { "PASS" } else { "FAIL" },
             tc.claim_file_ok
@@ -1022,89 +869,126 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn claim_held_in_trust_prints_directory_transfer_step_when_checks_pass() {
-        let dir = std::env::temp_dir().join(format!("lezreg-claim-trust-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let trust_entry = AccountId([0x88; 32]);
-        let dev_acct = AccountId([0x99; 32]);
-        let dir_acct = AccountId([0x77; 32]);
+    fn trust_fixture() -> (TrustRecord, Profile, Entry) {
         let trust = TrustRecord {
             module: "bosphorus_ui".into(),
             repo: "https://github.com/merkle-groot/bosphorus".into(),
-            entry: trust_entry,
+            entry: AccountId([0x88; 32]),
             holder: "Directory Trust Account".into(),
         };
+        let profile = Profile { name: "bosphorus".into(), texts: vec![(TRUST_KEY.into(), trust.to_value().unwrap())] };
+        let entry = Entry {
+            schema: 1,
+            kind: 1,
+            flags: 0,
+            program: lezreg_sdk::app_id("bosphorus_ui").unwrap(),
+            author: AccountId([0x77; 32]),
+            registrant: AccountId([0x77; 32]),
+            name: "bosphorus_ui".into(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: String::new(),
+            tags: vec!["app".into(), "in-trust".into()],
+            idl: lezreg_types::ContentRef { cid: Vec::new(), sha256: [0; 32], size: 1, peer_hint: None },
+            source: lezreg_types::SourceRef { repo: trust.repo.clone(), commit: vec![0; 20], docker_root: ".".into(), archive: None },
+            build: lezreg_sdk::no_program_build("bosphorus_ui", "metadata.json"),
+            image_id: [0; 32],
+            registered_at: 1,
+            updated_at: 1,
+            revision: 1,
+        };
+        (trust, profile, entry)
+    }
+
+    /// The live path with fixture answers: profile and entry from the "chain", the rest from
+    /// "GitHub".
+    fn run_online(args: &ClaimArgs, http: &github::testing::Fixtures, entry_found: bool) -> ClaimReport {
+        let (trust, profile, entry) = trust_fixture();
+        let mut prof = |n: &str| -> Result<Option<Profile>> { Ok((n == "bosphorus").then(|| profile.clone())) };
+        let mut ent = |a: &AccountId| -> Result<Option<Entry>> { Ok((entry_found && *a == trust.entry).then(|| entry.clone())) };
+        let mut named = |_: &str| -> Result<Vec<Entry>> { Ok(Vec::new()) };
+        evaluate_claim_with(args, ClaimSources { profile: &mut prof, entry: &mut ent, entries_named: &mut named, http, bound: None }).unwrap()
+    }
+
+    fn github_answers(claim: Option<&str>) -> github::testing::Fixtures {
+        let (o, r) = ("merkle-groot", "bosphorus");
+        let mut f = github::testing::Fixtures::default()
+            .with(&github::metadata_url(o, r, "metadata.json"), 200, r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#)
+            .with(&github::releases_url(o, r), 200, &github::testing::releases_fixture(o, r, &"aa".repeat(32)));
+        if let Some(c) = claim {
+            f = f.with(&github::claim_file_url(o, r), 200, c);
+        }
+        f
+    }
+
+    #[test]
+    fn c3_held_in_trust_transfers_only_to_the_repository_named_account() {
+        let dev = AccountId([0x99; 32]);
+        let attacker = AccountId([0x66; 32]);
+        let dir_acct = AccountId([0x77; 32]);
+        let claim = format!("# developer proof\ntransfer lns:bosphorus to {dev}\n");
+        let mut args = base_args("bosphorus_ui");
+        args.name = Some("bosphorus".into());
+        args.directory_account = Some(dir_acct.to_base58());
+
+        let report = run_online(&args, &github_answers(Some(&claim)), true);
+        assert_eq!(report.verification.verdict, AppVerdict::ListedHeldInTrust);
+        let tc = report.trust_claim.as_ref().expect("trust claim evaluated");
+        assert!(tc.checks_passed, "reasons: {:?}", tc.failure_reasons);
+        assert_eq!(tc.destination, Some(dev));
+        assert_eq!(tc.transfer_steps[0], format!("names transfer bosphorus --to {dev} --from {dir_acct}"));
+        assert!(tc.transfer_steps[2].contains(&AccountId([0x88; 32]).to_base58()));
+
+        // The claimant's own `--to` never becomes the recipient.
+        let mut a2 = args.clone();
+        a2.to = Some(attacker.to_base58());
+        let r = run_online(&a2, &github_answers(Some(&claim)), true);
+        let tc = r.trust_claim.unwrap();
+        assert!(!tc.checks_passed && tc.transfer_steps.is_empty());
+
+        // No claim file on the repository, two recipients, or the entry not on chain: refused.
+        for (c, found) in [
+            (None, true),
+            (Some(format!("{claim}transfer lns:bosphorus to {attacker}\n")), true),
+            (Some(claim.clone()), false),
+        ] {
+            let r = run_online(&args, &github_answers(c.as_deref()), found);
+            let tc = r.trust_claim.unwrap();
+            assert!(!tc.checks_passed && tc.transfer_steps.is_empty(), "{c:?} {found}");
+        }
+    }
+
+    #[test]
+    fn c3_fixture_evidence_never_makes_a_transfer_ready() {
+        let dir = std::env::temp_dir().join(format!("lezreg-claim-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, profile, _) = trust_fixture();
+        let attacker = AccountId([0x66; 32]);
         let profile_path = dir.join("profile.json");
-        std::fs::write(
-            &profile_path,
-            json!({
-                "name": "bosphorus",
-                "texts": [[TRUST_KEY, trust.to_value().unwrap()]]
-            })
-            .to_string(),
-        )
-        .unwrap();
-
+        std::fs::write(&profile_path, json!({"name": "bosphorus", "texts": profile.texts}).to_string()).unwrap();
         let meta_path = dir.join("metadata.json");
-        std::fs::write(
-            &meta_path,
-            r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#,
-        )
-        .unwrap();
-
+        std::fs::write(&meta_path, r#"{"name":"bosphorus_ui","version":"0.2.0","author":"lns:bosphorus"}"#).unwrap();
         let claim_path = dir.join("lns-claim.txt");
-        std::fs::write(
-            &claim_path,
-            format!("# developer proof\ntransfer lns:bosphorus to {}\n", dev_acct.to_base58()),
-        )
-        .unwrap();
-
-        let (lgx_bytes, _, _) = build_lgx(
-            "bosphorus_ui",
-            "0.2.0",
-            "lns:bosphorus",
-            &[("variants/darwin-arm64/bosphorus_ui.dylib", b"payload")],
-        );
+        std::fs::write(&claim_path, format!("transfer lns:bosphorus to {attacker}\n")).unwrap();
+        let (lgx_bytes, _, _) = build_lgx("bosphorus_ui", "0.2.0", "lns:bosphorus", &[("variants/darwin-arm64/bosphorus_ui.dylib", b"payload")]);
         let lgx_path = dir.join("bosphorus_ui-0.2.0.lgx");
         std::fs::write(&lgx_path, &lgx_bytes).unwrap();
 
         let mut args = base_args("bosphorus_ui");
         args.name = Some("bosphorus".into());
         args.repo = Some("https://github.com/merkle-groot/bosphorus".into());
-        args.directory_account = Some(dir_acct.to_base58());
-        args.profile_file = Some(profile_path.clone());
+        args.to = Some(attacker.to_base58());
+        args.profile_file = Some(profile_path);
         args.metadata_file = Some(meta_path);
         args.claim_file = Some(claim_path);
         args.lgx_files = vec![lgx_path];
 
         let report = evaluate_claim(&args, None, None, None).unwrap();
-        assert_eq!(report.verification.verdict, AppVerdict::ListedHeldInTrust);
         let tc = report.trust_claim.as_ref().expect("trust claim evaluated");
-        assert!(tc.checks_passed, "reasons: {:?}", tc.failure_reasons);
-        assert_eq!(tc.destination, Some(dev_acct));
-        assert!(
-            tc.transfer_steps[0].contains(&format!(
-                "names transfer bosphorus --to {} --from {}",
-                dev_acct.to_base58(),
-                dir_acct.to_base58()
-            )),
-            "transfer step: {:?}",
-            tc.transfer_steps
-        );
-        assert!(tc.transfer_steps[2].contains(&trust_entry.to_base58()));
-
-        // Without metadata author, transfer must be blocked.
-        let bad_meta = dir.join("metadata-missing-author.json");
-        std::fs::write(&bad_meta, r#"{"name":"bosphorus_ui","version":"0.2.0"}"#).unwrap();
-        args.metadata_file = Some(bad_meta);
-        let blocked = evaluate_claim(&args, None, None, None).unwrap();
-        let tc_blocked = blocked.trust_claim.as_ref().unwrap();
-        assert!(!tc_blocked.checks_passed);
-        assert!(tc_blocked.transfer_steps.is_empty());
-
+        assert!(!tc.checks_passed);
+        assert!(tc.transfer_steps.is_empty());
+        assert!(!tc.evidence_fetched);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

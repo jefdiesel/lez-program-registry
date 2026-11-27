@@ -275,7 +275,7 @@ pub fn parse_idl(bytes: &[u8]) -> IdlStatus {
     }
 }
 
-/// Parses JSON of at most [`MAX_IDL`] bytes and [`MAX_DEPTH`] levels.
+/// Parses JSON of at most [`MAX_IDL`] bytes and [`MAX_DEPTH`] levels, refusing duplicate keys.
 pub fn parse_limited(bytes: &[u8]) -> Result<Value, String> {
     if bytes.len() > MAX_IDL {
         return Err(format!("larger than {MAX_IDL} bytes"));
@@ -284,7 +284,9 @@ pub fn parse_limited(bytes: &[u8]) -> Result<Value, String> {
     if depth > MAX_DEPTH {
         return Err(format!("nested {depth} levels deep (limit {MAX_DEPTH})"));
     }
-    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    // Each key once: readers that keep the first and readers that keep the last of two equal
+    // keys would see two different descriptors in one file.
+    crate::apps::strict_json(bytes).map_err(|e| e.to_string())
 }
 
 /// Bracket nesting outside strings, without parsing.
@@ -630,5 +632,13 @@ mod tests {
             let got = fetch_idl(&r, &offline(None, vec![byo]));
             assert_eq!(got.info(), Some(p.info.clone()), "{tag}");
         }
+    }
+
+    #[test]
+    fn h3_fetched_idls_refuse_duplicate_keys_and_deep_nesting() {
+        assert!(parse_limited(br#"{"format":"lezreg-app/1","release":{"version":"1.0.0"},"release":{"version":"9.9.9"}}"#).is_err());
+        let deep = "[".repeat(MAX_DEPTH + 1) + &"]".repeat(MAX_DEPTH + 1);
+        assert!(parse_limited(deep.as_bytes()).is_err());
+        assert!(parse_limited(br#"{"a":{"b":1},"c":2}"#).is_ok());
     }
 }

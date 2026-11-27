@@ -243,6 +243,10 @@ The one list of `lezreg` commands (`lezreg <command> --help` for the flags; ever
 | `verify [--mark]`, `verified`, `build` | rebuild in Docker and compare image ids; `--offline` with `--image-tar`, `--vendor-tar`, `--archive-file`, `--no-forge` | Docker |
 | `release prepare` | the unsigned payload for the GitHub Action | nothing |
 | `app show\|verify\|record\|get` | Basecamp apps checked by LNS publisher ([docs/APPS.md](docs/APPS.md)) | sequencer (Storage for `get`) |
+| `add <repo\|.lgx>` | list an app or program; dry run by default and prints a plan SHA-256; a plan read from GitHub sends only with `--yes --plan-sha256 <that hash>` | wallet, coins, Storage node |
+| `claim <module>` | the three checks; for a held-in-trust name, the transfer step, only to the account the repository's own `.well-known/lns-claim.txt` names (read from GitHub; `--to` is only a cross-check, fixtures never make a transfer ready) | sequencer, GitHub |
+| `stub <module>` | the static stub site for `lns://<name>`; `--status verified` runs the three checks for that exact entry first (`--entry` when several use the module) | sequencer, Storage |
+| `migrate` | read-only dry run of the apps directory into registry entries | sequencer |
 | `network show [--check-chain]`, `network set` | networks, network files, chain check | nothing (`--check-chain`: sequencer) |
 | `doctor` | sequencer, registry, Storage, r0vm, wallet, Docker, clock | nothing |
 | `storage up` | start a Logos Storage node | the `logos-storage` binary |

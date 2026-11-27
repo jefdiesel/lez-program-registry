@@ -8,12 +8,14 @@
 //!   (`register_deployer` at `(program, REG)`, or `register_third_party` at `T(program, publisher)`
 //!   with `--third-party`).
 //! - Prints everything that will be signed. `--dry-run` is ON by default; pass `--yes` to upload
-//!   and send.
+//!   and send. A dry run prints the plan's SHA-256; when the plan was read from GitHub, `--yes`
+//!   needs `--plan-sha256 <that hash>` and refuses if a fresh read gives any other plan, so what
+//!   is signed is exactly what was reviewed. After the upload, the descriptor is read back from
+//!   Logos Storage by the CID the node returned and checked against the planned bytes.
 
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -25,6 +27,7 @@ use lezreg_sdk::{
         AutofillReleaseFile, AutofillReleaseInput, autofill_app, deterministic_entry_address,
     },
     app_descriptor::{NO_PROGRAM_COMMIT, is_entry_module_name, is_safe_https_url},
+    github,
     app_stub::generate_stub_html,
     cid, idl,
     lgx::Contents,
@@ -43,8 +46,6 @@ use crate::{
     render,
 };
 
-/// Maximum size of remote `metadata.json` or GitHub API JSON fetched during auto-fill.
-const MAX_REMOTE_JSON: u64 = 256 * 1024;
 /// Placeholder publisher/registry IDs used only for offline dry-run previews when none are configured.
 const DRY_RUN_PLACEHOLDER_REG: [u8; 32] = [0xAA; 32];
 const DRY_RUN_PLACEHOLDER_PUB: [u8; 32] = [0xBB; 32];
@@ -143,6 +144,10 @@ pub struct AddArgs {
     /// Actually upload to Storage and send the transaction to the sequencer.
     #[arg(long)]
     pub yes: bool,
+    /// With `--yes`: the plan SHA-256 the dry run printed. Required when the plan is read from
+    /// GitHub; the send is refused if the plan read now differs.
+    #[arg(long)]
+    pub plan_sha256: Option<String>,
 }
 
 /// Which on-chain instruction `lezreg add` will sign.
@@ -193,6 +198,8 @@ pub struct AddPlan {
     pub trust_record: Option<TrustRecord>,
     pub stub: Option<StubPreview>,
     pub will_send: bool,
+    /// Whether `metadata.json` or the commit was read from GitHub for this plan.
+    pub fetched_remote: bool,
 }
 
 pub fn today_iso_date() -> String {
@@ -330,74 +337,21 @@ pub fn parse_release_fixture(text: &str) -> Result<AutofillReleaseInput> {
     })
 }
 
-/// Parses `https://github.com/<owner>/<repo>[.git][/...]` into `(owner, repo)`.
+/// `(owner, repo)` of `https://github.com/<owner>/<repo>[.git]`: the SDK's strict parse (GitHub's
+/// own name rules, no `..`, no encoded slashes, no query, no further path).
 pub fn parse_github_repo(url: &str) -> Option<(String, String)> {
-    if !is_safe_https_url(url) {
-        return None;
-    }
-    let rest = url.strip_prefix("https://")?;
-    let (host, path) = rest.split_once('/')?;
-    if !host.eq_ignore_ascii_case("github.com") {
-        return None;
-    }
-    let mut segs = path.split('/').filter(|s| !s.is_empty());
-    let owner = segs.next()?.to_owned();
-    let repo = segs.next()?.strip_suffix(".git").unwrap_or_else(|| {
-        path.split('/')
-            .filter(|s| !s.is_empty())
-            .nth(1)
-            .unwrap_or("")
-    });
-    if owner.is_empty() || repo.is_empty() {
-        return None;
-    }
-    Some((owner, repo.to_owned()))
-}
-
-fn http_get_text(url: &str, max_bytes: u64) -> Result<Option<String>> {
-    if !is_safe_https_url(url) {
-        bail!("refusing unsafe URL: {}", shown(url));
-    }
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .max_redirects(2)
-        .http_status_as_error(false)
-        .build();
-    let agent: ureq::Agent = config.into();
-    let mut resp = agent
-        .get(url)
-        .header("User-Agent", "lezreg")
-        .header("Accept", "application/vnd.github+json, application/json")
-        .call()
-        .with_context(|| format!("GET {}", shown(url)))?;
-    let status = resp.status().as_u16();
-    if status == 404 {
-        return Ok(None);
-    }
-    if !(200..300).contains(&status) {
-        bail!("GET {} returned HTTP {status}", shown(url));
-    }
-    let text = resp
-        .body_mut()
-        .with_config()
-        .limit(max_bytes)
-        .read_to_string()
-        .with_context(|| format!("reading body from {}", shown(url)))?;
-    Ok(Some(text))
+    github::github_repo(url)
 }
 
 fn fetch_github_metadata(owner: &str, repo: &str) -> Option<String> {
-    let url = format!("https://raw.githubusercontent.com/{owner}/{repo}/HEAD/metadata.json");
-    http_get_text(&url, MAX_REMOTE_JSON).ok().flatten()
+    match github::fetch_metadata(&github::Https::default(), owner, repo, "metadata.json") {
+        lezreg_sdk::RepoMetadataInput::Present(t) => Some(t),
+        _ => None,
+    }
 }
 
 fn fetch_github_head_commit(owner: &str, repo: &str) -> Option<Vec<u8>> {
-    let url = format!("https://api.github.com/repos/{owner}/{repo}/commits/HEAD");
-    let text = http_get_text(&url, MAX_REMOTE_JSON).ok().flatten()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    let sha = v.get("sha").and_then(Value::as_str)?;
-    let bytes = hex::decode(sha).ok()?;
-    matches!(bytes.len(), 20 | 32).then_some(bytes)
+    github::fetch_head_commit(&github::Https::default(), owner, repo).ok().map(|c| c.to_vec())
 }
 
 fn parse_commit_hex(s: &str) -> Result<Vec<u8>> {
@@ -504,14 +458,17 @@ pub fn build_add_plan(args: &AddArgs, net: Option<&Net>) -> Result<AddPlan> {
         || !lgx_paths.is_empty()
         || target_is_dir
         || target_is_lgx;
+    let mut fetched_remote = false;
     if !offline_fixtures_supplied {
         if let Some(ref url) = repo_url {
             if let Some((owner, repo)) = parse_github_repo(url) {
                 if metadata_json.is_none() {
                     metadata_json = fetch_github_metadata(&owner, &repo);
+                    fetched_remote = true;
                 }
                 if commit.is_none() {
                     commit = fetch_github_head_commit(&owner, &repo);
+                    fetched_remote = true;
                 }
             }
         }
@@ -811,7 +768,47 @@ pub fn build_add_plan(args: &AddArgs, net: Option<&Net>) -> Result<AddPlan> {
         trust_record,
         stub,
         will_send,
+        fetched_remote,
     })
+}
+
+/// SHA-256 of everything `--yes` would sign and upload (the entry as planned, the descriptor's
+/// bytes, the stub's): the dry run prints it, `--plan-sha256` binds the send to it.
+pub fn plan_sha256(plan: &AddPlan) -> [u8; 32] {
+    let v = json!({
+        "plan": plan_to_json(plan, None)["plan"],
+        "descriptor_sha256": hex::encode(sha256(&plan.descriptor_bytes)),
+        "stub_sha256": plan.stub.as_ref().map(|s| hex::encode(s.sha256)),
+        "trust_record": plan.trust_record.as_ref().and_then(|t| t.to_value().ok()),
+    });
+    sha256(v.to_string().as_bytes())
+}
+
+/// Refuses a send whose plan is not the one reviewed: required for plans read from GitHub.
+pub fn check_plan_binding(plan: &AddPlan, given: Option<&str>) -> Result<()> {
+    let have = hex::encode(plan_sha256(plan));
+    match given.map(|g| g.trim().to_ascii_lowercase()) {
+        Some(g) if g == have => Ok(()),
+        Some(g) => bail!(
+            "the plan changed since the dry run (plan sha256 now {have}, reviewed {}): run the dry run again and check it",
+            shown(&g)
+        ),
+        None if plan.fetched_remote => bail!(
+            "this plan was read from GitHub: run the dry run first, check it, then send with --yes --plan-sha256 {have}"
+        ),
+        None => Ok(()),
+    }
+}
+
+/// The node must serve exactly the planned bytes under the CID it returned.
+fn check_uploaded(node: &StorageClient, cid_text: &str, bytes: &[u8]) -> Result<()> {
+    let back = node
+        .fetch(cid_text, bytes.len(), false)
+        .map_err(|e| anyhow!("reading {cid_text} back from Logos Storage: {e}"))?;
+    if back.len() != bytes.len() || sha256(&back) != sha256(bytes) {
+        bail!("Logos Storage serves other bytes under {cid_text} than were uploaded: refusing to sign that CID");
+    }
+    Ok(())
 }
 
 fn plan_to_json(plan: &AddPlan, uploaded_stub_cid: Option<&str>) -> Value {
@@ -867,7 +864,7 @@ fn plan_to_json(plan: &AddPlan, uploaded_stub_cid: Option<&str>) -> Value {
                 s.written_to
                     .as_ref()
                     .and_then(|p| p.parent())
-                    .map_or_else(|| format!("stub-{}", plan.draft.descriptor.module), |d| d.display().to_string())
+                    .map_or_else(|| format!("stub-{}", plan.draft.descriptor.module), |d| lezreg_sdk::app_descriptor::shell_quote(&d.display().to_string()))
             ),
         })
     });
@@ -1008,12 +1005,19 @@ fn print_plan(out: &Out, plan: &AddPlan, uploaded_stub_cid: Option<&str>) {
 pub async fn run(out: &mut Out, net: &Net, args: AddArgs) -> Result<()> {
     let mut plan = build_add_plan(&args, Some(net))?;
 
+    let plan_hash = hex::encode(plan_sha256(&plan));
     if !plan.will_send {
         print_plan(out, &plan, None);
-        out.text("dry-run: nothing uploaded and nothing sent (pass --yes to upload and sign)");
-        out.json(plan_to_json(&plan, None));
+        out.text(&format!("  plan sha256  {plan_hash}"));
+        out.text(&format!(
+            "dry-run: nothing uploaded and nothing sent (to send exactly this plan: --yes --plan-sha256 {plan_hash})"
+        ));
+        let mut j = plan_to_json(&plan, None);
+        j["plan_sha256"] = json!(plan_hash);
+        out.json(j);
         return Ok(());
     }
+    check_plan_binding(&plan, args.plan_sha256.as_deref())?;
 
     if plan.registry_is_placeholder {
         bail!(
@@ -1039,6 +1043,7 @@ pub async fn run(out: &mut Out, net: &Net, args: AddArgs) -> Result<()> {
         .upload(&plan.descriptor_filename, &plan.descriptor_bytes)
         .map_err(|e| anyhow!("uploading {}: {e}", plan.descriptor_filename))?;
     let cid_bytes = cid::parse(&cid_text).map_err(|e| anyhow!("Storage returned bad CID: {e}"))?;
+    check_uploaded(&node, &cid_text, &plan.descriptor_bytes)?;
     plan.entry_input.idl = ContentRef {
         cid: cid_bytes,
         sha256: plan.entry_input.idl.sha256,
@@ -1220,6 +1225,7 @@ mod tests {
             payer: None,
             dry_run: false,
             yes: false,
+            plan_sha256: None,
         }
     }
 
@@ -1364,5 +1370,47 @@ mod tests {
         assert_eq!(plan.entry_input.image_id, Some([0x44; 32]));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn h6_yes_is_bound_to_the_reviewed_plan_hash() {
+        let dir = std::env::temp_dir().join(format!("lezreg-add-h6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lgx_path = dir.join("bosphorus_ui-0.2.0.lgx");
+        let (bytes, _, _) = test_fixtures::build_lgx("bosphorus_ui", "0.2.0", "lns:bosphorus", &[("variants/darwin-arm64/bosphorus_ui.dylib", b"binary")]);
+        std::fs::write(&lgx_path, &bytes).unwrap();
+        let reg = AccountId([0x11; 32]);
+        let mut args = base_args(lgx_path.display().to_string());
+        args.repo = Some("https://github.com/merkle-groot/bosphorus".into());
+        args.publisher = Some(AccountId([0x22; 32]).to_base58());
+        let mut plan = build_add_plan(&args, Some(&test_net(reg))).unwrap();
+        let reviewed = hex::encode(plan_sha256(&plan));
+        assert_eq!(plan_sha256(&plan), plan_sha256(&build_add_plan(&args, Some(&test_net(reg))).unwrap()), "deterministic");
+        // A local plan may send without a hash; a GitHub-read one may not.
+        assert!(check_plan_binding(&plan, None).is_ok());
+        plan.fetched_remote = true;
+        assert!(check_plan_binding(&plan, None).is_err());
+        assert!(check_plan_binding(&plan, Some(&reviewed)).is_ok());
+        // Anything that changes between review and send (here the description) is refused.
+        args.description = Some("swapped after review".into());
+        let mut changed = build_add_plan(&args, Some(&test_net(reg))).unwrap();
+        changed.fetched_remote = true;
+        assert!(check_plan_binding(&changed, Some(&reviewed)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn h4_github_repo_parse_is_strict() {
+        assert_eq!(parse_github_repo("https://github.com/o/r.git"), Some(("o".into(), "r".into())));
+        for bad in [
+            "https://github.com/attacker/x%2f..%2f..%2fvictim%2freal?foo=1",
+            "https://github.com/o/r?x=1",
+            "https://github.com/../r",
+            "https://github.com.evil.example/o/r",
+            "http://github.com/o/r",
+        ] {
+            assert_eq!(parse_github_repo(bad), None, "{bad}");
+        }
     }
 }

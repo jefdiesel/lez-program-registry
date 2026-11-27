@@ -19,16 +19,16 @@ use std::{
 
 use lezreg_sdk::{
     AppDescriptor, AutofillDraft, DescriptorTrust, LegOutcome, LnsAppState, ObservedReleaseFile,
-    Registry, ReleaseCheckInput, ReleaseFileEvidence, RepoInspectInput, RepoMetadata,
+    Registry, ReleaseCheckInput, ReleaseFileEvidence, RepoInspectInput,
     RepoMetadataInput, ResolveOptions, Rpc, StubInput, StubStatus, TrustRecord, UnifiedEntry,
-    UnifiedFilter, VerificationResult, VerifyAppInput,
+    UnifiedFilter, VerificationResult, VerifyAppInput, VerifyBinding, ClaimFileInput,
+    TrustClaimInput, check_trust_claim,
     app_autofill::{
         AutofillReleaseFile, AutofillReleaseInput, autofill_app, deterministic_entry_address,
         suggest_lns_name,
     },
     app_descriptor::{NO_PROGRAM_IMAGE_ID, app_id, is_entry_module_name},
     app_stub::generate_stub_html,
-    app_verify::{normalize_repo_url, parse_lns_author_claim, same_repo_origin, TRUST_KEY},
     apps::{self, AppRecord, Forward},
     cid, filter_unified_list, json as js,
     lgx::Contents,
@@ -81,7 +81,14 @@ fn leg_outcome_json(leg: &LegOutcome) -> Value {
 pub fn verification_to_json(v: &VerificationResult) -> Value {
     json!({
         "status": v.verdict.status(),
-        "is_verified": v.verdict.is_verified(),
+        // Verified only as a verdict about one named entry (`binding`); a caller shows it on
+        // that entry alone.
+        "is_verified": v.verdict.is_verified() && v.binding.is_some(),
+        "binding": v.binding.as_ref().map(|b| json!({
+            "entry": b.entry.to_base58(),
+            "module": b.module,
+            "descriptor_sha256": hex::encode(b.descriptor_sha256),
+        })),
         "reason": clean(&v.reason),
         "failed_check": v.failed_check.map(|c| c.code()),
         "failed_leg": v.failed_leg.map(|l| l.label()),
@@ -106,9 +113,10 @@ pub fn unified_entry_to_json(u: &UnifiedEntry) -> Value {
                 "seq": a.seq,
                 "kind": js::kind(Some(&a.kind)),
                 "author": a.entry.author.to_base58(),
+                "registrant": a.entry.registrant.to_base58(),
                 "version": clean(a.effective_version()),
                 "lns_name": a.lns_name,
-                "verdict": a.verification.as_ref().map(|v| v.verdict.status()),
+                "verdict": a.verdict().map(lezreg_sdk::AppVerdict::status),
             })
         })
         .collect();
@@ -131,8 +139,20 @@ pub fn unified_entry_to_json(u: &UnifiedEntry) -> Value {
         "is_delisted": u.is_delisted(),
         "is_backed": u.is_backed(),
         "is_verified": u.is_verified(),
+        "author": u.entry.author.to_base58(),
+        "registrant": u.entry.registrant.to_base58(),
+        "same_module_listings": u.same_module_listings,
+        "descriptor_rejected": u.descriptor_rejected.as_deref().map(clean),
         "descriptor": u.descriptor.as_ref().map(AppDescriptor::to_json_value),
-        "verdict": u.verification.as_ref().map(verification_to_json),
+        // A verdict about another entry never shows here as verified (UnifiedEntry::verdict).
+        "verdict": u.verification.as_ref().map(|v| {
+            let mut j = verification_to_json(v);
+            if let Some(shown) = u.verdict() {
+                j["status"] = json!(shown.status());
+                j["is_verified"] = json!(u.is_verified());
+            }
+            j
+        }),
         "alternatives_count": alts.len(),
         "alternatives": alts,
     })
@@ -193,7 +213,7 @@ pub fn assemble_unified_list<R: Rpc>(
     filter_name: &str,
     resolve_opts: &ResolveOptions,
     mut descriptor_of: impl FnMut(&Entry) -> Option<AppDescriptor>,
-    mut verdict_of: impl FnMut(&Entry, Option<&AppDescriptor>) -> Option<VerificationResult>,
+    mut verdict_of: impl FnMut(&AccountId, &Entry, Option<&AppDescriptor>) -> Option<VerificationResult>,
 ) -> Result<Value, String> {
     let page = reader.list(after, limit).map_err(|e| e.to_string())?;
     let raw_count = page.items.len();
@@ -224,7 +244,7 @@ pub fn assemble_unified_list<R: Rpc>(
         };
         let header = headers.get(&entry.program).copied().flatten();
         let descriptor = descriptor_of(&entry);
-        let verification = verdict_of(&entry, descriptor.as_ref());
+        let verification = verdict_of(&item.address, &entry, descriptor.as_ref());
         unified.push(UnifiedEntry::from_parts(
             item.address,
             item.link.seq,
@@ -297,14 +317,38 @@ fn variants_from_contents(contents: &Contents) -> Vec<String> {
     set.into_iter().collect()
 }
 
+/// Largest `.lgx` file the module reads from disk.
+pub const MAX_LGX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// A package file's bytes: a regular file of at most [`MAX_LGX_FILE_BYTES`] (never a FIFO, a
+/// device or `/dev/zero`), read through a cap so a file growing meanwhile cannot exhaust memory.
+pub fn read_package_file(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let f = std::fs::File::open(path).map_err(|_| format!("cannot read {}", path.display()))?;
+    let meta = f.metadata().map_err(|_| format!("cannot read {}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > MAX_LGX_FILE_BYTES {
+        return Err(format!("{} is larger than {MAX_LGX_FILE_BYTES} bytes", path.display()));
+    }
+    let mut bytes = Vec::new();
+    f.take(MAX_LGX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| format!("cannot read {}", path.display()))?;
+    if bytes.len() as u64 > MAX_LGX_FILE_BYTES {
+        return Err(format!("{} is larger than {MAX_LGX_FILE_BYTES} bytes", path.display()));
+    }
+    Ok(bytes)
+}
+
 fn inspect_lgx_path(path_str: &str) -> Res<(AutofillReleaseFile, Contents)> {
     let path = Path::new(path_str.trim());
     let contents = if path.is_dir() {
         Contents::from_installed(path)
             .map_err(|e| Failure::input(format!("{}: {e}", path.display())))?
     } else {
-        let bytes = std::fs::read(path)
-            .map_err(|e| Failure::input(format!("cannot read {}: {e}", path.display())))?;
+        let bytes = read_package_file(path).map_err(Failure::input)?;
         Contents::from_lgx(&bytes)
             .map_err(|e| Failure::input(format!("{}: {e}", path.display())))?
     };
@@ -404,6 +448,8 @@ pub struct AddPlanParts {
     /// The entry's `idl` is the `lezreg-app/1` descriptor (`draft.prepared`), with its interim
     /// raw CID until the descriptor is uploaded; false when the caller gave a program's own IDL.
     pub descriptor_is_idl: bool,
+    /// The `idl`, `source` and `build` the prepared change signs, as given to the writer.
+    pub signed: Value,
 }
 
 /// Builds a unified add plan (for either a program-less app or a real LEZ program), returning
@@ -615,6 +661,9 @@ pub fn build_add_plan(
         tx_input["author"] = a.clone();
     }
 
+    // Exactly the idl, source and build the change signs, for the plan to show (H6): with a
+    // program's own IDL or build given, the descriptor is not what is written.
+    let signed = json!({"idl": tx_input["idl"], "source": tx_input["source"], "build": tx_input["build"]});
     let built = if third_party {
         writes::register_third_party(reg, &tx_input, now, live_image)?
     } else {
@@ -693,6 +742,7 @@ pub fn build_add_plan(
         trust_record,
         stub_preview,
         descriptor_is_idl,
+        signed,
     })
 }
 
@@ -722,27 +772,6 @@ fn parse_profile_json(v: &Value) -> Res<Profile> {
         }
     }
     Ok(Profile { name, texts })
-}
-
-fn parse_claim_proof_text(text: &str) -> Result<(String, AccountId), String> {
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() == 4
-            && parts[0].eq_ignore_ascii_case("transfer")
-            && parts[2].eq_ignore_ascii_case("to")
-        {
-            let name = lns::parse_name(parts[1]).map_err(|e| format!("claim proof name: {e}"))?;
-            let bare = parts[3].strip_prefix("Public/").unwrap_or(parts[3]);
-            let dest = AccountId::from_base58(bare)
-                .ok_or_else(|| format!("claim proof destination '{}' is not an account id", parts[3]))?;
-            return Ok((name, dest));
-        }
-    }
-    Err("claim proof must contain `transfer lns:<name> to <AccountId>`".to_owned())
 }
 
 fn parse_release_check_json(v: &Value) -> Res<ReleaseCheckInput> {
@@ -833,12 +862,19 @@ pub fn run_claim_check(
     run_claim_check_with(input, profile_resolver, &Fetched::default()).map(|(v, _)| v)
 }
 
-/// What the module fetched for legs 2 and 3 (`None`: not fetched). Explicit `metadata_json`,
-/// `release` or `lgx_paths` in the input win over it.
+/// What the module read itself (`None`: not read): legs 2 and 3 from GitHub, and for a held-in-
+/// trust claim the repository's claim file and the entry its trust record names (from the
+/// chain). Explicit `metadata_json`, `release`, `lgx_paths`, `claim_text` or `profile` in the
+/// input win over it for the verdict, but never make a transfer ready.
 #[derive(Debug, Clone, Default)]
 pub struct Fetched {
     pub metadata: Option<RepoMetadataInput>,
     pub release: Option<crate::github::ReleaseEvidence>,
+    pub claim_file: Option<ClaimFileInput>,
+    pub trust_entry: Option<Entry>,
+    /// The entry the check is about (read from the chain) and its descriptor.
+    pub binding: Option<VerifyBinding>,
+    pub descriptor: Option<AppDescriptor>,
 }
 
 /// [`run_claim_check`] with fetched evidence; also returns the verdict itself. With several
@@ -864,6 +900,7 @@ pub fn run_claim_check_with(
         .or_else(|| opt_str_field(input, "name").ok().flatten());
     let mut repo_url = opt_str_field(input, "repo")?;
 
+    let profile_given = input.get("profile").is_some();
     let (profile, forwarded_profile) = if let Some(p_val) = input.get("profile") {
         let p = if p_val.is_null() {
             None
@@ -978,6 +1015,8 @@ pub fn run_claim_check_with(
             metadata: metadata.clone(),
             release: cand.clone(),
             sibling_records: sibling_records.clone(),
+            binding: fetched.binding.clone(),
+            descriptor: fetched.descriptor.clone(),
         });
         let passed = v.leg3 == LegOutcome::Passed;
         if chosen.is_none() || passed {
@@ -989,74 +1028,11 @@ pub fn run_claim_check_with(
     }
     let (release, verification) = chosen.expect("at least one candidate");
 
-    // Held-in-trust claim readiness & directory transfer steps.
+    // Held-in-trust claim (lezreg_sdk::check_trust_claim): the recipient only ever comes from
+    // the claim file the module read from the trust record's repository.
     let trust_claim_json = match &lns_state {
         LnsAppState::HeldInTrust { name, trust } => {
-            let mut failures: Vec<String> = Vec::new();
-            let mut trust_ok = trust.module == module;
-            if !trust_ok {
-                failures.push(format!(
-                    "trust record is for module '{}', not '{}'",
-                    clean(&trust.module),
-                    clean(&module)
-                ));
-            }
-            if let Some(ref repo) = repo_url {
-                if normalize_repo_url(&trust.repo) != normalize_repo_url(repo) {
-                    trust_ok = false;
-                    failures.push("trust record repo does not match requested repo".into());
-                }
-            }
-
-            let metadata_ok = match &metadata {
-                RepoMetadataInput::Present(raw) => match RepoMetadata::parse(raw) {
-                    Ok(meta) => {
-                        let mut ok = true;
-                        if meta.name != module {
-                            ok = false;
-                            failures.push(format!(
-                                "metadata.json names '{}', expected '{}'",
-                                clean(&meta.name),
-                                clean(&module)
-                            ));
-                        }
-                        match meta.lns_author_claim() {
-                            Ok(Some(c)) if c == *name => {}
-                            Ok(Some(other)) => {
-                                ok = false;
-                                failures.push(format!(
-                                    "metadata.json claims lns:{other}, expected lns:{name}"
-                                ));
-                            }
-                            Ok(None) => {
-                                ok = false;
-                                failures.push(format!(
-                                    "metadata.json does not declare \"author\": \"lns:{name}\""
-                                ));
-                            }
-                            Err(e) => {
-                                ok = false;
-                                failures.push(format!("invalid metadata.json author: {e}"));
-                            }
-                        }
-                        ok
-                    }
-                    Err(e) => {
-                        failures.push(format!("metadata.json malformed: {e}"));
-                        false
-                    }
-                },
-                RepoMetadataInput::Missing => {
-                    failures.push("metadata.json missing".into());
-                    false
-                }
-                RepoMetadataInput::Unavailable(why) => {
-                    failures.push(format!("metadata.json unavailable: {}", clean(why)));
-                    false
-                }
-            };
-
-            let mut destination = match input.get("to") {
+            let to = match input.get("to") {
                 None | Some(Value::Null) => None,
                 Some(v) => Some(writes::account(v, "to")?),
             };
@@ -1064,117 +1040,47 @@ pub fn run_claim_check_with(
                 None | Some(Value::Null) => None,
                 Some(v) => Some(writes::account(v, "directory_account")?),
             };
-
-            let claim_proof_ok = match opt_str_field(input, "claim_text")? {
-                None => None,
-                Some(ct) => match parse_claim_proof_text(&ct) {
-                    Ok((pname, pdest)) => {
-                        let mut ok = true;
-                        if pname != *name {
-                            ok = false;
-                            failures.push(format!("claim proof names lns:{pname}, expected lns:{name}"));
-                        }
-                        if let Some(given) = destination {
-                            if given != pdest {
-                                ok = false;
-                                failures.push("claim proof destination does not match `to`".into());
-                            }
-                        } else {
-                            destination = Some(pdest);
-                        }
-                        Some(ok)
-                    }
-                    Err(e) => {
-                        failures.push(e);
-                        Some(false)
-                    }
-                },
+            let claim_file = match opt_str_field(input, "claim_text")? {
+                Some(ct) => ClaimFileInput::Given(ct),
+                None => fetched
+                    .claim_file
+                    .clone()
+                    .unwrap_or_else(|| ClaimFileInput::Unavailable("not read from the repository".into())),
             };
-
-            let release_ok = match &release {
-                ReleaseCheckInput::NoRelease => true,
-                ReleaseCheckInput::Unavailable(why) => {
-                    failures.push(format!("release unavailable: {}", clean(why)));
-                    false
-                }
-                ReleaseCheckInput::Files(files) => {
-                    let mut ok = true;
-                    let mut saw_target = false;
-                    for f in files {
-                        if !same_repo_origin(&trust.repo, &f.download_url) {
-                            ok = false;
-                            failures.push(format!("{}: download URL origin mismatch", clean(&f.file)));
-                        }
-                        if f.module == module {
-                            saw_target = true;
-                        }
-                        if let ReleaseFileEvidence::Full {
-                            computed_root,
-                            manifest_root,
-                            manifest_name,
-                            manifest_author,
-                            ..
-                        } = &f.evidence
-                        {
-                            if computed_root != manifest_root {
-                                ok = false;
-                                failures.push(format!("{}: Merkle root mismatch", clean(&f.file)));
-                            }
-                            if manifest_name != &f.module {
-                                ok = false;
-                                failures.push(format!("{}: manifest module mismatch", clean(&f.file)));
-                            }
-                            if parse_lns_author_claim(manifest_author).ok().flatten().as_deref()
-                                != Some(name.as_str())
-                            {
-                                ok = false;
-                                failures.push(format!(
-                                    "{}: manifest author does not claim lns:{name}",
-                                    clean(&f.file)
-                                ));
-                            }
-                        }
-                    }
-                    if !saw_target {
-                        ok = false;
-                        failures.push(format!("release missing package for '{}'", clean(&module)));
-                    }
-                    ok
-                }
-            };
-
-            let claim_ready = trust_ok && metadata_ok && release_ok && claim_proof_ok.unwrap_or(true);
-            let dest_s = destination
-                .map(|d| d.to_base58())
-                .unwrap_or_else(|| "<DeveloperAccountId>".into());
-            let dir_flag = directory_account
-                .map(|d| format!(" --from {}", d.to_base58()))
-                .unwrap_or_default();
-            let transfer_steps = if claim_ready {
-                vec![
-                    format!("names transfer {name} --to {dest_s}{dir_flag}"),
-                    format!("names delete-text {name} {TRUST_KEY}"),
-                    format!("lezreg update --entry {} --tag delisted --yes", trust.entry.to_base58()),
-                ]
-            } else {
-                Vec::new()
-            };
-
+            let metadata_fetched = opt_str_field(input, "metadata_json")?.is_none() && fetched.metadata.is_some();
+            let release_fetched = !explicit_release && fetched.release.is_some();
+            let trust_entry = if profile_given { None } else { fetched.trust_entry.as_ref() };
+            let c = check_trust_claim(&TrustClaimInput {
+                module: &module,
+                lns_name: name,
+                trust,
+                trust_entry,
+                repo_url: repo_url.as_deref(),
+                metadata: &metadata,
+                metadata_fetched,
+                release: &release,
+                release_fetched,
+                claim_file: &claim_file,
+                to,
+                directory_account,
+            });
             Some(json!({
                 "lns_name": name,
                 "holder": clean(&trust.holder),
                 "repo": trust.repo,
                 "entry": trust.entry.to_base58(),
-                "destination": destination.map(|d| d.to_base58()),
-                "claim_ready": claim_ready,
+                "destination": c.destination.map(|d| d.to_base58()),
+                "claim_ready": c.ready,
+                "evidence_fetched": c.evidence_fetched,
                 "checks": {
-                    "trust_record": trust_ok,
-                    "metadata": metadata_ok,
-                    "claim_proof": claim_proof_ok,
-                    "release": release_ok,
+                    "trust_record": c.trust_record_ok,
+                    "entry": c.entry_ok,
+                    "metadata": c.metadata_ok,
+                    "claim_proof": c.claim_file_ok,
+                    "release": c.release_ok,
                 },
-                "failure_reasons": failures,
-                "transfer_steps": transfer_steps,
+                "failure_reasons": c.failure_reasons.iter().map(|r| clean(r)).collect::<Vec<_>>(),
+                "transfer_steps": c.transfer_steps,
             }))
         }
         _ => None,
@@ -1356,6 +1262,6 @@ pub fn run_stub_generation(
         "sha256": hex::encode(digest),
         "html": html,
         "written_to": written_to,
-        "publish_command": format!("lns publish {lns_name} {publish_dir}"),
+        "publish_command": format!("lns publish {lns_name} {}", lezreg_sdk::app_descriptor::shell_quote(&publish_dir)),
     }))
 }

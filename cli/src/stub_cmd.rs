@@ -40,7 +40,8 @@ pub struct StubArgs {
     /// LNS name override (`lns://<name>`).
     #[arg(long)]
     pub name: Option<String>,
-    /// Badge status: `listed`, `held-in-trust`, or `verified`.
+    /// Badge status: `listed`, `held-in-trust`, or `verified` (only after the three checks pass
+    /// for exactly this entry, run now against the chain and GitHub).
     #[arg(long)]
     pub status: Option<String>,
     /// Date stamp (`YYYY-MM-DD`, defaults to descriptor `listed` or today UTC).
@@ -89,17 +90,32 @@ fn status_label(status: StubStatus) -> &'static str {
     }
 }
 
-/// Generates and writes the stub site folder (`<out_dir>/index.html`) ready for `lns publish`.
+/// Generates and writes the stub site folder (`<out_dir>/index.html`) ready for `lns publish`,
+/// offline (`--status verified` is refused: it needs the live checks of `run`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn write_stub_folder(
     args: &StubArgs,
     registry_id: Option<AccountId>,
     registry: Option<&Registry<HttpRpc>>,
 ) -> Result<StubWritten> {
+    write_stub_folder_checked(args, registry_id, registry, |_, _, _| {
+        bail!("--status verified runs the three checks: it needs --rpc and an LNS program (lezreg network set … --lns)")
+    })
+}
+
+/// [`write_stub_folder`], where `verify(entry address, entry, descriptor)` runs the three checks
+/// for `--status verified`; the stub says verified only if they pass for exactly that entry.
+pub fn write_stub_folder_checked(
+    args: &StubArgs,
+    registry_id: Option<AccountId>,
+    registry: Option<&Registry<HttpRpc>>,
+    mut verify: impl FnMut(&AccountId, &lezreg_types::Entry, &AppDescriptor) -> Result<lezreg_sdk::VerificationResult>,
+) -> Result<StubWritten> {
     if !is_entry_module_name(&args.module) {
         bail!("invalid module name \"{}\"", shown(&args.module));
     }
 
-    let (descriptor, chain_entry_addr) = if let Some(desc_path) = &args.descriptor {
+    let (descriptor, chain_entry_addr, chain_entry) = if let Some(desc_path) = &args.descriptor {
         let bytes = std::fs::read(desc_path)
             .with_context(|| format!("cannot read {}", desc_path.display()))?;
         let d = AppDescriptor::parse(&bytes)
@@ -112,22 +128,39 @@ pub fn write_stub_folder(
                 shown(&args.module)
             );
         }
-        (d, None)
+        (d, None, None)
     } else {
         let reg = registry.ok_or_else(|| {
             anyhow!("no registry configured: pass --descriptor <file.json>, or --rpc and --registry")
         })?;
-        let items = reg.by_name(&args.module, 50)?;
-        let item = items
-            .into_iter()
-            .find(|i| i.entry.is_some())
-            .ok_or_else(|| anyhow!("no registry entry found for module \"{}\"", shown(&args.module)))?;
-        let entry = item.entry.expect("checked");
+        // The entry: the one named by --entry, else the only one using this module (anyone can
+        // register another entry with the same module name).
+        let (address, entry) = if let Some(e) = &args.entry {
+            let bare = e.trim().strip_prefix("Public/").unwrap_or(e.trim());
+            let a = AccountId::from_base58(bare).ok_or_else(|| anyhow!("--entry '{e}' is not an account id"))?;
+            let en = reg.entry(&a)?.ok_or_else(|| anyhow!("{a} holds no registry entry"))?;
+            if en.name != args.module {
+                bail!("the entry {a} is for module \"{}\", not \"{}\"", shown(&en.name), shown(&args.module));
+            }
+            (a, en)
+        } else {
+            let mut items: Vec<_> = reg.by_name(&args.module, 50)?.into_iter().filter(|i| i.entry.is_some()).collect();
+            match items.len() {
+                0 => bail!("no registry entry found for module \"{}\"", shown(&args.module)),
+                1 => {
+                    let i = items.remove(0);
+                    (i.address, i.entry.expect("checked"))
+                }
+                n => bail!("{n} entries use module \"{}\": pass --entry <address> for the one to write a stub for", shown(&args.module)),
+            }
+        };
         let cfg = args.storage.show_fetch_config();
         let fetched = idl::fetch_idl(&entry.idl, &cfg);
         let desc = fetched
             .idl()
             .and_then(|v| AppDescriptor::extract_from_idl(v).ok().flatten())
+            // A descriptor speaks for its entry's own module only (H3).
+            .filter(|d| d.module == entry.name)
             .unwrap_or_else(|| AppDescriptor {
                 module: entry.name.clone(),
                 title: lezreg_sdk::app_autofill::prettify_title(&entry.name),
@@ -155,14 +188,14 @@ pub fn write_stub_folder(
                             .then_some(entry.source.repo.clone()),
                     }),
             });
-        (desc, Some(item.address))
+        (desc, Some(address), Some(entry))
     };
 
-    let entry_address = if let Some(e) = &args.entry {
+    let entry_address = if let Some(addr) = chain_entry_addr {
+        addr
+    } else if let Some(e) = &args.entry {
         let bare = e.trim().strip_prefix("Public/").unwrap_or(e.trim());
         AccountId::from_base58(bare).ok_or_else(|| anyhow!("--entry '{e}' is not an account id"))?
-    } else if let Some(addr) = chain_entry_addr {
-        addr
     } else {
         let reg = registry_id.unwrap_or(AccountId(DRY_RUN_PLACEHOLDER_REG));
         let pub_id = match &args.publisher {
@@ -192,6 +225,20 @@ pub fn write_stub_folder(
         }
         None => StubStatus::Listed,
     };
+    // "Verified" is a result, not a flag (M5): the checks run now, bound to this entry.
+    if status == StubStatus::Verified {
+        let Some(entry) = chain_entry.as_ref() else {
+            bail!("--status verified checks the entry on chain: run it without --descriptor");
+        };
+        let v = verify(&entry_address, entry, &descriptor)?;
+        if !v.is_verified_for(&entry_address, entry) {
+            bail!(
+                "--status verified refused: the three checks for {entry_address} say {} ({})",
+                v.verdict.status(),
+                shown(&v.reason)
+            );
+        }
+    }
 
     let date = args
         .date
@@ -220,7 +267,10 @@ pub fn write_stub_folder(
         .with_context(|| format!("cannot write {}", index_path.display()))?;
 
     let digest = sha256(html.as_bytes());
-    let publish_command = format!("lns publish {lns_name} {}", out_dir.display());
+    let publish_command = format!(
+        "lns publish {lns_name} {}",
+        lezreg_sdk::app_descriptor::shell_quote(&out_dir.display().to_string())
+    );
 
     Ok(StubWritten {
         module: args.module.clone(),
@@ -241,8 +291,26 @@ pub fn run(
     args: StubArgs,
     registry_id: Option<AccountId>,
     registry: Option<Registry<HttpRpc>>,
+    rpc: Option<String>,
+    lns_id: Option<&str>,
 ) -> Result<()> {
-    let written = write_stub_folder(&args, registry_id, registry.as_ref())?;
+    let written = write_stub_folder_checked(&args, registry_id, registry.as_ref(), |addr, entry, desc| {
+        let claim = crate::claim_cmd::ClaimArgs {
+            module: entry.name.clone(),
+            name: desc.lns_name.clone().or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label).ok().flatten()),
+            repo: desc.repo.clone().or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone())),
+            to: None,
+            directory_account: None,
+            profile_file: None,
+            metadata_file: None,
+            release_file: None,
+            lgx_files: Vec::new(),
+            download_url: None,
+            claim_file: None,
+        };
+        let bound = Some((lezreg_sdk::VerifyBinding::of_entry(*addr, entry), Some(desc.clone())));
+        Ok(crate::claim_cmd::evaluate_claim_bound(&claim, rpc.as_deref(), registry.as_ref(), lns_id, bound)?.verification)
+    })?;
     out.text(&format!(
         "wrote stub site for {} (lns://{}) -> {}",
         written.module,
@@ -392,6 +460,39 @@ mod tests {
             },
         };
         assert!(write_stub_folder(&args, None, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m5_status_verified_is_a_check_not_a_flag() {
+        let dir = std::env::temp_dir().join(format!("lezreg-stub-m5-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut desc = sample_descriptor();
+        desc.trust = None;
+        let desc_path = dir.join("bosphorus.app.json");
+        std::fs::write(&desc_path, desc.to_canonical_bytes().unwrap()).unwrap();
+        let args = StubArgs {
+            module: "bosphorus_ui".into(),
+            out: Some(dir.join("site")),
+            descriptor: Some(desc_path),
+            entry: None,
+            publisher: Some(AccountId([0x34; 32]).to_base58()),
+            name: None,
+            status: Some("verified".into()),
+            date: None,
+            trust_holder: None,
+            storage: StorageOpts {
+                storage_api: lezreg_sdk::storage::DEFAULT_API.into(),
+                pin_peers: Vec::new(),
+                dirs: Vec::new(),
+                tries: 1,
+            },
+        };
+        // From a descriptor file there is no entry to check: refused, nothing written.
+        let err = write_stub_folder(&args, Some(AccountId([0x12; 32])), None).unwrap_err();
+        assert!(err.to_string().contains("verified"), "{err}");
+        assert!(!dir.join("site").join("index.html").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

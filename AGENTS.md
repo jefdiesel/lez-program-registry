@@ -85,9 +85,17 @@ of program (`docs/CYCLES.md`).
   list is README §Tests.
 - The Basecamp module (`module/`, `program_registry` 0.4.0) and its app (`registry_browser`
   0.2.1, needs module >= 0.4.0): `check_app` fetches an app's `metadata.json` and release
-  digests from GitHub (only `raw.githubusercontent.com` and `api.github.com`) for the three
-  checks; `confirm_add` uploads the descriptor and stub through Basecamp's `storage_module`
-  before signing. Module tests: `cd module/rust-lib && cargo test` (needs
+  digests from GitHub (only `raw.githubusercontent.com` and `api.github.com`, no redirects, no
+  proxy; the reader is `lezreg_sdk::github`, shared with `lezreg`) for the three checks;
+  `confirm_add` uploads the descriptor and stub through Basecamp's `storage_module` before
+  signing. Give `check_app` the `entry` address: its verdict is bound to that entry, module and
+  descriptor hash, and a verdict never shows on another entry.
+- App listing rules (SDK `unified.rs` / `app_registry.js`): no entry hides or replaces another;
+  the only merge is a program's Deployer entry carrying the third-party entries for that same
+  program. A forwarded LNS name is never verified. A held-in-trust name goes only to the account
+  in the repository's own `.well-known/lns-claim.txt`, read by the tool (`check_trust_claim`).
+- `lezreg add` from a GitHub URL: the dry run prints `plan sha256`; sending needs
+  `--yes --plan-sha256 <hash>` (the person passes it, never an agent on its own). Module tests: `cd module/rust-lib && cargo test` (needs
   `module/logos-rust-sdk-src`, see `module.yml`); no test touches the network.
 - Offline IDL tools, no chain needed: `lezreg idl encode|decode --idl F`, `lezreg call --idl F
   --message M --args JSON --plan` (sends nothing), `lezreg image-id <elf|bin> --compare <hex>`.

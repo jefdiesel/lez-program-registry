@@ -333,6 +333,14 @@ fn caller_name(caller: &logos_rust_sdk::LogosCaller) -> String {
     }
 }
 
+/// Inputs naming local files (`lgx_paths`) are for the Program Registry app and the host only.
+fn local_paths_allowed(input: &Value) -> Result<(), writes::Failure> {
+    if input.get("lgx_paths").is_some_and(|v| !v.is_null()) && !trusted(&calling()) {
+        return Err(writes::Failure::new("not_allowed", "only the Program Registry app may read local .lgx files"));
+    }
+    Ok(())
+}
+
 fn only_trusted() -> Result<(), writes::Failure> {
     let caller = calling();
     if trusted(&caller) {
@@ -471,15 +479,20 @@ const APP_CHECK_FAIL_TTL_MS: u64 = 30 * 1000;
 /// GitHub API allows an anonymous machine 60 reads an hour.
 const APP_CHECKS_PER_MINUTE: u32 = 4;
 const APP_CHECKS_PER_MINUTE_TRUSTED: u32 = 20;
+/// Most LNS names one `list_unified` call reads, and most descriptors it fetches from Storage:
+/// one call can't hold the module (and every wallet's `program_label`) for minutes.
+const LIST_LNS_LOOKUPS: usize = 25;
+const LIST_DESCRIPTOR_FETCHES: usize = 50;
 /// Fresh checks each caller started, by caller identity: (window start, count).
 static APP_CHECKS: std::sync::Mutex<std::collections::BTreeMap<String, (u64, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// How a `check_app` result is found again, also by `list_unified`: per caller (an app's own
 /// inputs, such as a release file mapping, never shape what another app is shown), then the
 /// module, the LNS name it claims and its repository (normalized).
-fn app_check_key(caller: &str, module: &str, lns_name: Option<&str>, repo: Option<&str>) -> String {
+fn app_check_key(caller: &str, module: &str, lns_name: Option<&str>, repo: Option<&str>, entry: Option<&AccountId>) -> String {
     let repo = repo.and_then(lezreg_sdk::app_verify::normalize_repo_url).unwrap_or_default();
-    format!("{caller}\n{}\n{}\n{repo}", module.trim(), lns_name.unwrap_or("").trim().to_ascii_lowercase())
+    let entry = entry.map(AccountId::to_base58).unwrap_or_default();
+    format!("{caller}\n{}\n{}\n{repo}\n{entry}", module.trim(), lns_name.unwrap_or("").trim().to_ascii_lowercase())
 }
 
 fn metadata_label(m: &lezreg_sdk::RepoMetadataInput) -> String {
@@ -496,6 +509,8 @@ fn metadata_label(m: &lezreg_sdk::RepoMetadataInput) -> String {
 fn check_app_core(
     input: &Value,
     mut resolver: impl FnMut(&str) -> Result<Option<lezreg_sdk::lns::Profile>, String>,
+    mut entry_reader: impl FnMut(&AccountId) -> Result<Option<lezreg_sdk::types::Entry>, String>,
+    bound: Option<(lezreg_sdk::VerifyBinding, Option<lezreg_sdk::AppDescriptor>)>,
     http: &dyn github::Http,
 ) -> Result<(Value, lezreg_sdk::VerificationResult, bool), writes::Failure> {
     use lezreg_sdk::{LegOutcome, RepoMetadataInput};
@@ -511,23 +526,34 @@ fn check_app_core(
     };
     let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
     let module = text("module").unwrap_or_default();
-    let repo = text("repo");
-    let gh = repo.as_deref().and_then(github::github_repo);
+    let mut repo = text("repo");
     let explicit_meta = input.get("metadata_json").is_some_and(|v| !v.is_null());
     let explicit_release = input.get("release").is_some_and(|v| !v.is_null())
         || input.get("lgx_paths").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let (binding, descriptor) = match bound {
+        Some((b, d)) => (Some(b), d),
+        None => (None, None),
+    };
     let mut fetched = app_ops::Fetched {
         metadata: Some(RepoMetadataInput::Unavailable(NOT_YET.into())),
         release: Some(github::ReleaseEvidence::Unavailable(NOT_YET.into())),
+        binding,
+        descriptor,
+        ..app_ops::Fetched::default()
     };
+    let mut complete = true;
+    let (mut out, mut v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+    let held = |out: &Value| out["held_in_trust"] == true;
+    // A name held in trust is checked against the repository its trust record names.
+    if repo.is_none() && held(&out) {
+        repo = out["repo"].as_str().map(str::to_owned);
+    }
+    let gh = repo.as_deref().and_then(github::github_repo);
     let mut info = json!({
         "repo": gh.as_ref().map(|(o, r)| format!("{o}/{r}")),
         "metadata": if explicit_meta { "given" } else { "not fetched" },
         "release": if explicit_release { "given" } else { "not fetched" },
     });
-    let mut complete = true;
-    let (mut out, mut v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
-    let held = |out: &Value| out["held_in_trust"] == true;
 
     let Some((owner, name)) = gh else {
         let why = if repo.is_none() {
@@ -572,6 +598,23 @@ fn check_app_core(
             info["release"] = json!(ev.label());
             info["releases_url"] = json!(github::releases_url(&owner, &name));
             fetched.release = Some(ev);
+            (out, v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+        }
+        // A held-in-trust claim: the repository's own claim file (the only recipient proof)
+        // and the entry the trust record names, from the chain.
+        if held(&out) {
+            let c = github::fetch_claim_file(http, &owner, &name);
+            complete &= !matches!(c, lezreg_sdk::ClaimFileInput::Unavailable(_));
+            info["claim_file"] = json!(match &c {
+                lezreg_sdk::ClaimFileInput::Fetched(_) => "present".to_owned(),
+                lezreg_sdk::ClaimFileInput::Missing => "missing".to_owned(),
+                lezreg_sdk::ClaimFileInput::Unavailable(w) => format!("unavailable: {}", clean(w)),
+                lezreg_sdk::ClaimFileInput::Given(_) => "given".to_owned(),
+            });
+            fetched.claim_file = Some(c);
+            if let Some(entry) = out["trust_claim"]["entry"].as_str().and_then(AccountId::from_base58) {
+                fetched.trust_entry = entry_reader(&entry).map_err(|e| writes::Failure::new("transport", e))?;
+            }
             (out, v) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
         }
     }
@@ -664,7 +707,12 @@ fn locally_verified(program: &str, image: &[u8; 32]) -> bool {
 /// A sequencer URL the module will talk to: `https://`, or `http://` only to this machine.
 fn usable_sequencer(url: &str) -> bool {
     if url.starts_with("https://") {
-        return url.len() > 8;
+        // A plain host (and port, path) with no credentials, spaces or controls (L2); a public
+        // host by the SDK's rules, or this machine.
+        let rest = &url["https://".len()..];
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let bare = host.split(':').next().unwrap_or("");
+        return lezreg_sdk::app_descriptor::is_safe_https_url(url) || (matches!(bare, "localhost" | "127.0.0.1") && !host.contains('@') && url.bytes().all(|b| b.is_ascii_graphic()));
     }
     let Some(rest) = url.strip_prefix("http://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -1086,13 +1134,20 @@ impl ProgramRegistry {
             "is_pure_app": parts.is_pure_app,
             "entry": parts.built.entry.to_base58(),
             "program": parts.draft.entry.program.to_base58(),
-            "descriptor": parts.draft.descriptor.to_json_value(),
-            "descriptor_ref": {
-                "cid": lezreg_sdk::cid::to_string(&parts.draft.entry.idl.cid),
-                "sha256": hex::encode(parts.draft.entry.idl.sha256),
-                "size": parts.draft.entry.idl.size,
-                "filename": parts.draft.prepared.filename,
+            // What is written: the descriptor only when it is the entry's idl; with a program's
+            // own IDL the plan shows that IDL's reference, as signed (H6).
+            "descriptor": if parts.descriptor_is_idl { parts.draft.descriptor.to_json_value() } else { Value::Null },
+            "descriptor_ref": if parts.descriptor_is_idl {
+                json!({
+                    "cid": lezreg_sdk::cid::to_string(&parts.draft.entry.idl.cid),
+                    "sha256": hex::encode(parts.draft.entry.idl.sha256),
+                    "size": parts.draft.entry.idl.size,
+                    "filename": parts.draft.prepared.filename,
+                })
+            } else {
+                parts.signed["idl"].clone()
             },
+            "signed": parts.signed,
             "suggested_lns_name": parts.draft.suggested_lns_name,
             "metadata_author_snippet": parts.draft.metadata_author_snippet,
             "trust_record": trust_json,
@@ -1166,7 +1221,7 @@ fn contents_from_path(text: &str) -> Result<Contents, String> {
     if path.is_dir() {
         Contents::from_installed(&path).map_err(|e| e.to_string())
     } else {
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes = app_ops::read_package_file(&path)?;
         Contents::from_lgx(&bytes).map_err(|e| e.to_string())
     }
 }
@@ -1277,6 +1332,9 @@ impl ProgramRegistryModule for ProgramRegistry {
 
     fn verify_package(&mut self, package_path: String) -> String {
         reply((|| {
+            // Reading a path the caller names is for the Program Registry app and the host only:
+            // another app could probe or exhaust the files of the machine (H5).
+            only_trusted().map_err(|f| f.message)?;
             let contents = contents_from_path(&package_path)?;
             self.check(&contents)
         })())
@@ -1398,6 +1456,11 @@ impl ProgramRegistryModule for ProgramRegistry {
                 }
                 (q.change.clone(), q.by.clone(), q.upload.take())
             };
+            // The module may have been switched to another network since the app asked (L1).
+            let reg = self.write_registry()?;
+            if change["registry"].as_str() != Some(reg.to_base58().as_str()) || change["sequencer"].as_str() != Some(self.sequencer.as_str()) {
+                return Err(writes::Failure::new("wrong_network", "this request was prepared for another registry or sequencer than the module is set to now: the app must prepare it again"));
+            }
             let (change, uploaded) = match upload {
                 None => (change, Value::Null),
                 Some(up) => match self.upload_and_patch(&change, &up) {
@@ -1476,15 +1539,15 @@ impl ProgramRegistryModule for ProgramRegistry {
                 ..FetchConfig::default()
             };
             let now = now_ms();
-            let lns_prog = self.lns;
-            let seq = self.sequencer.clone();
             let checks = self.app_checks.clone();
             let me = calling().identity();
-            let mut lns_reader = if check_lns {
-                lns_prog.map(|l| Names::new(HttpRpc::new(&seq), l))
-            } else {
-                None
-            };
+            // One call does a bounded amount of work on the module's one thread: at most
+            // LIST_LNS_LOOKUPS name reads (through the module's own Names, whose Argon2 cache
+            // outlives the call) and LIST_DESCRIPTOR_FETCHES Storage reads; descriptors found
+            // missing a minute ago are not fetched again (IDL_MISSES).
+            let mut lns_left = LIST_LNS_LOOKUPS;
+            let mut fetches_left = LIST_DESCRIPTOR_FETCHES;
+            let mut names = if check_lns { self.names().ok() } else { None };
             app_ops::assemble_unified_list(
                 &reader,
                 after.as_ref(),
@@ -1493,15 +1556,26 @@ impl ProgramRegistryModule for ProgramRegistry {
                 filter_name,
                 &resolve_opts,
                 |entry| {
-                    if !fetch_descriptors {
+                    if !fetch_descriptors || fetches_left == 0 {
                         return None;
                     }
+                    let key = hex::encode(entry.idl.sha256);
+                    if IDL_MISSES.lock().ok().and_then(|m| m.get(&key).map(|(_, at)| now.saturating_sub(*at) < IDL_RETRY_MS)) == Some(true) {
+                        return None;
+                    }
+                    fetches_left -= 1;
                     let fetched = idl::fetch_idl(&entry.idl, &cfg);
+                    if matches!(fetched, IdlStatus::Unavailable(_)) {
+                        if let Ok(mut m) = IDL_MISSES.lock() {
+                            m.retain(|_, (_, at)| now.saturating_sub(*at) < IDL_RETRY_MS);
+                            m.insert(key, (js::idl_status(&fetched), now));
+                        }
+                    }
                     fetched
                         .idl()
                         .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
                 },
-                |entry, desc| {
+                |address, entry, desc| {
                     let is_app = lezreg_sdk::is_app_id(&entry.program, &entry.name)
                         || desc.is_some()
                         || entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_APP);
@@ -1514,53 +1588,30 @@ impl ProgramRegistryModule for ProgramRegistry {
                     let repo = desc
                         .and_then(|d| d.repo.clone())
                         .or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone()));
-                    // A check_app result for this app, while it is kept.
-                    if let Some((_, v, at, ttl)) = checks.get(&app_check_key(&me, &entry.name, claimed_name.as_deref(), repo.as_deref())) {
+                    // A check_app result for exactly this entry, while it is kept (its verdict
+                    // is bound to the entry, so another entry's never shows here).
+                    if let Some((_, v, at, ttl)) = checks.get(&app_check_key(&me, &entry.name, claimed_name.as_deref(), repo.as_deref(), Some(address))) {
                         if now.saturating_sub(*at) < *ttl {
                             return Some(v.clone());
                         }
                     }
-                    let lns_state = if let Some(ref mut names) = lns_reader {
-                        match claimed_name.as_deref() {
-                            Some(n) => {
-                                let p = names.profile(n, now).ok().flatten();
-                                let fp = match p.as_ref().map(|pr| apps::forward_of(&pr.name, pr)) {
-                                    Some(apps::Forward::To(t)) => names.profile(&t, now).ok().flatten(),
-                                    _ => None,
-                                };
-                                lezreg_sdk::LnsAppState::from_profiles(Some(n), &entry.name, p.as_ref(), fp.as_ref())
+                    // Without reading the name there is no verdict: an entry's own tags or
+                    // descriptor never make it "held in trust" (or anything else) here.
+                    let names = names.as_deref_mut()?;
+                    let lns_state = match claimed_name.as_deref() {
+                        Some(n) => {
+                            if lns_left == 0 {
+                                return None;
                             }
-                            None => lezreg_sdk::LnsAppState::NoName,
+                            lns_left -= 1;
+                            let p = names.profile(n, now).ok().flatten();
+                            let fp = match p.as_ref().map(|pr| apps::forward_of(&pr.name, pr)) {
+                                Some(apps::Forward::To(t)) => names.profile(&t, now).ok().flatten(),
+                                _ => None,
+                            };
+                            lezreg_sdk::LnsAppState::from_profiles(Some(n), &entry.name, p.as_ref(), fp.as_ref())
                         }
-                    } else if let Some(n) = claimed_name.as_deref() {
-                        let in_trust = entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_IN_TRUST)
-                            || desc.and_then(|d| d.trust.as_ref()).map_or(false, |t| t.in_trust);
-                        if in_trust {
-                            if let Some(ref r) = repo {
-                                lezreg_sdk::LnsAppState::HeldInTrust {
-                                    name: n.to_owned(),
-                                    trust: lezreg_sdk::TrustRecord {
-                                        module: entry.name.clone(),
-                                        repo: r.clone(),
-                                        entry: lezreg_sdk::types::pda::addr::third_party_entry(
-                                            reader.registry(),
-                                            &entry.program,
-                                            &entry.registrant,
-                                        ),
-                                        holder: desc
-                                            .and_then(|d| d.trust.as_ref())
-                                            .and_then(|t| t.holder.clone())
-                                            .unwrap_or_else(|| "Directory Trust Account".into()),
-                                    },
-                                }
-                            } else {
-                                lezreg_sdk::LnsAppState::NotPublished { name: n.to_owned() }
-                            }
-                        } else {
-                            lezreg_sdk::LnsAppState::NotPublished { name: n.to_owned() }
-                        }
-                    } else {
-                        lezreg_sdk::LnsAppState::NoName
+                        None => lezreg_sdk::LnsAppState::NoName,
                     };
                     Some(lezreg_sdk::verify_app_entry(&lezreg_sdk::VerifyAppInput {
                         module: entry.name.clone(),
@@ -1571,6 +1622,8 @@ impl ProgramRegistryModule for ProgramRegistry {
                         metadata: lezreg_sdk::RepoMetadataInput::Unavailable("not checked yet: open the entry to check its repository and release files".into()),
                         release: lezreg_sdk::ReleaseCheckInput::NoRelease,
                         sibling_records: std::collections::BTreeMap::new(),
+                        binding: Some(lezreg_sdk::VerifyBinding::of_entry(*address, entry)),
+                        descriptor: desc.cloned(),
                     }))
                 },
             )
@@ -1580,6 +1633,7 @@ impl ProgramRegistryModule for ProgramRegistry {
     fn plan_add(&mut self, input_json: String) -> String {
         reply_coded((|| {
             let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            local_paths_allowed(&input)?;
             let reg = self.write_registry()?;
             let reader = Registry::new(HttpRpc::new(&self.sequencer), reg);
             self.check_registry_code(&reader, &reg)?;
@@ -1630,6 +1684,7 @@ impl ProgramRegistryModule for ProgramRegistry {
     fn check_claim(&mut self, input_json: String) -> String {
         reply_coded((|| {
             let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            local_paths_allowed(&input)?;
             let now = now_ms();
             app_ops::run_claim_check(&input, |name| {
                 self.names()?.profile(name, now).map_err(|e| e.to_string())
@@ -1639,12 +1694,59 @@ impl ProgramRegistryModule for ProgramRegistry {
 
     fn check_app(&mut self, input_json: String) -> String {
         reply_coded((|| {
-            let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            let mut input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
             if !input.is_object() {
                 return Err(writes::Failure::input("check_app input must be a JSON object"));
             }
+            let caller = calling();
+            // Only the Program Registry app (or the host) may make the module read local files.
+            if !trusted(&caller) && input.get("lgx_paths").is_some_and(|v| !v.is_null()) {
+                return Err(writes::Failure::new("not_allowed", "only the Program Registry app may check local .lgx files"));
+            }
+            // With `entry`, the check is about that registry entry: its module, name and
+            // repository come from the chain and its descriptor from Storage, and the verdict
+            // is bound to it (entry, module, descriptor hash). Without, it binds to nothing and
+            // never marks a listed entry verified.
+            let mut bound = None;
+            let entry_addr = match input.get("entry").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                Some(s) => Some(AccountId::from_base58(s).ok_or_else(|| writes::Failure::input(format!("entry '{}' is not an account id", clean(s))))?),
+                None => None,
+            };
+            if let Some(addr) = entry_addr {
+                let e = self
+                    .reader()
+                    .map_err(|e| writes::Failure::new("no_registry", e))?
+                    .entry(&addr)
+                    .map_err(|e| writes::Failure::new("transport", e.to_string()))?
+                    .ok_or_else(|| writes::Failure::input(format!("{} holds no registry entry", addr.to_base58())))?;
+                let s = std::time::Duration::from_secs;
+                let cfg = FetchConfig {
+                    storage_api: Some(self.storage_api.clone()),
+                    backoff: Vec::new(),
+                    timeouts: lezreg_sdk::storage::Timeouts { manifest: s(2), stream: s(3), dial: s(1) },
+                    ..FetchConfig::default()
+                };
+                let desc = idl::fetch_idl(&e.idl, &cfg)
+                    .idl()
+                    .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
+                    .filter(|d| d.module == e.name);
+                let lns = desc
+                    .as_ref()
+                    .and_then(|d| d.lns_name.clone())
+                    .or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&e.author_label).ok().flatten());
+                let repo = desc
+                    .as_ref()
+                    .and_then(|d| d.repo.clone())
+                    .or_else(|| (!e.source.repo.is_empty()).then(|| e.source.repo.clone()));
+                if let Some(o) = input.as_object_mut() {
+                    o.insert("module".into(), json!(e.name));
+                    o.insert("lns_name".into(), json!(lns));
+                    o.insert("repo".into(), json!(repo));
+                }
+                bound = Some((lezreg_sdk::VerifyBinding::of_entry(addr, &e), desc));
+            }
             let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-            let key = app_check_key(&calling().identity(), text("module").unwrap_or_default(), text("lns_name"), text("repo"));
+            let key = app_check_key(&caller.identity(), text("module").unwrap_or_default(), text("lns_name"), text("repo"), entry_addr.as_ref());
             // Given evidence (a downloaded .lgx, a metadata.json) and a claim's own details (its
             // destination, proof text) are checked as given, never cached.
             let local = ["lgx_paths", "metadata_json", "release", "profile", "to", "directory_account", "claim_text"]
@@ -1661,7 +1763,6 @@ impl ProgramRegistryModule for ProgramRegistry {
                 }
             }
             {
-                let caller = calling();
                 let allowance = if trusted(&caller) { APP_CHECKS_PER_MINUTE_TRUSTED } else { APP_CHECKS_PER_MINUTE };
                 let mut f = APP_CHECKS.lock().map_err(|_| writes::Failure::new("error", "busy"))?;
                 let slot = f.entry(caller.identity()).or_insert((now, 0));
@@ -1673,8 +1774,18 @@ impl ProgramRegistryModule for ProgramRegistry {
                 }
                 slot.1 += 1;
             }
-            let http = github::Https::default();
-            let (mut out, verdict, complete) = check_app_core(&input, |name| self.names()?.profile(name, now).map_err(|e| e.to_string()), &http)?;
+            let http = github::Https::with_user_agent("lezreg-program-registry-module");
+            let reader = self.reader().ok();
+            let (mut out, verdict, complete) = check_app_core(
+                &input,
+                |name| self.names()?.profile(name, now).map_err(|e| e.to_string()),
+                |a| match &reader {
+                    Some(r) => r.entry(a).map_err(|e| e.to_string()),
+                    None => Ok(None),
+                },
+                bound,
+                &http,
+            )?;
             out["cached"] = json!(false);
             out["checked_at"] = json!(now);
             if !local {
@@ -1692,6 +1803,21 @@ impl ProgramRegistryModule for ProgramRegistry {
         reply_coded((|| {
             let input: Value = serde_json::from_str(&input_json).map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
             let allow_write = trusted(&calling());
+            // A stub says "Verified" only after this module's own check_app verified exactly
+            // that entry (M5): never because a caller asked for the word.
+            let wants_verified = input.get("status").and_then(Value::as_str).is_some_and(|s| s.trim().eq_ignore_ascii_case("verified"));
+            if wants_verified {
+                let entry = input.get("entry").and_then(Value::as_str).and_then(AccountId::from_base58).ok_or_else(|| {
+                    writes::Failure::input("status \"verified\" needs the `entry` that check_app verified")
+                })?;
+                let now = now_ms();
+                let ok = self.app_checks.values().any(|(_, v, at, ttl)| {
+                    now.saturating_sub(*at) < *ttl && v.verdict.is_verified() && v.binding.as_ref().is_some_and(|b| b.entry == entry)
+                });
+                if !ok {
+                    return Err(writes::Failure::new("not_verified", "status \"verified\" needs a passing check_app for this entry first (within the last few minutes)"));
+                }
+            }
             app_ops::run_stub_generation(&input, self.registry, allow_write)
         })())
     }
@@ -2238,10 +2364,11 @@ mod tests {
         );
 
         let reader = Registry::new(rpc, reg);
-        let make_verdict = |e: &Entry| -> Option<VerificationResult> {
+        let make_verdict = |a: &AccountId, e: &Entry| -> Option<VerificationResult> {
             if e.name != "bosphorus_ui" {
                 return None;
             }
+            let binding = Some(lezreg_sdk::VerifyBinding::of_entry(*a, e));
             if e.author == dev_acct {
                 Some(VerificationResult {
                     verdict: AppVerdict::Verified,
@@ -2255,6 +2382,7 @@ mod tests {
                     forwarded_from: None,
                     version: Some("0.2.0".into()),
                     unchecked_siblings: Vec::new(),
+                    binding,
                 })
             } else {
                 Some(VerificationResult {
@@ -2269,6 +2397,7 @@ mod tests {
                     forwarded_from: None,
                     version: None,
                     unchecked_siblings: Vec::new(),
+                    binding,
                 })
             }
         };
@@ -2281,26 +2410,27 @@ mod tests {
             "all",
             &ResolveOptions::default(),
             |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
-            |e, _| make_verdict(e),
+            |a, e, _| make_verdict(a, e),
         )
         .unwrap();
         let items = all["items"].as_array().unwrap();
-        // old_app is delisted (hidden); bosphorus_ui verified supersedes held-in-trust -> 2 cards total.
-        assert_eq!(items.len(), 2, "{all}");
-        assert_eq!(items[0]["module"], "bosphorus_ui");
-        assert_eq!(items[0]["is_pure_app"], true);
-        assert_eq!(items[0]["program_status"], "pure-app");
-        assert_eq!(items[0]["verdict"]["status"], "verified");
-        assert_eq!(items[0]["alternatives_count"], 1);
-        assert_eq!(items[1]["module"], "token");
-        assert_eq!(items[1]["has_program"], true);
-        assert_eq!(items[1]["program_status"], "fresh");
+        // old_app is delisted (hidden). C2: the verified bosphorus_ui entry does not hide the
+        // held-in-trust one: both are cards, each saying one other shares the module.
+        assert_eq!(items.len(), 3, "{all}");
+        let bos: Vec<&Value> = items.iter().filter(|i| i["module"] == "bosphorus_ui").collect();
+        assert_eq!(bos.len(), 2);
+        assert!(bos.iter().all(|i| i["is_pure_app"] == true && i["program_status"] == "pure-app"));
+        assert!(bos.iter().all(|i| i["alternatives_count"] == 0 && i["same_module_listings"] == 1));
+        assert_eq!(bos.iter().filter(|i| i["verdict"]["status"] == "verified").count(), 1);
+        let token = items.iter().find(|i| i["module"] == "token").unwrap();
+        assert_eq!(token["has_program"], true);
+        assert_eq!(token["program_status"], "fresh");
 
         // Filter pills: verified, has_program, installable, mine.
         let verified_only = app_ops::assemble_unified_list(
             &reader, None, 20, &UnifiedFilter::Verified, "verified", &ResolveOptions::default(),
             |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
-            |e, _| make_verdict(e),
+            |a, e, _| make_verdict(a, e),
         ).unwrap();
         assert_eq!(verified_only["items"].as_array().unwrap().len(), 1);
         assert_eq!(verified_only["items"][0]["module"], "bosphorus_ui");
@@ -2308,7 +2438,7 @@ mod tests {
         let has_prog = app_ops::assemble_unified_list(
             &reader, None, 20, &UnifiedFilter::HasProgram, "has_program", &ResolveOptions::default(),
             |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
-            |e, _| make_verdict(e),
+            |a, e, _| make_verdict(a, e),
         ).unwrap();
         assert_eq!(has_prog["items"].as_array().unwrap().len(), 1);
         assert_eq!(has_prog["items"][0]["module"], "token");
@@ -2316,7 +2446,7 @@ mod tests {
         let mine = app_ops::assemble_unified_list(
             &reader, None, 20, &UnifiedFilter::Mine(prog_author), "mine", &ResolveOptions::default(),
             |e| (e.name == "bosphorus_ui").then(|| bosph_desc.clone()),
-            |e, _| make_verdict(e),
+            |a, e, _| make_verdict(a, e),
         ).unwrap();
         assert_eq!(mine["items"].as_array().unwrap().len(), 1);
         assert_eq!(mine["items"][0]["module"], "token");
@@ -2521,9 +2651,81 @@ mod tests {
         assert_eq!(claimed["success"], true, "{claimed}");
         assert_eq!(claimed["value"]["status"], "held_in_trust");
         assert_eq!(claimed["value"]["held_in_trust"], true);
-        assert_eq!(claimed["value"]["trust_claim"]["claim_ready"], true);
-        let step0 = claimed["value"]["trust_claim"]["transfer_steps"][0].as_str().unwrap();
-        assert!(step0.contains(&dev_acct.to_base58()) && step0.contains(&dir_acct.to_base58()), "{step0}");
+        // C3: a profile, metadata and claim text handed in never make a transfer ready.
+        assert_eq!(claimed["value"]["trust_claim"]["claim_ready"], false, "{claimed}");
+        assert_eq!(claimed["value"]["trust_claim"]["evidence_fetched"], false);
+        assert!(claimed["value"]["trust_claim"]["transfer_steps"].as_array().unwrap().is_empty());
+    }
+
+    /// The held-in-trust bosphorus_ui listing as the chain holds it.
+    fn trust_listing(trust: &lezreg_sdk::TrustRecord) -> lezreg_sdk::types::Entry {
+        lezreg_sdk::types::Entry {
+            schema: 1,
+            kind: 1,
+            flags: 0,
+            program: lezreg_sdk::app_id("bosphorus_ui").unwrap(),
+            author: AccountId([0x77; 32]),
+            registrant: AccountId([0x77; 32]),
+            name: "bosphorus_ui".into(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: String::new(),
+            tags: vec!["app".into(), "in-trust".into()],
+            idl: lezreg_sdk::types::ContentRef { cid: Vec::new(), sha256: [0; 32], size: 1, peer_hint: None },
+            source: lezreg_sdk::types::SourceRef { repo: trust.repo.clone(), commit: vec![0; 20], docker_root: ".".into(), archive: None },
+            build: lezreg_sdk::no_program_build("bosphorus_ui", "metadata.json"),
+            image_id: [0; 32],
+            registered_at: 1,
+            updated_at: 1,
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn c3_check_app_readies_a_claim_only_for_the_repository_named_account() {
+        let (o, r) = ("merkle-groot", "bosphorus");
+        let dev = AccountId([0x99; 32]);
+        let attacker = AccountId([0x66; 32]);
+        let trust = lezreg_sdk::TrustRecord {
+            module: "bosphorus_ui".into(),
+            repo: format!("https://github.com/{o}/{r}"),
+            entry: AccountId([0x88; 32]),
+            holder: "Directory Trust Account".into(),
+        };
+        let listing = trust_listing(&trust);
+        let profile = lezreg_sdk::lns::Profile { name: "bosphorus".into(), texts: vec![(lezreg_sdk::app_verify::TRUST_KEY.into(), trust.to_value().unwrap())] };
+        let answers = |claim: Option<String>| {
+            let mut f = github::tests::Fixtures::default()
+                .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
+                .with(&github::releases_url(o, r), 200, &github::tests::releases_fixture(o, r, &"aa".repeat(32)));
+            if let Some(c) = claim {
+                f = f.with(&github::claim_file_url(o, r), 200, &c);
+            }
+            f
+        };
+        let input = json!({"module": "bosphorus_ui", "lns_name": "bosphorus"});
+        let run = |input: &Value, f: &github::tests::Fixtures, found: bool| {
+            let p = profile.clone();
+            let l = listing.clone();
+            let entry = trust.entry;
+            check_app_core(input, move |_| Ok(Some(p.clone())), move |a| Ok((found && *a == entry).then(|| l.clone())), None, f).unwrap().0
+        };
+        let claim = format!("transfer lns:bosphorus to {}\n", dev.to_base58());
+        let out = run(&input, &answers(Some(claim.clone())), true);
+        let tc = &out["trust_claim"];
+        assert_eq!(tc["claim_ready"], true, "{out}");
+        assert_eq!(tc["destination"], dev.to_base58());
+        assert!(tc["transfer_steps"][0].as_str().unwrap().contains(&dev.to_base58()));
+        assert_eq!(out["fetched"]["claim_file"], "present");
+        // The claimant's own `to` never becomes the recipient.
+        let mut asked = input.clone();
+        asked["to"] = json!(attacker.to_base58());
+        let out = run(&asked, &answers(Some(claim.clone())), true);
+        assert_eq!(out["trust_claim"]["claim_ready"], false);
+        assert!(out["trust_claim"]["transfer_steps"].as_array().unwrap().is_empty());
+        // No claim file on the repository, or the trust record's entry not on chain: refused.
+        assert_eq!(run(&input, &answers(None), true)["trust_claim"]["claim_ready"], false);
+        assert_eq!(run(&input, &answers(Some(claim)), false)["trust_claim"]["claim_ready"], false);
     }
 
     #[test]
@@ -2602,10 +2804,21 @@ mod tests {
             .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
             .with(&github::releases_url(o, r), 200, &github::tests::releases_fixture(o, r, &hex::encode(sha)));
         let resolver = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(Some(bosphorus_profile(sha))) };
-        let (out, v, complete) = check_app_core(&bos_input(), resolver, &f).unwrap();
+        let (out, v, complete) = check_app_core(&bos_input(), resolver, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["status"], "verified_digest", "{out}");
-        assert_eq!(out["is_verified"], true);
+        // C1: a check about no entry is not "verified" for any entry.
+        assert_eq!(out["is_verified"], false);
         assert!(v.verdict.is_verified() && complete);
+        // Bound to an entry, it is verified for that entry alone.
+        let addr = AccountId([0x31; 32]);
+        let binding = lezreg_sdk::VerifyBinding { entry: addr, module: "bosphorus_ui".into(), descriptor_sha256: [0x51; 32] };
+        let f3 = github::tests::Fixtures::default()
+            .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
+            .with(&github::releases_url(o, r), 200, &github::tests::releases_fixture(o, r, &hex::encode(sha)));
+        let (out, v, _) = check_app_core(&bos_input(), resolver, |_| Ok(None), Some((binding.clone(), None)), &f3).unwrap();
+        assert_eq!(out["is_verified"], true, "{out}");
+        assert_eq!(out["binding"]["entry"], addr.to_base58());
+        assert_eq!(v.binding, Some(binding));
         assert_eq!(out["leg2_metadata"]["status"], "passed");
         assert_eq!(out["leg3_release"]["status"], "passed");
         assert_eq!(out["fetched"]["repo"], "merkle-groot/bosphorus");
@@ -2616,7 +2829,7 @@ mod tests {
         let f2 = github::tests::Fixtures::default()
             .with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META)
             .with(&github::releases_url(o, r), 200, &github::tests::releases_fixture(o, r, &"99".repeat(32)));
-        let (out, _, _) = check_app_core(&bos_input(), resolver, &f2).unwrap();
+        let (out, _, _) = check_app_core(&bos_input(), resolver, |_| Ok(None), None, &f2).unwrap();
         assert_eq!(out["status"], "mismatch");
         assert_eq!(out["failed_check"], "file_hash_mismatch");
     }
@@ -2628,7 +2841,7 @@ mod tests {
         // Leg 1 fails (the name is not registered): GitHub is not asked at all.
         let f = github::tests::Fixtures::default();
         let none = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(None) };
-        let (out, _, _) = check_app_core(&bos_input(), none, &f).unwrap();
+        let (out, _, _) = check_app_core(&bos_input(), none, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["status"], "listed");
         assert_eq!(out["failed_check"], "lns_not_registered");
         assert!(f.asked.borrow().is_empty());
@@ -2636,25 +2849,25 @@ mod tests {
         // Leg 2 fails (metadata.json names no author): the releases are not read.
         let f = github::tests::Fixtures::default().with(&github::metadata_url(o, r, "metadata.json"), 200, r#"{"name":"bosphorus_ui"}"#);
         let some = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(Some(bosphorus_profile(sha))) };
-        let (out, _, complete) = check_app_core(&bos_input(), some, &f).unwrap();
+        let (out, _, complete) = check_app_core(&bos_input(), some, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["failed_check"], "metadata_author_missing");
         assert_eq!(f.asked.borrow().len(), 1);
         assert!(complete);
         // No metadata.json on the default branch (404): "missing", a fact about the repository.
         let f = github::tests::Fixtures::default();
-        let (out, _, _) = check_app_core(&bos_input(), some, &f).unwrap();
+        let (out, _, _) = check_app_core(&bos_input(), some, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["failed_check"], "metadata_missing");
         // GitHub rate-limiting the releases read: unchecked, never verified, kept only briefly.
         let mut f = github::tests::Fixtures::default().with(&github::metadata_url(o, r, "metadata.json"), 200, BOS_META);
         f.answers.insert(github::releases_url(o, r), Ok((403, Vec::new(), Some("0".into()))));
-        let (out, v, complete) = check_app_core(&bos_input(), some, &f).unwrap();
+        let (out, v, complete) = check_app_core(&bos_input(), some, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["status"], "unchecked");
         assert!(!v.verdict.is_verified() && !complete);
         // Not a GitHub repository: nothing is fetched, the verdict says why.
         let f = github::tests::Fixtures::default();
         let mut input = bos_input();
         input["repo"] = json!("https://gitlab.com/merkle-groot/bosphorus");
-        let (out, _, _) = check_app_core(&input, some, &f).unwrap();
+        let (out, _, _) = check_app_core(&input, some, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["status"], "unchecked");
         assert!(out["fetched"]["note"].as_str().unwrap().contains("only GitHub"));
         assert!(f.asked.borrow().is_empty());
@@ -2671,18 +2884,22 @@ mod tests {
             .with(&github::releases_url(o, r), 200, &releases);
         let mut input = bos_input();
         input.as_object_mut().unwrap().remove("version");
-        let (out, _, _) = check_app_core(&input, some, &f).unwrap();
+        let (out, _, _) = check_app_core(&input, some, |_| Ok(None), None, &f).unwrap();
         assert_eq!(out["status"], "verified_digest", "{out}");
     }
 
     #[test]
     fn check_app_keys_match_the_lists_and_bad_input_is_refused() {
         assert_eq!(
-            app_check_key("app", "bosphorus_ui", Some("Bosphorus"), Some("https://github.com/Merkle-Groot/bosphorus.git")),
-            app_check_key("app", "bosphorus_ui", Some("bosphorus"), Some("https://github.com/merkle-groot/bosphorus"))
+            app_check_key("app", "bosphorus_ui", Some("Bosphorus"), Some("https://github.com/Merkle-Groot/bosphorus.git"), None),
+            app_check_key("app", "bosphorus_ui", Some("bosphorus"), Some("https://github.com/merkle-groot/bosphorus"), None)
         );
-        // One app's checks are its own.
-        assert_ne!(app_check_key("evil_ui", "m", Some("n"), None), app_check_key("registry_browser", "m", Some("n"), None));
+        // One app's checks are its own, and one entry's are not another's (C1).
+        assert_ne!(app_check_key("evil_ui", "m", Some("n"), None, None), app_check_key("registry_browser", "m", Some("n"), None, None));
+        assert_ne!(
+            app_check_key("app", "m", Some("n"), None, Some(&AccountId([1; 32]))),
+            app_check_key("app", "m", Some("n"), None, Some(&AccountId([2; 32])))
+        );
         let mut m = fresh();
         assert_eq!(parsed(&m.check_app("not json".into()))["code"], "bad_input");
         assert_eq!(parsed(&m.check_app("[]".into()))["code"], "bad_input");

@@ -179,7 +179,7 @@ const appU = unified({ address: "E", module: "bosphorus_ui", lns_name: "bosphoru
   entry: { name: "bosphorus_ui", version: "0.2.0", source: { repo: "https://github.com/x/y" } },
   descriptor: { repo: "https://github.com/merkle-groot/bosphorus", release: { version: "0.2.0", files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }, { file: "bad" }] } } });
 check("checkInput takes the descriptor's repo, version and release files", checkInput(appU, ""),
-  { module: "bosphorus_ui", lns_name: "bosphorus", repo: "https://github.com/merkle-groot/bosphorus", version: "0.2.0", release_files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }] });
+  { module: "bosphorus_ui", entry: "E", lns_name: "bosphorus", repo: "https://github.com/merkle-groot/bosphorus", version: "0.2.0", release_files: [{ file: "bosphorus-0.2.0.lgx", module: "bosphorus" }] });
 check("checkInput with a downloaded .lgx", checkInput(appU, " /tmp/a.lgx ").lgx_paths, ["/tmp/a.lgx"]);
 check("checkInput: unreleased is no version", checkInput(unified({ module: "bubble", version: "unreleased", entry: { name: "bubble", version: "unreleased", source: { repo: "" } } }), "").version, undefined);
 check("fetchedLine", fetchedLine({ fetched: { repo: "o/r", metadata: "present", release: "release v1" }, cached: true }),
@@ -189,7 +189,13 @@ check("fetchedLine: nothing read", fetchedLine({ fetched: { metadata: "not fetch
 check("uploadedText", uploadedText({ descriptor_cid: "zA", stub_cid: "zB" }, "Bosphorus"),
   "On Logos Storage: app descriptor zA, stub site zB. Publish the stub at lns://bosphorus from the Names Wallet (site CID above).");
 check("uploadedText: nothing", uploadedText(null, ""), "");
-check("withVerdict updates the row", withVerdict(appU, { status: "verified_digest", is_verified: true }).isVerified, true);
+check("withVerdict updates the row", withVerdict(appU, { status: "verified_digest", is_verified: true, binding: { entry: "E" } }).isVerified, true);
+check("c1: withVerdict about another entry is not verified", withVerdict(appU, { status: "verified", is_verified: true, binding: { entry: "OTHER" } }).isVerified, false);
+check("c1: withVerdict with no binding is not verified", withVerdict(appU, { status: "verified", is_verified: true }).isVerified, false);
+check("c1: an unbound verified verdict shows as unchecked", rowPills(withVerdict(appU, { status: "verified", is_verified: true }))[0].text, "Listed (unchecked)");
+check("c2: the pill names the other listings", rowPills(unified({ address: "E", module: "m", is_pure_app: true, same_module_listings: 1 })).some((p) => p.text === "1 other listing of m"), true);
+check("m1: idlSummary cleans IDL fields", idlSummary({ status: "ok", format: "spel\u202e", calls: [{ name: "x\ny" }] }).instructions[0].includes("\n"), false);
+check("c2: a card says how many others share its module", unified({ address: "E", module: "m", same_module_listings: 2, author: "A" }).sameModule, 2);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

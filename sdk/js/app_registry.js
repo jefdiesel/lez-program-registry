@@ -85,12 +85,13 @@ export function cleanInlineText(s) {
   return out.trim();
 }
 
+/** A canonical dotted-quad IPv4 address (four decimal octets, no leading zeros), else null. */
 function parseIpv4(host) {
   const parts = host.split(".");
   if (parts.length !== 4) return null;
   const out = [];
   for (const p of parts) {
-    if (!/^\d{1,3}$/.test(p)) return null;
+    if (!/^(0|[1-9]\d{0,2})$/.test(p)) return null;
     const n = Number(p);
     if (n > 255) return null;
     out.push(n);
@@ -98,14 +99,21 @@ function parseIpv4(host) {
   return out;
 }
 
-function isPrivateOrLoopbackIpv4(o) {
+/** Loopback, private, link-local, shared (CGNAT), benchmarking, documentation, multicast, reserved. */
+function isNonPublicIpv4(o) {
   return (
     o[0] === 0 ||
     o[0] === 10 ||
     o[0] === 127 ||
+    (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||
     (o[0] === 169 && o[1] === 254) ||
     (o[0] === 172 && o[1] >= 16 && o[1] <= 31) ||
-    (o[0] === 192 && o[1] === 168)
+    (o[0] === 192 && o[1] === 0 && (o[2] === 0 || o[2] === 2)) ||
+    (o[0] === 192 && o[1] === 168) ||
+    (o[0] === 198 && (o[1] === 18 || o[1] === 19)) ||
+    (o[0] === 198 && o[1] === 51 && o[2] === 100) ||
+    (o[0] === 203 && o[1] === 0 && o[2] === 113) ||
+    o[0] >= 224
   );
 }
 
@@ -134,9 +142,25 @@ export function isSafeHttpsUrl(url) {
   }
   const lower = host.toLowerCase();
   if (lower === "localhost" || lower.endsWith(".localhost")) return false;
-  const ip = parseIpv4(lower);
-  if (ip && isPrivateOrLoopbackIpv4(ip)) return false;
+  // A numeric last label (`127.1`, `0177.0.0.1`, `0x7f.0.0.1`, `2130706433`) is an IPv4 literal
+  // to resolvers and browsers: only a canonical dotted quad of a public address passes.
+  const last = lower.split(".").pop();
+  if (/^\d+$/.test(last) || last.startsWith("0x")) {
+    const ip = parseIpv4(lower);
+    return Boolean(ip) && !isNonPublicIpv4(ip);
+  }
   return true;
+}
+
+/**
+ * `s` as one POSIX shell word: unchanged when it holds only `A-Z a-z 0-9 . _ - / : @ % + = ,`
+ * (and does not start with `-`), else in single quotes with each `'` written `'\''`. Every
+ * untrusted value in a printed or copyable command goes through it (then through HTML escaping).
+ */
+export function shellQuote(s) {
+  const t = String(s ?? "");
+  if (t && !t.startsWith("-") && /^[A-Za-z0-9._\-/:@%+=,]+$/.test(t)) return t;
+  return `'${t.replace(/'/g, "'\\''")}'`;
 }
 
 export function isIsoDate(s) {
@@ -144,13 +168,17 @@ export function isIsoDate(s) {
   const year = Number(s.slice(0, 4));
   const month = Number(s.slice(5, 7));
   const day = Number(s.slice(8, 10));
-  return year >= 1970 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  if (year < 1970 || year > 9999 || month < 1 || month > 12) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day >= 1 && day <= days;
 }
 
+/** 1–128 of `A-Z a-z 0-9 . _ - +`, not starting with `.` or `-`, no `..`. */
 export function isSafeFilename(s) {
   if (typeof s !== "string" || s.length === 0 || s.length > 128) return false;
-  if (s.includes("..") || s.startsWith(".")) return false;
-  return /^[\x21-\x7e]+$/.test(s) && !/[/\\"'<>`$]/.test(s);
+  if (s.includes("..") || s.startsWith(".") || s.startsWith("-")) return false;
+  return /^[A-Za-z0-9._+-]+$/.test(s);
 }
 
 export function isCid(s) {
@@ -670,6 +698,16 @@ export function parseDescriptor(input) {
   return validateDescriptor(v);
 }
 
+/**
+ * Parses fetched IDL / descriptor bytes (or text) with the strict parser (each key once, depth
+ * cap, size cap) and extracts its `lezreg-app/1` descriptor, or null. Every fetch path uses this,
+ * never a plain `JSON.parse` (H3).
+ */
+export function descriptorFromIdlBytes(input) {
+  const v = parseStrictJson(input, { maxBytes: MAX_DESCRIPTOR_BYTES, maxDepth: MAX_DEPTH });
+  return extractDescriptorFromIdl(v);
+}
+
 /** Extracts a `lezreg-app/1` descriptor from a standalone descriptor or IDL `metadata.app`. */
 export function extractDescriptorFromIdl(idlObj) {
   if (!isObj(idlObj)) return null;
@@ -952,11 +990,70 @@ function checkOneReleaseFile(expectedModule, acceptedNames, record, file) {
   return { ok: true, full: false, version: matched.version ?? obsVer };
 }
 
+/** The binding of the entry at `address`: `{ entry, module, descriptorSha256 }` (a verdict is about that entry only). */
+export function bindingOf(address, entry) {
+  return { entry: String(address ?? ""), module: String(entry?.name ?? ""), descriptorSha256: String(entry?.idl?.sha256 ?? "") };
+}
+
+/** Whether `binding` names exactly the entry at `address` (same module, same descriptor hash). */
+export function bindingMatches(binding, address, entry) {
+  if (!isObj(binding)) return false;
+  const b = bindingOf(address, entry);
+  return Boolean(b.entry) && binding.entry === b.entry && binding.module === b.module && binding.descriptorSha256 === b.descriptorSha256;
+}
+
+/** Verified, and about exactly the entry at `address`; a result with no binding, or another entry's, never is. */
+export function isVerifiedFor(result, address, entry) {
+  const v = result?.verdict;
+  return (v === "verified" || v === "verified_digest") && bindingMatches(result?.binding, address, entry);
+}
+
+/** Whether a validated descriptor's installable fields agree with what `lns:<name>` vouches for; the reason when not. */
+function descriptorAgrees(d, { module, repoUrl, siblingRecords }, name, record, version) {
+  if (d.module !== module) return `the descriptor names module "${d.module}", the entry "${module}"`;
+  if (d.lns_name) {
+    const n = parseLnsAuthorClaim(`lns:${d.lns_name}`);
+    if (!n.ok || n.name !== name) return `the descriptor names lns:${d.lns_name}, not lns:${name}`;
+  }
+  if (d.trust?.in_trust) return "the descriptor says the name is held in trust";
+  const repo = repoUrl ? normalizeRepoUrl(repoUrl) : null;
+  if (d.repo && (!normalizeRepoUrl(d.repo) || normalizeRepoUrl(d.repo) !== repo)) return `the descriptor's repository "${d.repo}" is not the entry's`;
+  if (d.catalog && record.catalog !== d.catalog) return `the descriptor's catalog is not the one lns:${name} publishes`;
+  const want = [...new Set(record.programs ?? [])].sort().join(",");
+  const got = [...new Set(d.programs ?? [])].sort().join(",");
+  if (want !== got) return `the descriptor's programs are not the ones lns:${name} lists`;
+  const rel = d.release;
+  if (!rel) return null;
+  if (version && rel.version !== version) return `the descriptor's release version "${rel.version}" is not the verified ${version}`;
+  if (rel.page && !(repoUrl && sameRepoOrigin(repoUrl, rel.page))) return "the descriptor's release page is not on the entry's repository";
+  for (const f of rel.files) {
+    const m = f.module ?? module;
+    const rawRec = m === module ? record : has(siblingRecords, m) ? siblingRecords[m] : null;
+    const rec = typeof rawRec === "string" ? parseAppRecord(rawRec) : rawRec;
+    if (!rec) return `the descriptor lists ${f.file} for module "${m}", which lns:${name} does not vouch for`;
+    const idx = rec.releases.findIndex((r) => r.root === f.root && r.sha256 === f.sha256);
+    if (idx === -1) return `the descriptor's ${f.file} is not a release lns:${name} vouches for`;
+    const r = rec.releases[idx];
+    if (f.manifest && f.manifest !== r.manifest) return `the descriptor's manifest hash for ${f.file} is not the one lns:${name} publishes`;
+    if (f.cid && (idx !== 0 || rec.cid !== f.cid)) return `the descriptor's Logos Storage CID for ${f.file} is not the one lns:${name} publishes`;
+  }
+  return null;
+}
+
 /**
  * Pure three-way app verifier (no network, no I/O).
- * Returns `{ verdict, failedCheck, failedLeg, leg1, leg2, leg3, reason, publisher, forwardedFrom, version, uncheckedSiblings }`.
+ * Returns `{ verdict, failedCheck, failedLeg, leg1, leg2, leg3, reason, publisher, forwardedFrom, version, uncheckedSiblings, binding }`.
+ * `binding` (from `bindingOf(address, entry)`) is copied into the result: the verdict is about
+ * that entry only (`isVerifiedFor`). `descriptor` (validated) must agree with the LNS record.
+ * A forwarded name is never verified.
  */
-export function verifyAppEntry({ module, repoUrl = null, lns, metadata, release, siblingRecords = {} }) {
+export function verifyAppEntry(input) {
+  const r = verifyUnbound(input);
+  r.binding = isObj(input?.binding) ? { ...input.binding } : null;
+  return r;
+}
+
+function verifyUnbound({ module, repoUrl = null, lns, metadata, release, siblingRecords = {}, descriptor = null }) {
   const fail1 = (verdict, check, reason) => ({
     verdict,
     failedCheck: check,
@@ -985,7 +1082,14 @@ export function verifyAppEntry({ module, repoUrl = null, lns, metadata, release,
   const name = lns.name;
   const forwardedFrom = lns.forwardedFrom ?? null;
   const record = typeof lns.record === "string" ? parseAppRecord(lns.record) : lns.record;
-  const accepted = forwardedFrom && forwardedFrom !== name ? [name, forwardedFrom] : [name];
+  // A forward is set by the forwarding name alone: following it would let anyone show another
+  // publisher's record as their own. Never verified.
+  if (forwardedFrom) {
+    const r = fail1("listed", "lns_forwarded", `lns://${forwardedFrom} forwards to lns://${name}; a forward is not followed for verification: list the app under lns://${name}`);
+    r.forwardedFrom = forwardedFrom;
+    return r;
+  }
+  const accepted = [name];
 
   const fail2 = (verdict, check, reason, unchecked = false) => ({
     verdict,
@@ -1055,16 +1159,20 @@ export function verifyAppEntry({ module, repoUrl = null, lns, metadata, release,
       return fail3("mismatch", "release_origin_mismatch", `${f.file}: download URL does not belong to ${repoUrl}`);
     }
   }
-  const target = files.find((f) => f.module === module);
-  if (!target) {
+  // Every file the release ships for the module is checked, not only the first.
+  const targets = files.filter((f) => f.module === module);
+  if (!targets.length) {
     return fail3("mismatch", "release_missing_target_file", `Release contains no .lgx file for module "${module}"`);
   }
-  const targetRes = checkOneReleaseFile(module, accepted, record, target);
-  if (!targetRes.ok) {
-    return fail3("mismatch", targetRes.check, targetRes.reason);
+  let targetRes = null;
+  let allFull = true;
+  for (const t of targets) {
+    const res = checkOneReleaseFile(module, accepted, record, t);
+    if (!res.ok) return fail3("mismatch", res.check, res.reason);
+    targetRes ??= res;
+    if (!res.full) allFull = false;
   }
 
-  let allFull = targetRes.full;
   const uncheckedSiblings = [];
   for (const sib of files) {
     if (sib.module === module) continue;
@@ -1079,6 +1187,17 @@ export function verifyAppEntry({ module, repoUrl = null, lns, metadata, release,
     } else {
       uncheckedSiblings.push(sib.module);
     }
+  }
+  if (uncheckedSiblings.length) {
+    // A module the name does not vouch for would be installed with the app: not verified.
+    const u = [...new Set(uncheckedSiblings)].sort();
+    const r = fail3("listed", "sibling_unvouched", `The release also ships ${u.join(", ")} with no app.<module> record on lns://${name}`);
+    r.uncheckedSiblings = u;
+    return r;
+  }
+  if (descriptor) {
+    const why = descriptorAgrees(descriptor, { module, repoUrl, siblingRecords }, name, record, targetRes.version);
+    if (why) return fail3("mismatch", "descriptor_mismatch", `The entry's descriptor disagrees with lns://${name}: ${why}`);
   }
 
   const verdict = allFull ? "verified" : "verified_digest";
@@ -1166,16 +1285,27 @@ export async function buildUnifiedEntry({
   isPureApp = null,
 }) {
   const pure = isPureApp !== null ? Boolean(isPureApp) : await isAppId(entry.program, entry.name);
+  // A descriptor speaks for the entry's own module only (H3).
+  let descriptorRejected = null;
+  if (descriptor && descriptor.module !== entry.name) {
+    descriptorRejected = `the descriptor names module "${descriptor.module}", not the entry's "${entry.name}"`;
+    descriptor = null;
+  }
   const freshness = !header ? "no-program" : header.imageId === entry.imageId ? "fresh" : "stale";
   const programStatus = pure ? "pure-app" : freshness;
   const authorLabel = entry.authorLabel ?? entry.author_label ?? "";
   const labelClaim = parseLnsAuthorClaim(authorLabel);
   const lnsName = descriptor?.lns_name ?? (labelClaim.ok ? labelClaim.name : null);
   const tags = entry.tags ?? [];
-  const verdict = verification?.verdict ?? null;
-  const isVerified = verdict === "verified" || verdict === "verified_digest";
+  // A verified verdict about another entry (or none) reads as "unchecked" here (C1).
+  const isVerified = isVerifiedFor(verification, address, entry);
+  const rawVerdict = verification?.verdict ?? null;
+  const verdict = (rawVerdict === "verified" || rawVerdict === "verified_digest") && !isVerified ? "unchecked" : rawVerdict;
   const isDelisted = tags.includes(TAG_DELISTED);
-  const isInTrust = tags.includes(TAG_IN_TRUST) || Boolean(descriptor?.trust?.in_trust) || verdict === "held_in_trust";
+  const isInTrust =
+    tags.includes(TAG_IN_TRUST) ||
+    Boolean(descriptor?.trust?.in_trust) ||
+    (verdict === "held_in_trust" && bindingMatches(verification?.binding, address, entry));
   const isInstallable = Boolean(descriptor?.release?.files?.length || descriptor?.catalog);
   const isBacked = kind === "deployer" || Boolean(header) || Boolean(lnsName);
   const normalizedRepo =
@@ -1205,104 +1335,54 @@ export async function buildUnifiedEntry({
     normalizedRepo,
     effectiveVersion: descriptor?.release?.version ?? entry.version,
     alternatives: [],
+    sameModuleListings: 0,
+    descriptorRejected,
   };
 }
 
-function rankEntries(a, b) {
-  if (a.isVerified !== b.isVerified) return a.isVerified ? 1 : -1;
-  const aFull = a.verdict === "verified";
-  const bFull = b.verdict === "verified";
-  if (aFull !== bFull) return aFull ? 1 : -1;
-  const aDep = a.kind === "deployer";
-  const bDep = b.kind === "deployer";
-  if (aDep !== bDep) return aDep ? 1 : -1;
-  const vCmp = compareVersions(a.effectiveVersion, b.effectiveVersion);
-  if (vCmp !== 0) return vCmp;
-  const aReg = BigInt(a.entry.registeredAt ?? a.entry.registered_at ?? 0);
-  const bReg = BigInt(b.entry.registeredAt ?? b.entry.registered_at ?? 0);
-  if (aReg !== bReg) return aReg < bReg ? 1 : -1; // oldest registeredAt wins
-  if (a.seq !== b.seq) return a.seq < b.seq ? 1 : -1;
-  return 0;
-}
-
-function collapseGroup(group) {
-  const sorted = [...group].sort((a, b) => rankEntries(b, a));
-  const winner = { ...sorted[0], alternatives: [...(sorted[0].alternatives ?? []), ...sorted.slice(1)] };
-  return winner;
-}
-
-/** Shared canonical resolution & deduplication (PLAN-APP-REGISTRY-v2 §2.4). */
+/**
+ * Shared resolution (PLAN-APP-REGISTRY-v2 §2.4), with no entry able to hide another: anyone can
+ * copy another app's module, title, name, repository and any version, so none of those is a key
+ * entries are merged on. Delisted entries are hidden by default (an entry delists only itself);
+ * a real program's Deployer entry carries the third-party entries for the same program id as
+ * `alternatives`; every other entry is its own card, and `sameModuleListings` counts the other
+ * cards that use the same module name.
+ */
 export function resolveUnifiedList(items, { includeDelisted = false, includeUnbacked = true } = {}) {
   const filtered = items
     .filter((i) => includeDelisted || !i.isDelisted)
     .filter((i) => includeUnbacked || i.isBacked)
     .map((i) => ({ ...i, alternatives: [...(i.alternatives ?? [])] }));
 
-  // Pass 1: collapse entries targeting the same real (non-synthetic) program ID.
+  const out = [];
   const byRealProgram = new Map();
-  const stage1 = [];
   for (const item of filtered) {
     if (item.isPureApp) {
-      stage1.push(item);
+      out.push(item);
     } else {
       const list = byRealProgram.get(item.entry.program) ?? [];
       list.push(item);
       byRealProgram.set(item.entry.program, list);
     }
   }
-  for (const grp of byRealProgram.values()) stage1.push(collapseGroup(grp));
-
-  // Pass 2: group by module name (Entry.name) for verified takeover & repo dedup.
-  const verifiedModules = new Set(stage1.filter((i) => i.isVerified).map((i) => i.entry.name));
-  const byModule = new Map();
-  for (const item of stage1) {
-    const list = byModule.get(item.entry.name) ?? [];
-    list.push(item);
-    byModule.set(item.entry.name, list);
-  }
-
-  const out = [];
-  for (const [module, group] of byModule.entries()) {
-    if (verifiedModules.has(module)) {
-      const verified = group.filter((i) => i.isVerified);
-      const unverified = group.filter((i) => !i.isVerified);
-
-      // Two distinct verified repos sharing a module name stay separate (§2.4 rule 4).
-      const byRepo = new Map();
-      for (const v of verified) {
-        const key = v.normalizedRepo ?? "__none__";
-        const list = byRepo.get(key) ?? [];
-        list.push(v);
-        byRepo.set(key, list);
-      }
-      const winners = [...byRepo.values()].map(collapseGroup).sort((a, b) => rankEntries(b, a));
-      for (const u of unverified) {
-        const idx = u.normalizedRepo ? winners.findIndex((w) => w.normalizedRepo === u.normalizedRepo) : -1;
-        if (idx !== -1) winners[idx].alternatives.push(u);
-        else if (u.isPureApp || u.isInTrust || u.kind !== "deployer") winners[0].alternatives.push(u);
-        else out.push(u);
-      }
-      out.push(...winners);
+  const bySeqDesc = (a, b) => (a.seq === b.seq ? (a.address < b.address ? -1 : a.address > b.address ? 1 : 0) : a.seq > b.seq ? -1 : 1);
+  for (const group of byRealProgram.values()) {
+    // Only the program's own key writes its Deployer entry.
+    const idx = group.findIndex((i) => i.kind === "deployer");
+    if (idx === -1) {
+      out.push(...group);
     } else {
-      const byRepo = new Map();
-      const noRepo = new Map();
-      for (const item of group) {
-        if (item.normalizedRepo) {
-          const list = byRepo.get(item.normalizedRepo) ?? [];
-          list.push(item);
-          byRepo.set(item.normalizedRepo, list);
-        } else {
-          const list = noRepo.get(item.entry.program) ?? [];
-          list.push(item);
-          noRepo.set(item.entry.program, list);
-        }
-      }
-      for (const g of byRepo.values()) out.push(collapseGroup(g));
-      for (const g of noRepo.values()) out.push(collapseGroup(g));
+      const [dep] = group.splice(idx, 1);
+      dep.alternatives.push(...group.sort(bySeqDesc));
+      out.push(dep);
     }
   }
 
-  out.sort((a, b) => (a.seq === b.seq ? (a.address < b.address ? -1 : a.address > b.address ? 1 : 0) : a.seq > b.seq ? -1 : 1));
+  const perModule = new Map();
+  for (const i of out) perModule.set(i.entry.name, (perModule.get(i.entry.name) ?? 0) + 1);
+  for (const i of out) i.sameModuleListings = (perModule.get(i.entry.name) ?? 1) - 1;
+
+  out.sort(bySeqDesc);
   return out;
 }
 
@@ -1565,6 +1645,8 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
   const escEntry = escapeHtml(entryB58);
 
   const isTrust = status === "held_in_trust" || Boolean(d.trust?.in_trust);
+  // A name held in trust vouches for no files: a stub can't say both (M5).
+  if (status === "verified" && isTrust) throw new Error("a held-in-trust listing can't be marked verified");
   const [badgeClass, badgeText] =
     status === "verified"
       ? ["b-ok", `Verified on ${escDate}`]
@@ -1642,7 +1724,8 @@ export function generateStubHtml({ descriptor, entryAddress, lnsName, status = "
     parts.push(`<pre>lezreg show ${escEntry}\nlezreg app verify &lt;downloaded.lgx&gt;\nlezreg app get ${escName} ${escModule} -o ${escModule}.lgx</pre>`);
   } else if (d.release !== null) {
     // A listing has no app.<module> record, so `lezreg app get` cannot fetch it: files come from the release page, checked by hash.
-    const files = d.release.files.map((f) => escapeHtml(f.file)).join(" ");
+    // Quoted for the shell, then escaped for HTML (H2).
+    const files = d.release.files.map((f) => escapeHtml(shellQuote(f.file))).join(" ");
     parts.push("<p>Download the files only from the developer&rsquo;s release page above. Check each download (its SHA-256 must match the table), then install them in Basecamp in the order listed.</p>");
     parts.push(`<pre>shasum -a 256 ${files}\nlezreg show ${escEntry}</pre>`);
   } else {

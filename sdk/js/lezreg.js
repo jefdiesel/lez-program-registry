@@ -333,7 +333,7 @@ export class Registry {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       redirect: "error",
     });
-    const reply = await res.json();
+    const reply = JSON.parse(new TextDecoder().decode(await readCapped(res, MAX_RPC_RESPONSE_BYTES)));
     if (reply.error) throw new Error(`${method}: ${JSON.stringify(reply.error)}`);
     return reply.result;
   }
@@ -552,7 +552,8 @@ export function parseIdl(bytes) {
   if (bytes.length > MAX_IDL) return idlResult("not a usable IDL: too large", "unparseable");
   let idl;
   try {
-    idl = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    // Each key once and a depth cap, as the Rust SDK reads IDLs (H3).
+    idl = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), { maxBytes: MAX_IDL });
   } catch (e) {
     return idlResult(`not a usable IDL: ${e.message}`, "unparseable");
   }
@@ -577,7 +578,7 @@ export async function fetchIdl(entry, { storageApi = "http://127.0.0.1:8080/api/
   try {
     const res = await get(`${storageApi}/data/${cid}/network/stream?advertise=false`, { redirect: "error" });
     if (!res.ok) return idlResult(`unavailable: HTTP ${res.status}`, "unavailable");
-    bytes = new Uint8Array(await res.arrayBuffer());
+    bytes = await readCapped(res, MAX_IDL);
   } catch (e) {
     return idlResult(`unavailable: ${e.message}`, "unavailable");
   }
@@ -587,4 +588,44 @@ export async function fetchIdl(entry, { storageApi = "http://127.0.0.1:8080/api/
   return parseIdl(bytes);
 }
 
+/** Largest sequencer answer read (as the Rust SDK's `MAX_RPC_RESPONSE_BYTES`). */
+export const MAX_RPC_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * A response body, read through a cap: a hostile Storage node or sequencer cannot make the
+ * reader buffer more than `max` bytes (M3). Throws once the body is larger.
+ */
+export async function readCapped(res, max) {
+  const len = Number(res.headers?.get?.("content-length") ?? NaN);
+  if (Number.isFinite(len) && len > max) throw new Error(`answer larger than ${max} bytes`);
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const b = typeof res.arrayBuffer === "function"
+      ? new Uint8Array(await res.arrayBuffer())
+      : new TextEncoder().encode(typeof res.text === "function" ? await res.text() : JSON.stringify(await res.json()));
+    if (b.length > max) throw new Error(`answer larger than ${max} bytes`);
+    return b;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`answer larger than ${max} bytes`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out;
+}
+
+import { parseStrictJson } from "./app_registry.js";
 export * from "./app_registry.js";

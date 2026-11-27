@@ -239,8 +239,8 @@ fn pin_ref(node: &StorageClient, r: &ContentRef) -> std::result::Result<(), Stri
     let bytes = node
         .fetch(&text, MAX_IDL, true)
         .map_err(|e| e.to_string())?;
-    if lezreg_types::pda::sha256(&bytes) != r.sha256 {
-        return Err("the bytes do not match the on-chain sha256".into());
+    if lezreg_types::pda::sha256(&bytes) != r.sha256 || bytes.len() != r.size as usize {
+        return Err("the bytes do not match the on-chain sha256 and size".into());
     }
     // Storage v0.5.3 keeps a streamed copy but does not announce it, whatever `advertise` the
     // stream asked for (measured: the flag stayed false, and a fresh node got 404 until it was

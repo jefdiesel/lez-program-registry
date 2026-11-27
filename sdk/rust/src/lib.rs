@@ -34,6 +34,7 @@ pub mod app_verify;
 pub mod apps;
 pub mod cid;
 pub mod error;
+pub mod github;
 pub mod idl;
 pub mod idl_codec;
 pub mod idl_format;
@@ -62,9 +63,10 @@ pub use app_descriptor::{
 };
 pub use app_stub::{MAX_STUB_HTML_BYTES, StubInput, StubStatus, generate_stub_html};
 pub use app_verify::{
-    AppVerdict, CheckLeg, FailedCheck, LegOutcome, LnsAppState, ObservedReleaseFile,
-    ReleaseCheckInput, ReleaseFileEvidence, RepoMetadata, RepoMetadataInput, TrustRecord,
-    VerificationResult, VerifyAppInput, verify_app_entry,
+    AppVerdict, CheckLeg, ClaimFileInput, FailedCheck, LegOutcome, LnsAppState,
+    ObservedReleaseFile, ReleaseCheckInput, ReleaseFileEvidence, RepoMetadata, RepoMetadataInput,
+    TrustClaimCheck, TrustClaimInput, TrustRecord, VerificationResult, VerifyAppInput,
+    VerifyBinding, check_trust_claim, parse_claim_proof, verify_app_entry,
 };
 pub use error::{Error, Result};
 pub use idl::{FetchConfig, IdlStatus, Peer, Unavailable};
