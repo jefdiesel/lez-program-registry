@@ -1099,10 +1099,13 @@ function verifyUnbound({ module, repoUrl = null, lns, metadata, release, sibling
   }
   // The entry must be the name's own: its author account holds the name (C1). Only a verdict
   // about an entry (with a binding) can be verified, so only those need it.
+  if (isObj(binding) && authorHoldsName === false) {
+    return fail1("listed", "author_not_holder", `the entry's author account does not hold lns://${name}: anyone can write lns:${name} in a label`);
+  }
   if (isObj(binding) && authorHoldsName !== true) {
-    return fail1("listed", "author_not_holder", authorHoldsName === false
-      ? `the entry's author account does not hold lns://${name}: anyone can write lns:${name} in a label`
-      : `whether the entry's author holds lns://${name} was not checked`);
+    // Not read: unchecked, never verified.
+    const reason = `whether the entry's author holds lns://${name} is not checked yet`;
+    return { ...fail1("unchecked", null, reason), leg1: { status: "unchecked", reason } };
   }
   const accepted = [name];
 

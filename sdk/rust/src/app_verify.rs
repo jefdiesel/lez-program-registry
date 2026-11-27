@@ -1180,15 +1180,35 @@ fn verify_unbound(input: &VerifyAppInput) -> VerificationResult {
     }
     // The entry must be the name's own: its author account holds the name (C1). Only a verdict
     // about an entry (with a binding) can be verified, so only those need it.
-    if input.binding.is_some() && input.author_holds_name != Some(true) {
-        return fail_leg1(
-            AppVerdict::Listed,
-            FailedCheck::AuthorNotHolder,
-            match input.author_holds_name {
-                Some(false) => format!("the entry's author account does not hold lns://{name}: anyone can write lns:{name} in a label"),
-                _ => format!("whether the entry's author holds lns://{name} was not checked"),
-            },
-        );
+    // Not read (a list that reads no names, a name read that failed): Unchecked, never Verified.
+    if input.binding.is_some() {
+        match input.author_holds_name {
+            Some(true) => {}
+            Some(false) => {
+                return fail_leg1(
+                    AppVerdict::Listed,
+                    FailedCheck::AuthorNotHolder,
+                    format!("the entry's author account does not hold lns://{name}: anyone can write lns:{name} in a label"),
+                );
+            }
+            None => {
+                let reason = format!("whether the entry's author holds lns://{name} is not checked yet: open the entry to check it");
+                return VerificationResult {
+                    verdict: AppVerdict::Unchecked,
+                    failed_check: None,
+                    failed_leg: Some(CheckLeg::Leg1Lns),
+                    leg1: LegOutcome::Unchecked(reason.clone()),
+                    leg2: LegOutcome::NotChecked,
+                    leg3: LegOutcome::NotChecked,
+                    reason,
+                    publisher: None,
+                    forwarded_from: None,
+                    version: None,
+                    unchecked_siblings: Vec::new(),
+                    binding: None,
+                };
+            }
+        }
     }
     let accepted: Vec<&str> = vec![name.as_str()];
 
@@ -2327,12 +2347,15 @@ mod tests {
         let mut inp = good_input();
         inp.binding = Some(VerifyBinding::of_entry(addr, &e));
         inp.descriptor = Some(good_descriptor());
-        for holds in [Some(false), None] {
-            inp.author_holds_name = holds;
-            let r = verify_app_entry(&inp);
-            assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::AuthorNotHolder)), "{holds:?}");
-            assert!(!r.is_verified_for(&addr, &e));
-        }
+        inp.author_holds_name = Some(false);
+        let r = verify_app_entry(&inp);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Listed, Some(FailedCheck::AuthorNotHolder)));
+        assert!(!r.is_verified_for(&addr, &e));
+        // Not read (the list reads no names): unchecked, not "does not hold".
+        inp.author_holds_name = None;
+        let r = verify_app_entry(&inp);
+        assert_eq!((r.verdict, r.failed_check), (AppVerdict::Unchecked, None));
+        assert!(!r.is_verified_for(&addr, &e));
         inp.author_holds_name = Some(true);
         assert!(verify_app_entry(&inp).is_verified_for(&addr, &e));
     }

@@ -304,11 +304,14 @@ describe("pure three-check verifier", () => {
   it("c1: a bound verdict needs the entry author to hold the name", () => {
     const addr = toBase58(new Uint8Array(32).fill(1));
     const entry = { name: "bosphorus_ui", idl: { sha256: "51".repeat(32) } };
-    for (const holds of [false, null, undefined]) {
-      const r = verifyAppEntry({ ...goodInput(), binding: bindingOf(addr, entry), descriptor: goodDescriptor(), authorHoldsName: holds });
-      assert.equal(r.verdict, "listed", String(holds));
-      assert.equal(r.failedCheck, "author_not_holder");
-      assert.equal(isVerifiedFor(r, addr, entry), false);
+    const r = verifyAppEntry({ ...goodInput(), binding: bindingOf(addr, entry), descriptor: goodDescriptor(), authorHoldsName: false });
+    assert.equal(r.verdict, "listed");
+    assert.equal(r.failedCheck, "author_not_holder");
+    assert.equal(isVerifiedFor(r, addr, entry), false);
+    for (const holds of [null, undefined]) {
+      const u = verifyAppEntry({ ...goodInput(), binding: bindingOf(addr, entry), descriptor: goodDescriptor(), authorHoldsName: holds });
+      assert.equal(u.verdict, "unchecked", String(holds));
+      assert.equal(isVerifiedFor(u, addr, entry), false);
     }
   });
 
