@@ -20,6 +20,7 @@ PASS [4:08] a user deployed a program with spel deploy: BnZeXV9CrK11BbvFf5YpgG1a
 PASS [4:21] the user registered it (deployer entry, signed with the program's header key) and it reads back
 PASS [4:34] a community entry for it from another account
 PASS [4:34] lezreg list reads the registry (6 names in the output)
+PASS [4:37] JS SDK (sdk/js/lezreg.js) resolves and lists on v0.4.1: self lez_program_registry fresh, 3 listed; sample rehearsal-sample fresh   <- second run (same results otherwise)
 PASS [4:34] spel inspect decodes the registry's self-entry through its IDL v2
 PASS [6:23] spel upgrade: same address, new image, the self-entry (state) kept
 PASS [8:12] spel upgrade back to the pinned build: verify matches, entries kept

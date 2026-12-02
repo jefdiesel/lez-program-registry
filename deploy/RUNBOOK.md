@@ -24,7 +24,7 @@ Measured numbers (fees, timings) are from the local v0.4.1 rehearsal: `deploy/re
 
 1. **Push the branch, run the reproducible build, pin it.** The guest's image id changes with
    every LEZ tag, and the canonical build is the Docker one (`repro.yml`: two runners, byte-identical,
-   plus an offline rebuild). Docker can't run on the Mini, the Dell was down, so this needs GitHub:
+   plus an offline rebuild), so this needs GitHub Actions (or any linux/amd64 Docker host):
    ```
    git -C ~/logos/lez-program-registry push origin lez-041-spel08
    ```
@@ -40,14 +40,15 @@ Measured numbers (fees, timings) are from the local v0.4.1 rehearsal: `deploy/re
    ```
    That writes `artifacts/` (bin, imageid, build.json with `lez_tag`), the SDK's
    `REGISTRY_IMAGE_HEX`, the module's `KNOWN_REGISTRY_IMAGES` and `deploy/expected-image-ids.txt`.
-   Then rerun `cargo test --release -p lezreg-engine-test` (cycle numbers follow the binary; update
-   `docs/CYCLES.md` if `cycles_match_docs_cycles_md` says so), commit, push. The pin commit changes
+   Then the cycles test wakes up (it skips while `artifacts/` is another LEZ version's build) with
+   rc3 numbers: rerun `cargo test --release -p lezreg-engine-test --test cycles`, put the new
+   numbers in `EXPECTED` (`tools/engine-test/tests/cycles.rs`) and `docs/CYCLES.md`, and commit, push. The pin commit changes
    nothing the guest compiles (artifacts/, the SDK constant, the module, deploy/), so `repro.yml` on
    it rebuilds the same binary and now *compares* it with `artifacts/`: use that pin commit, once its
    repro run is green, as `[self_entry].commit` and as the checkout the kit runs from.
    A native build gave the candidate in section 7; it is not canonical and the gate
    does not accept it.
-2. **Tools on the deploy machine** (the Mini; builds under `/Volumes/exos162`, through the lock):
+2. **Tools on the deploy machine** (release builds, on a disk with room for the LEZ dependency tree):
    - `spel` from **logos-co/spel PR #309** (`jz/lez-v0.4.1`, commit `ad0e023`): SPEL v0.8.0 moved to
      LEZ v0.4.1. The v0.8.0 release links LEZ v0.4.0-rc6 and **cannot sign for a v0.4.1 chain**
      (v0.4.1 binds signatures to the zone). When #309 is merged and released, use the release.
@@ -70,8 +71,8 @@ Measured numbers (fees, timings) are from the local v0.4.1 rehearsal: `deploy/re
 
 Measured in the rehearsal (local v0.4.1 chain, minimum base fees, as the official chain shows
 today: the LNS deploy there paid 365,896 for a 44,756-cycle transaction): the deploy + self-entry
-took **13,225,936** from the payer (spel deploy 11,731,448 + self-entry 1,494,488; `deploy/rehearsal-results.txt`), and peaked at about 14 M held. On rc3 the same work cost 13.2 M with a ~24 M
-reserve peak; 60 M covers both with room for a retry and one in-place upgrade. Fund from the
+took **13,225,936** from the payer (spel deploy 11,731,448 + self-entry 1,494,488; `deploy/rehearsal-results.txt`). 60 M (the rehearsal's funding) covers it with room for a failed `spel deploy` retry and one
+in-place upgrade (about 12 M each in the rehearsal). Fund from the
 ~3 B account with:
 ```
 lezreg --rpc https://testnet.lez.logos.co wallet auth-transfer send --from Public/<funded account> --to-initial-key <payer's initial key> --amount 60000000
@@ -103,7 +104,9 @@ LEE_WALLET_HOME_DIR=<wallet> lezreg --rpc https://testnet.lez.logos.co wallet ac
    --verify BIN --format json` (image, mutable, this wallet holds the key) → `lezreg register
    --program R …` dry run then send (the self-entry at (R, R), signed with R's key) → `lezreg show R
    --json` read back → `deploy/state/deployed-ids.env` and `deploy/state/network.json`. Rerun the
-   same command after any stop: done steps are skipped.
+   same command after a stop: done steps are skipped. One exception: `spel deploy` itself is not
+   resumable. If it stops part way (after some segments, before it prints R), a rerun starts a new
+   address and pays the segments again (about 11.7 M); the half-written segments are lost.
 5. **Back up the wallet folder now.**
 
 ## 4. After the deploy: where R goes
@@ -115,7 +118,7 @@ From `deploy/state/network.json` / `deployed-ids.env`:
 | lezreg + Rust SDK | `sdk/rust/network-lez-testnet.json` `programs.program_registry` (= `network.json`'s); then `lezreg --network testnet` reaches it |
 | spel | `spel.toml` `address = "R"` (deploy.sh prints the line; `spel deploy --no-save` leaves the file alone) |
 | AGENTS.md / README | "The live registry" table |
-| Basecamp module | `module/rust-lib/network-*.json` (the module still builds against the rc3 SDK pin: its 0.4.1 port is separate work) |
+| Basecamp module | builds against this branch's SDK (path dependency); its default network is still `module/rust-lib/network-rc3.json`, and `pin-image.sh` adds the pinned id to `KNOWN_REGISTRY_IMAGES`: add an official-testnet network file and bump the module version (module.yml was not run on this branch) |
 | Site `/apps/` | `site/apps/network.js` `REGISTRY` on the site branch `apps-official-testnet` |
 
 ## 5. Seeding (optional, after the site switch is decided)

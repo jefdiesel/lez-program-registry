@@ -153,6 +153,24 @@ if [ -n "$SAMPLE_BIN" ] && [ -f "$SAMPLE_BIN" ]; then
 else
   note "SAMPLE_BIN not set: the user steps were skipped"
 fi
+# The JS SDK the website copies (sdk/js/lezreg.js), against the v0.4.1 chain: resolve, list.
+if command -v node >/dev/null 2>&1; then
+  cat > "$R/js.mjs" <<JS
+import { Registry } from "$ROOT/sdk/js/lezreg.js";
+const reg = new Registry({ rpc: "$RPC", registry: "$REG" });
+const self = await reg.resolve("$REG");
+const page = await reg.list({ limit: 20 });
+const items = page.items ?? page.entries ?? page;
+console.log(JSON.stringify({ self: self.deployer?.name, fresh: self.freshness, listed: items.length }));
+if (self.deployer?.name !== "lez_program_registry" || !(items.length >= 1)) process.exit(1);
+JS
+  if [ -n "${SAMPLE:-}" ]; then
+    printf 'const s = await reg.resolve("%s"); console.log("sample", s.deployer?.name, s.freshness); if (s.deployer?.name !== "rehearsal-sample") process.exit(1);\n' "$SAMPLE" >> "$R/js.mjs"
+  fi
+  node "$R/js.mjs" > "$R/js.txt" 2>&1 && ok "JS SDK (sdk/js/lezreg.js) resolves and lists on v0.4.1: $(tr '\n' ' ' < "$R/js.txt")" || bad "JS SDK on v0.4.1 (js.txt)"
+else
+  note "no node: the JS SDK step was skipped"
+fi
 "$SPEL_BIN" --idl "$ROOT/idl/lez_program_registry.v2.json" --program "$REG" inspect "$REG" > "$R/inspect.txt" 2>&1 \
   && ok "spel inspect decodes the registry's self-entry through its IDL v2" || note "spel inspect $REG (inspect.txt)"
 
