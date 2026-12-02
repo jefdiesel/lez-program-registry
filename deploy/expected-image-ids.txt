@@ -2,4 +2,4 @@ PENDING
 # The registry guest for LEZ v0.4.1 is not pinned yet. Push this branch, run repro.yml on it
 # (gh workflow run repro.yml -R jefdiesel/lez-program-registry --ref <branch>), then
 # deploy/pin-image.sh <run id> replaces this file. deploy.sh --send refuses until then.
-# Candidate (native build on the Mini, NOT the Docker build, not canonical): see deploy/RUNBOOK.md.
+# Candidate (native Linux build, NOT the Docker build, not canonical): deploy/RUNBOOK.md section 7.

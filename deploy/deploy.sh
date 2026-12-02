@@ -67,7 +67,7 @@ for t in "$SPEL" "$LEZREG"; do
 done
 [ -f "$BIN" ] || { echo "no registry binary at $BIN" >&2; exit 2; }
 [ -f "$IDL" ] || { echo "no IDL at $IDL" >&2; exit 2; }
-say "   spel:   $SPEL ($("$SPEL" --version 2>/dev/null | head -1))"
+say "   spel:   $SPEL"
 say "   lezreg: $LEZREG"
 say "   wallet: \$LEE_WALLET_HOME_DIR"
 

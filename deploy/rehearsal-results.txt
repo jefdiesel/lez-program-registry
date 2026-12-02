@@ -1,0 +1,32 @@
+LEZ Program Registry: deploy rehearsal on a local LEZ v0.4.1 chain (deploy/rehearse.sh --fresh)
+Date: 2026-12-02 (UTC). Machine: Colab CPU VM (8 cores, Linux x86_64). Chain: standalone
+sequencer_service v0.4.1 (3478211, --features standalone, its networks/local.json), r0vm 3.1.0.
+Source: branch lez-041-spel08 at 34b2b61 + this kit's last edits. Tools: spel from
+logos-co/spel PR #309 (ad0e023, v0.8.0 on LEZ v0.4.1); lezreg from this branch. Registry guest:
+the native (non-Docker) build of this commit, image 482a3b3b…bcfb, gated against its own ids
+(no reproducible pin yet: RUNBOOK section 1). UPGRADE_BIN: the committed rc3 artifact (any other
+code; the registry is upgraded to it and back). SAMPLE_BIN: the engine tests' forwarder guest.
+
+PASS [0:02] chain up: channel 01010101…, zone 43e99eee… (getZoneId answers: a v0.4.1 sequencer)
+PASS [0:45] deploy payer HeWBjtewrQG8wGBCkZtYEayeEnjmXYqmQHejAGzSeiau funded with 60000000 (a fresh account, as on the official chain)
+NOTE [0:45] no EXPECTED_IDS: the gate checks REG_BIN against its own ids (rehearsal only)
+PASS [0:46] image gate: --send with a binary that is not the pinned one refuses, nothing sent
+PASS [0:48] dry run: every command printed, nothing sent (payer balance unchanged)
+PASS [2:53] deploy.sh --send: registry 4VSMBWZgKGE5ku4mASJSzEzCyYBcCj5cGRsrqi17HwY2 deployed with spel, verified, self-entry registered and read back
+NOTE [2:53] payer spent 13225936 on the deploy + self-entry
+PASS [2:56] rerun: every step skipped, nothing paid
+PASS [2:56] spel program-info: mutable, this wallet holds the header (upgrade) key
+PASS [4:08] a user deployed a program with spel deploy: BnZeXV9CrK11BbvFf5YpgG1aba2yg6G2YBFqLfmGwE3e
+PASS [4:21] the user registered it (deployer entry, signed with the program's header key) and it reads back
+PASS [4:34] a community entry for it from another account
+PASS [4:34] lezreg list reads the registry (6 names in the output)
+PASS [4:34] spel inspect decodes the registry's self-entry through its IDL v2
+PASS [6:23] spel upgrade: same address, new image, the self-entry (state) kept
+PASS [8:12] spel upgrade back to the pinned build: verify matches, entries kept
+NOTE [8:12] payer spent 38770040 in total
+
+Measured on the local chain at its minimum base fees (8 exec / 8 storage); the official chain's LNS deploy on 2026-12-02 paid about the same rate (365,896 for a 44,756-cycle Configure):
+- spel deploy of the registry (6 segments + header, 552,196 B): 11,731,448
+- self-entry RegisterDeployer at (R, R): fee 1,494,488 (185,191 cycles; ~2.52 M held as reserve)
+- deploy + self-entry: 13,225,936 from a payer funded with 60,000,000
+- everything above plus a community entry and two in-place upgrades: 38,770,040

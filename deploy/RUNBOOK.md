@@ -45,7 +45,7 @@ Measured numbers (fees, timings) are from the local v0.4.1 rehearsal: `deploy/re
    nothing the guest compiles (artifacts/, the SDK constant, the module, deploy/), so `repro.yml` on
    it rebuilds the same binary and now *compares* it with `artifacts/`: use that pin commit, once its
    repro run is green, as `[self_entry].commit` and as the checkout the kit runs from.
-   A native build on the Mini gave the candidate in section 7; it is not canonical and the gate
+   A native build gave the candidate in section 7; it is not canonical and the gate
    does not accept it.
 2. **Tools on the deploy machine** (the Mini; builds under `/Volumes/exos162`, through the lock):
    - `spel` from **logos-co/spel PR #309** (`jz/lez-v0.4.1`, commit `ad0e023`): SPEL v0.8.0 moved to
@@ -70,7 +70,7 @@ Measured numbers (fees, timings) are from the local v0.4.1 rehearsal: `deploy/re
 
 Measured in the rehearsal (local v0.4.1 chain, minimum base fees, as the official chain shows
 today: the LNS deploy there paid 365,896 for a 44,756-cycle transaction): the deploy + self-entry
-took **DEPLOY_SPENT** from the payer (section 7). On rc3 the same work cost 13.2 M with a ~24 M
+took **13,225,936** from the payer (spel deploy 11,731,448 + self-entry 1,494,488; `deploy/rehearsal-results.txt`), and peaked at about 14 M held. On rc3 the same work cost 13.2 M with a ~24 M
 reserve peak; 60 M covers both with room for a retry and one in-place upgrade. Fund from the
 ~3 B account with:
 ```
@@ -148,7 +148,7 @@ LNS `app.<module>` records must exist on the official LNS (registry v8 `7UDc3BkL
 `deploy/rehearse.sh --fresh` (env in its header) boots a standalone v0.4.1 sequencer and runs the
 whole kit. Results: `deploy/rehearsal-results.txt`.
 
-Candidate image id (native Mini build, NOT canonical): CANDIDATE_IMAGE.
+Candidate image id, NOT canonical: a native (non-Docker) build of commit 34b2b61 on a Linux x86_64 Colab VM with rzup's risc0 Rust 1.97.0 gave `482a3b3b1dfcf3065c9b125eb721d469a14cec81928f0f0661e7e4ed9076bcfb` (bin sha256 `585fcc69…7a91`, 552,196 B). The Docker build may differ; only `repro.yml` + `pin-image.sh` pin the id the gate accepts.
 
 ## 8. Upgrade (testnet)
 

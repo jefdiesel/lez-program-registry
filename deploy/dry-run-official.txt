@@ -1,0 +1,23 @@
+# deploy/deploy.sh --params <template + an example payer id> against https://testnet.lez.logos.co (dry run, 2026-12-02).
+# Read-only: channel/zone/balance read from the official RPC; the gate is PENDING until the repro pin, so --send would stop at step 1.
+# The payer id is the rehearsal's local account (unfunded here); Jef's payer goes in the live params.
+== 0. checks
+params ok
+   spel:   spel
+   lezreg: lezreg
+   wallet: $LEE_WALLET_HOME_DIR
+   chain:  https://testnet.lez.logos.co channel 04040404… zone 52a0e231… (as in params)
+   payer:  HeWBjtewrQG8wGBCkZtYEayeEnjmXYqmQHejAGzSeiau balance 0
+== 1. image gate
+refused: deploy/expected-image-ids.txt is PENDING: pin the reproducible build first (deploy/pin-image.sh <repro run id>)
+   GATE WOULD REFUSE --send (above). Continuing the dry run with this binary's own image 5ffbf8f5a8efa74ab8c1bb02396c9448daf4db2fba3a526150f9da411baf6bdc
+== 2. deploy (spel deploy)
+   $ spel deploy artifacts/lez_program_registry.bin --fee-payer HeWBjtewrQG8wGBCkZtYEayeEnjmXYqmQHejAGzSeiau --no-save 
+== 3. read back the program (spel program-info --verify)
+   $ spel program-info \<R:\ the\ address\ spel\ deploy\ prints\> --verify artifacts/lez_program_registry.bin --format json 
+== 4. self-entry at (R, R)
+   $ lezreg --rpc https://testnet.lez.logos.co --registry \<R:\ the\ address\ spel\ deploy\ prints\> register --program \<R:\ the\ address\ spel\ deploy\ prints\> --name lez_program_registry --version 0.1.0 --label LEZ\ Program\ Registry --description The\ LEZ\ Program\ Registry\,\ registered\ in\ itself:\ on-chain\ registry\ of\ LEZ\ programs\ and\ apps\ with\ proven\ deployer\ entries --tag registry --tag infrastructure --idl-cid 0x015512206d68b3ebfc36018ea599e9d05df25512d45ce59600776256c1e826f63d27bf1c --idl-file idl/lez_program_registry.v2.json --repo https://github.com/jefdiesel/lez-program-registry --commit \<commit\> --manifest-path methods/guest/Cargo.toml --binary lez_program_registry --lock-file Cargo.lock --payer HeWBjtewrQG8wGBCkZtYEayeEnjmXYqmQHejAGzSeiau --dry-run 
+   $ lezreg --rpc https://testnet.lez.logos.co --registry \<R:\ the\ address\ spel\ deploy\ prints\> register --program \<R:\ the\ address\ spel\ deploy\ prints\> --name lez_program_registry --version 0.1.0 --label LEZ\ Program\ Registry --description The\ LEZ\ Program\ Registry\,\ registered\ in\ itself:\ on-chain\ registry\ of\ LEZ\ programs\ and\ apps\ with\ proven\ deployer\ entries --tag registry --tag infrastructure --idl-cid 0x015512206d68b3ebfc36018ea599e9d05df25512d45ce59600776256c1e826f63d27bf1c --idl-file idl/lez_program_registry.v2.json --repo https://github.com/jefdiesel/lez-program-registry --commit \<commit\> --manifest-path methods/guest/Cargo.toml --binary lez_program_registry --lock-file Cargo.lock --payer HeWBjtewrQG8wGBCkZtYEayeEnjmXYqmQHejAGzSeiau --yes 
+== 5. read back the entry, write the network profile
+   $ lezreg --rpc https://testnet.lez.logos.co --registry \<R:\ the\ address\ spel\ deploy\ prints\> show \<R:\ the\ address\ spel\ deploy\ prints\> --json 
+== dry run: nothing was signed or sent. Rerun with --send to deploy.

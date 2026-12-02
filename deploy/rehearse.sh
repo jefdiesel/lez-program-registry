@@ -5,7 +5,7 @@
 #   --verify, lezreg register of the self-entry, read back), a rerun that must skip everything,
 #   the image gate refusing a wrong binary, then what users do: register a sample program and a
 #   community entry, read them back with lezreg and spel, and upgrade the registry in place with
-#   `spel upgrade` (state kept).
+#   `spel upgrade` to UPGRADE_BIN and back (state kept).
 #
 #   deploy/rehearse.sh [--fresh]
 #
@@ -162,6 +162,11 @@ if [ -n "${UPGRADE_BIN:-}" ] && [ -f "$UPGRADE_BIN" ]; then
     && [ "$("$SPEL_BIN" program-info "$REG" --format json | jget image_id)" = "$("$SPEL_BIN" program-id "$UPGRADE_BIN" --format hex | head -1)" ] \
     && [ "$("$LEZREG" "${L[@]}" show "$REG" --json | jget deployer_entry.name)" = lez_program_registry ] \
     && ok "spel upgrade: same address, new image, the self-entry (state) kept" || bad "upgrade (upgrade.txt)"
+  # And back to the deployed build, so the registry runs the pinned code again.
+  "$SPEL_BIN" --program "$REG" upgrade "$REG_BIN" --fee-payer "$PAYER" > "$R/upgrade-back.txt" 2>&1 \
+    && "$SPEL_BIN" program-info "$REG" --verify "$REG_BIN" --format json | jget verify.matches | grep -qx true \
+    && [ "$("$LEZREG" "${L[@]}" show "$REG" --json | jget deployer_entry.name)" = lez_program_registry ] \
+    && ok "spel upgrade back to the pinned build: verify matches, entries kept" || bad "upgrade back (upgrade-back.txt)"
 else
   note "UPGRADE_BIN not set: the in-place upgrade was skipped"
 fi
