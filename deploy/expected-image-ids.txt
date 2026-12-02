@@ -1,5 +1,4 @@
-PENDING
-# The registry guest for LEZ v0.4.1 is not pinned yet. Push this branch, run repro.yml on it
-# (gh workflow run repro.yml -R jefdiesel/lez-program-registry --ref <branch>), then
-# deploy/pin-image.sh <run id> replaces this file. deploy.sh --send refuses until then.
-# Candidate (native Linux build, NOT the Docker build, not canonical): deploy/RUNBOOK.md section 7.
+# The reproducible LEZ Program Registry guest for LEZ v0.4.1, pinned by deploy/pin-image.sh from
+# repro.yml run 46983019681 (two runners, byte-identical). deploy.sh refuses any other binary.
+registry_image_id=b234bacfc4b8bd52b83334ab682e50f84d0be20f619e9560ffb19bf44474850f
+registry_bin_sha256=8aaa3fe3b769636dcc191823b15a7093aa5e314c06e84a011225ab932880b6b2

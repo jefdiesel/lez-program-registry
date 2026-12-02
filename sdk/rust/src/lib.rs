@@ -88,7 +88,7 @@ pub use unified::{
 /// code a writer signs registry calls for by default. A literal, not `include_str!`: crates that
 /// take this SDK by git rev get only its own directory.
 pub const REGISTRY_IMAGE_HEX: &str =
-    "5ffbf8f5a8efa74ab8c1bb02396c9448daf4db2fba3a526150f9da411baf6bdc";
+    "b234bacfc4b8bd52b83334ab682e50f84d0be20f619e9560ffb19bf44474850f";
 pub const REGISTRY_IMAGE: [u8; 32] = parse_image(REGISTRY_IMAGE_HEX);
 
 const fn parse_image(text: &str) -> [u8; 32] {

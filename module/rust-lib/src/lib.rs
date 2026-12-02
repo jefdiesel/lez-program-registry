@@ -398,7 +398,7 @@ pub fn clean(s: &str) -> String {
 /// (`artifacts/lez_program_registry.imageid`, kept equal by `sdk/rust/tests/registry_image.rs`),
 /// plus images the host pins with `config_set({"registry_images": [...]})`. `lezreg` checks the
 /// same before it signs (`lezreg network set --registry-image`).
-pub const KNOWN_REGISTRY_IMAGES: &[&str] = &["5ffbf8f5a8efa74ab8c1bb02396c9448daf4db2fba3a526150f9da411baf6bdc"];
+pub const KNOWN_REGISTRY_IMAGES: &[&str] = &["5ffbf8f5a8efa74ab8c1bb02396c9448daf4db2fba3a526150f9da411baf6bdc", "b234bacfc4b8bd52b83334ab682e50f84d0be20f619e9560ffb19bf44474850f"];
 
 /// A change `prepare_*` built: for the caller that prepared it, until it is submitted once or
 /// its window passes. Submitting needs its random `change_id`, the same caller and the change
