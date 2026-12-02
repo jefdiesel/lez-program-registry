@@ -7,7 +7,12 @@
 use lezreg_types::AccountId;
 use serde_json::Value;
 
-pub const BUILTIN_RAW: &str = include_str!("../network-rc3.json");
+/// The built-in `testnet` profile: Logos's official LEZ testnet (LEZ v0.4.1). Its
+/// `program_registry` is filled in once the registry is deployed there (deploy/RUNBOOK.md).
+pub const BUILTIN_RAW: &str = include_str!("../network-lez-testnet.json");
+/// Our own rc3 test network (LEZ v0.4.0-rc3), the registry's first home. A v0.4.1 build cannot
+/// sign for it (v0.4.1 binds signatures to a zone); use it with `LEZREG_NETWORK_FILE` for reads.
+pub const RC3_RAW: &str = include_str!("../network-rc3.json");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetworkFile {
@@ -134,8 +139,16 @@ mod tests {
         let file = builtin().unwrap();
         assert_eq!(file.chain_id.len(), 64);
         assert!(file.rpc.starts_with("https://"));
-        assert!(file.lns.is_some());
-        assert_eq!(file.registry_image.unwrap()[0], 0x5f);
+        assert_eq!(file.chain_id, "04".repeat(32));
+        assert_eq!(
+            file.lns.unwrap().to_base58(),
+            "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U"
+        );
+        // Filled in by the deploy (deploy/RUNBOOK.md), not before.
+        assert!(file.registry.is_none());
+        assert!(file.registry_image.is_none());
+        let rc3 = parse(RC3_RAW).unwrap();
+        assert_eq!(rc3.registry_image.unwrap()[0], 0x5f);
         assert!(chain_matches(&file, &file.chain_id));
         assert!(!chain_matches(&file, &"0".repeat(64)));
     }

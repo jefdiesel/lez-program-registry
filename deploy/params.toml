@@ -1,0 +1,67 @@
+# =============================================================================
+# LEZ Program Registry: parameters for the official LEZ v0.4.1 testnet deploy
+# =============================================================================
+#
+# Public values only. NEVER put a private key, recovery phrase or password here: the wallet folder
+# in LEE_WALLET_HOME_DIR holds the keys (its password in LEE_WALLET_PASSWORD, set by hand), and
+# deploy/lib.py refuses a file with a key-like field.
+#
+# This file is the template, kept in git. Copy it outside the repository for the live deploy
+# (e.g. next to the deploy wallet) and pass it with --params; deploy/test-dry-run.sh needs this
+# copy to stay the template.
+#
+# deploy.sh --send refuses unless every entry in [confirmed_by_jef] is `true`. Only Jef sets
+# them. A dry run (no --send) works regardless.
+# =============================================================================
+
+# deploy/rehearse.sh writes its own file with `rehearsal = true` (loopback RPC only).
+rehearsal = false
+
+# Testnet: the registry keeps its header (upgrade) key; `spel upgrade` can replace its code in
+# place. `false` deploys it immutable (`spel deploy --immutable`): no upgrade, ever.
+upgradeable = true
+
+[network]
+# Logos's official LEZ testnet. deploy.sh refuses a chain whose channel or zone is not these.
+rpc_url = "https://testnet.lez.logos.co"
+expected_channel_id = "0404040404040404040404040404040404040404040404040404040404040404"
+expected_zone_id = "52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb"
+lez_version = "0.4.1"
+
+[accounts]
+# The fee payer for the deploy and the self-entry: a Public/ account in the deploy wallet,
+# funded before the send (deploy/RUNBOOK.md, "Funding"). Its id only, never its key.
+payer = ""
+
+[artifacts]
+# The pinned registry guest (deploy/pin-image.sh writes it to artifacts/; its id and sha256 must be
+# deploy/expected-image-ids.txt's). Relative paths are from the repository root.
+registry_bin = "artifacts/lez_program_registry.bin"
+
+[self_entry]
+# The registry's own entry, at (R, R), signed with R's header key (DESIGN §7.5).
+name = "lez_program_registry"
+label = "LEZ Program Registry"
+description = "The LEZ Program Registry, registered in itself: on-chain registry of LEZ programs and apps with proven deployer entries"
+tags = ["registry", "infrastructure"]
+repo = "https://github.com/jefdiesel/lez-program-registry"
+# The pushed commit the pinned binary was built from (40 hex). deploy.sh checks the checkout it
+# runs in is this commit with a clean tree (the entry's Cargo.lock comes from it).
+commit = ""
+# The IDL the entry names: SPEL v0.8.0's IDL v2 (scripts/idl-v2.sh). Its sha256 and size go on
+# chain; the content id is a raw CIDv1 of the bytes until it is on Logos Storage.
+idl = "idl/lez_program_registry.v2.json"
+
+[tooling]
+# spel built from logos-co/spel PR #309 (ad0e023: v0.8.0 moved to LEZ v0.4.1). The v0.8.0 release
+# links LEZ v0.4.0-rc6 and cannot sign for a v0.4.1 chain (zone-bound signatures). Env: SPEL_BIN.
+spel = ""
+# lezreg built from this branch (cargo build --release -p lezreg). Env: LEZREG.
+lezreg = ""
+
+[confirmed_by_jef]
+rpc_url = false
+payer = false
+image_ids = false
+commit = false
+upgradeable = false

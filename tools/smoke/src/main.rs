@@ -257,7 +257,7 @@ impl Smoke {
                 .ok_or_else(|| anyhow!("no key for {a}"))?;
             let key_type = self.w.current_key_type(*a).await?;
             // Rotate to a Schnorr key, as the wallet's own transactions do
-            // (`wallet::account_manager::signer`, private in v0.4.0).
+            // (`wallet::account_manager::signer`, private in v0.4.1).
             tx_signers.push(Signer::new(secret, nonces[a], key_type, lee_core::signing_key::KeyType::Schnorr));
         }
         let public_actors = declared.into_iter().map(|a| {
@@ -267,7 +267,9 @@ impl Smoke {
         let fee = FeeDeclaration::new(payer, limit, 0, wallet::max_fee_for(limit));
         let msg = TxMessage::new(root, message, public_actors, nonces, Some(fee), Vec::new());
         assert!(msg.admission_evidence.is_empty());
-        let witness = WitnessSet::sign(&msg, &tx_signers);
+        // LEZ v0.4.1 binds every signature to the chain's zone (configured, else `getZoneId`).
+        let zone = self.w.zone().await.map_err(|e| anyhow!("reading the chain's zone: {e:?}"))?;
+        let witness = WitnessSet::sign(&msg, &zone, &tx_signers);
         let tx = PublicTransaction::new(msg, witness);
         let tx_bytes = borsh::to_vec(&tx)?.len();
         let before = self.w.get_account_balance(payer).await?;

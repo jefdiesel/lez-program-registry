@@ -30,7 +30,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Unit tests
         run: cargo test -p lezreg-types -p lezreg-program
-      - name: Engine tests (real guest on the v0.4.0 state machine)
+      - name: Engine tests (real guest on the v0.4.1 state machine)
         run: cargo test --release -p lezreg-engine-test -- --nocapture --test-threads 1
       - name: SDK tests (mocked sequencer; the e2e test skips without LEZREG_E2E_RPC), CLI tests and build, read-only SDK build
         run: cargo test --release -p lezreg-sdk -p lezreg && cargo build --release -p lezreg && cargo build -p lezreg-sdk --no-default-features
@@ -67,3 +67,20 @@ jobs:
       - name: SpelIdl parse (SPEL v0.7.0 types)
         working-directory: tools/idl-check
         run: cargo run --release -- ../../idl/lez_program_registry.idl.json
+      # SPEL v0.8 (LEZ 0.4 actor model): the IDL v2 comes from the core crate's markers.
+      - name: Install the released spel v0.8.0, pinned by commit (its own toolchain, 1.98.1)
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          cargo +1.98.1 install --locked --git https://github.com/logos-co/spel.git --rev 21b8028197cf8e38f404baf74601aa3e967c85ee spel --root _deps/spel08-root
+          grep -q '"spel 0.8.0 (git+https://github.com/logos-co/spel.git' _deps/spel08-root/.crates.toml
+          grep -q '21b8028197cf8e38f404baf74601aa3e967c85ee' _deps/spel08-root/.crates.toml
+          sha256sum _deps/spel08-root/bin/spel
+      - name: IDL v2 from spel v0.8.0 generate-idl equals idl/lez_program_registry.v2.json
+        run: scripts/idl-v2.sh --check
+      - name: SPEL v0.8 markers (spel-attrs) compile
+        run: cargo check -p lezreg-types --features idl
+      - name: spel v0.8.0 encodes every message as the program decodes it
+        run: |
+          _deps/spel08-root/bin/spel --idl idl/lez_program_registry.v2.json idl > /dev/null
+          cargo test -q -p lezreg-program --test spel_v2_message print_sample_hex -- --nocapture | grep ^SAMPLE > samples.txt
+          python3 -I scripts/spel-encode-check.py _deps/spel08-root/bin/spel idl/lez_program_registry.v2.json samples.txt

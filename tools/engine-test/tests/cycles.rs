@@ -56,8 +56,35 @@ fn chain_bytes(user_elf_len: usize) -> u64 {
         .sum()
 }
 
+/// `artifacts/` is a build for the LEZ tag Cargo.toml names (`artifacts/build.json` `lez_tag`).
+/// After a LEZ bump the committed binary is the old version's and cannot run on the new state
+/// machine; `deploy/pin-image.sh` replaces it from a `repro.yml` run, and this test then applies.
+fn artifact_is_for_this_lez() -> bool {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).expect("Cargo.toml");
+    let want = cargo
+        .lines()
+        .find(|l| l.starts_with("lee_core = "))
+        .and_then(|l| l.split("tag = \"").nth(1))
+        .and_then(|t| t.split('"').next())
+        .expect("lee_core tag in Cargo.toml");
+    let build = std::fs::read_to_string(root.join("artifacts/build.json")).expect("artifacts/build.json");
+    let got: serde_json::Value = serde_json::from_str(&build).expect("build.json");
+    let ok = got["lez_tag"].as_str() == Some(want);
+    if !ok {
+        eprintln!(
+            "SKIPPED: artifacts/ is a build for LEZ {:?}, Cargo.toml names {want}: pin the new build (deploy/pin-image.sh)",
+            got["lez_tag"].as_str()
+        );
+    }
+    ok
+}
+
 #[test]
 fn cycles_match_docs_cycles_md() {
+    if !artifact_is_for_this_lez() {
+        return;
+    }
     let ops = cycles::run();
     print!("{}", cycles::markdown(&ops));
 

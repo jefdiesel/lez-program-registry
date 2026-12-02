@@ -1,8 +1,12 @@
 //! On-chain records (DESIGN §2.3). Borsh; every record starts with `schema: u8 = 1`.
 //!
-//! The `#[account_type]` structs are what the released `spel generate-idl` lists under the
-//! IDL's `accounts[]`; the plain structs they reference land in `types[]`. The generator reaches
+//! The `#[account_type]` structs are what the released `spel generate-idl` v0.7.0 lists under the
+//! v1 IDL's `accounts[]`; the plain structs they reference land in `types[]`. The generator reaches
 //! this file because the program crate names this crate as a `path` dependency.
+//!
+//! The same five records carry SPEL v0.8's `#[state]` marker (feature `idl`; the guest never
+//! builds it): `spel generate-idl` lists them, in this order, as the IDL v2 `state_types` (each
+//! registry actor holds one of them, untagged).
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use spel04_shim_macros::account_type;
@@ -11,6 +15,7 @@ use crate::AccountId;
 
 /// A registry entry. Deployer entries live at actor `(X, REG)`, third-party entries at
 /// `(T, REG)` with `T = pda["lezreg/v1/tp", program, publisher]`.
+#[cfg_attr(feature = "idl", spel_attrs::state)]
 #[account_type]
 pub struct Entry {
     pub schema: u8,
@@ -47,6 +52,7 @@ pub struct Entry {
 }
 
 /// Write-once snapshot of one revision of an entry, at `pda["lezreg/v1/rel", entry, revision_seed]`.
+#[cfg_attr(feature = "idl", spel_attrs::state)]
 #[account_type]
 pub struct Release {
     pub schema: u8,
@@ -64,6 +70,7 @@ pub struct Release {
 
 /// One per entry, written once with it, at `pda["lezreg/v1/link", entry]`: the entry's place in
 /// every list it joined at registration.
+#[cfg_attr(feature = "idl", spel_attrs::state)]
 #[account_type]
 pub struct Link {
     pub schema: u8,
@@ -82,6 +89,7 @@ pub struct Link {
 }
 
 /// Head of a linked list (global, per name, per author, per program's third-party entries).
+#[cfg_attr(feature = "idl", spel_attrs::state)]
 #[account_type]
 pub struct Head {
     pub schema: u8,
@@ -91,6 +99,7 @@ pub struct Head {
 
 /// An entry joining a new author's list after a transfer, at
 /// `pda["lezreg/v1/anode", new_author, entry]`. Written once: an entry joins each list once.
+#[cfg_attr(feature = "idl", spel_attrs::state)]
 #[account_type]
 pub struct AuthorNode {
     pub schema: u8,

@@ -6,9 +6,12 @@
 # 2. Each runner rebuilds once more with the Dockerfile risc0-build 3.0.7 writes, changed only
 #    by `FROM …@sha256:<digest>` and `RUN --network=none` on the compile step (the `lezreg
 #    verify` recipe, §4.2). Its ELF must equal the stock build's.
-# 3. The image id is compared with artifacts/lez_program_registry.imageid when that file exists
-#    (like LEZ's `artifacts` job); otherwise it is printed and uploaded for committing.
-# 4. Golden check: rebuilding LEZ v0.4.0's `clock` program matches LEZ's committed clock.bin.
+# 3. The image id is compared with artifacts/lez_program_registry.imageid when artifacts/build.json
+#    was built against the LEZ tag Cargo.toml names (like LEZ's `artifacts` job). After a LEZ bump
+#    the committed artifact is the old version's: the run prints the new id and uploads it, and
+#    `deploy/pin-image.sh <run id>` commits it (artifacts/, the SDK's REGISTRY_IMAGE_HEX, the
+#    module's KNOWN_REGISTRY_IMAGES, deploy/expected-image-ids.txt).
+# 4. Golden check: rebuilding LEZ v0.4.1's `clock` program matches LEZ's committed clock.bin.
 name: repro
 
 on:
@@ -102,6 +105,8 @@ jobs:
 
       - name: Image id
         run: |
+          LEZ_TAG=$(sed -n 's/^lee_core = .*tag = "\(v[^"]*\)".*/\1/p' Cargo.toml)
+          test -n "$LEZ_TAG"
           cargo run -q --release -p lezreg-engine-test --bin lezreg-imageid -- "out/${GUEST_BIN}.bin" | tee out/imageid.txt
           cut -d' ' -f1 out/imageid.txt > "out/${GUEST_BIN}.imageid"
           {
@@ -112,20 +117,20 @@ jobs:
             echo "  \"manifest_path\": \"${GUEST_MANIFEST}\","
             echo "  \"binary\": \"${GUEST_BIN}\","
             echo "  \"commit\": \"${GITHUB_SHA}\","
+            echo "  \"lez_tag\": \"${LEZ_TAG}\","
             echo "  \"lock_sha256\": \"$(sha256sum Cargo.lock | cut -d' ' -f1)\","
             echo "  \"bin_sha256\": \"$(sha256sum "out/${GUEST_BIN}.bin" | cut -d' ' -f1)\","
             echo "  \"image_id\": \"$(cat "out/${GUEST_BIN}.imageid")\""
             echo "}"
           } > out/build.json
           cat out/build.json
-          if [ -f "artifacts/${GUEST_BIN}.imageid" ]; then
+          committed_tag=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("lez_tag",""))' artifacts/build.json 2>/dev/null || true)
+          if [ -f "artifacts/${GUEST_BIN}.imageid" ] && [ "$committed_tag" = "$LEZ_TAG" ]; then
             diff "artifacts/${GUEST_BIN}.imageid" "out/${GUEST_BIN}.imageid"
-            echo "image id matches artifacts/"
-          else
-            echo "::notice::artifacts/${GUEST_BIN}.imageid not committed yet; this run built $(cat "out/${GUEST_BIN}.imageid")"
-          fi
-          if [ -f "artifacts/${GUEST_BIN}.bin" ]; then
             cmp "artifacts/${GUEST_BIN}.bin" "out/${GUEST_BIN}.bin"
+            echo "image id matches artifacts/ (LEZ ${LEZ_TAG})"
+          else
+            echo "::notice::artifacts/ holds a build for LEZ '${committed_tag:-unknown}', Cargo.toml names ${LEZ_TAG}: not compared. This run built $(cat "out/${GUEST_BIN}.imageid"); pin it with deploy/pin-image.sh ${GITHUB_RUN_ID}"
           fi
 
       - uses: actions/upload-artifact@v4
@@ -162,11 +167,11 @@ jobs:
           export PATH="$HOME/.risc0/bin:$PATH"
           rzup install cargo-risczero "$CARGO_RISCZERO_VERSION"
           rzup install rust
-      - name: Rebuild LEZ v0.4.0 programs and check clock's image id
+      - name: Rebuild LEZ v0.4.1 programs and check clock's image id
         run: |
           docker pull "risczero/risc0-guest-builder@${BUILDER_DIGEST}"
           docker tag "risczero/risc0-guest-builder@${BUILDER_DIGEST}" "risczero/risc0-guest-builder:${BUILDER_TAG}"
-          git clone --depth 1 --branch v0.4.0 https://github.com/logos-blockchain/logos-execution-zone.git lez
+          git clone --depth 1 --branch v0.4.1 https://github.com/logos-blockchain/logos-execution-zone.git lez
           cd lez
           # Same command as LEZ's `just build-artifact lez/programs programs`.
           RISC0_DOCKER_CONTAINER_TAG="$BUILDER_TAG" CARGO_TARGET_DIR=target/lez/programs \
@@ -175,9 +180,8 @@ jobs:
           cmp "$bin" artifacts/lez/programs/clock.bin
           id=$(cd .. && cargo run -q --release -p lezreg-engine-test --bin lezreg-imageid -- "lez/$bin" | cut -d' ' -f1)
           echo "clock image id: $id"
-          # TODO(v0.4.0): pin the v0.4.0 clock.bin risc0 image id prefix/suffix after the first CI run
-          # (or run: cargo run -q --release -p lezreg-engine-test --bin lezreg-imageid -- <lez-v0.4.0>/artifacts/lez/programs/clock.bin).
-          # Note: 7timEoFDdtDAjQdKWNB5GFAHBAtZy6j1hfu6UKvjoki2 in the vectors is the base58 clock system
-          # account id (AccountId::from_system_program_name("clock")), not the 64-hex risc0 image id of clock.bin.
+          # LEZ v0.4.1's committed clock.bin (`spel program-id … --format hex`, 2026-12-02). The base58
+          # 7timEoFD…oki2 in the vectors is the clock's system account id, not this image id.
+          [ "$id" = 64c58dde0d0da8e0a9b8d77e83ed52cb6c9b7e09e71e2313abac6c38278104e3 ]
           [[ "$id" =~ ^[0-9a-f]{64}$ ]]
           echo "clock.bin matches LEZ's committed artifact"

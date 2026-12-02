@@ -197,7 +197,8 @@ impl Engine {
             .filter(|k| seen.insert(k.id))
             .map(|k| Signer::new(&k.secret, nonces[&k.id], INITIAL_KEY_TYPE, INITIAL_KEY_TYPE))
             .collect();
-        let witness = WitnessSet::sign(&tx, &witness_signers);
+        // LEZ v0.4.1 binds every signature to the state's zone.
+        let witness = WitnessSet::sign(&tx, &self.state.zone(), &witness_signers);
         let tx = PublicTransaction::new(tx, witness);
         assert!(tx.message.admission_evidence.is_empty());
         tx

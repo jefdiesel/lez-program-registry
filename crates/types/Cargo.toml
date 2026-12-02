@@ -14,3 +14,10 @@ spel04-shim-macros = { path = "../../spel04-shim/macros" }
 borsh.workspace = true
 sha2.workspace = true
 bs58.workspace = true
+# SPEL v0.8.0's inert IDL markers (`#[message]`, `#[state]`, `#[event]`): a proc-macro with no
+# dependencies, built only with feature `idl` (`cargo check -p lezreg-types --features idl`).
+# `spel generate-idl` reads the markers from source whatever features are on.
+spel-attrs = { git = "https://github.com/logos-co/spel.git", tag = "v0.8.0", optional = true }
+
+[features]
+idl = ["dep:spel-attrs"]

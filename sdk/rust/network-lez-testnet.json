@@ -1,0 +1,42 @@
+{
+  "format": "names-network/1",
+  "version": 2,
+  "revision": 1,
+  "name": "LEZ testnet",
+  "kind": "official",
+  "lez": "0.4",
+  "lez_release": {
+    "tag": "v0.4.1",
+    "commit": "347821138182b9daf09b5a8472ef003d959f51b2",
+    "risc0": "3.1.0",
+    "wire": "v0.4.1"
+  },
+  "chain_id": "0404040404040404040404040404040404040404040404040404040404040404",
+  "zone_id": "52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb",
+  "rpc": "https://testnet.lez.logos.co",
+  "faucet": null,
+  "faucet_kind": null,
+  "limits": {
+    "max_segment_bytes": 98304
+  },
+  "cors": [],
+  "registry": "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U",
+  "programs": {
+    "lns_registry": {
+      "id": "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U",
+      "image_id": "645cfb15eed4809ccd2ebadb0e0c00be182e4564d4530eff085c6a48e89b10dc",
+      "label": "LNS names registry (v8)",
+      "source": "logos-names lns-041-v041"
+    },
+    "lns_nft": {
+      "id": "7vU4ESwYdZC7TjBV6gmyP9TfLZHYm9qRLce5JcfRx3po",
+      "image_id": "a8980e216b6d6a34b42dce50a0026d466aeb681309e596671591c75b3531e8e8",
+      "label": "Logos NFT program (LNS name deeds)"
+    },
+    "program_registry": null
+  },
+  "capabilities": { "private": true, "zones": true },
+  "storage_api": null,
+  "replaces": null,
+  "updated": "2026-12-02"
+}

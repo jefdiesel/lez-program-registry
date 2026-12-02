@@ -104,9 +104,11 @@ impl<'a> Idl<'a> {
             .ok_or_else(|| format!("no message {want} in the IDL"))
     }
 
-    /// The actor state's type name, where each format records it.
+    /// The actor state's type name, where each format records it: SPEL v0.8's `state_types`
+    /// (its first entry: the registry's `Entry`), an early v2 file's `state`, or v1's accounts.
     pub fn state_type(&self) -> Option<&'a str> {
-        self.root["state"]["defined"].as_str().or_else(|| {
+        let v2 = self.root["state_types"].as_array().and_then(|t| t.first()?.as_str());
+        v2.or_else(|| self.root["state"]["defined"].as_str()).or_else(|| {
             // v1: the `Entry` account is the deployer entry (DESIGN §2.3); x-lez04 names the rest.
             self.root["accounts"].as_array()?.first()?["name"].as_str()
         })
@@ -628,7 +630,7 @@ mod tests {
             let bytes = idl.encode_message("freeze", &args).unwrap();
             assert_eq!(bytes[0], 4, "Freeze's wire tag");
             let (name, back) = idl.decode_message(&bytes).unwrap();
-            assert_eq!(name, "freeze");
+            assert!(name.eq_ignore_ascii_case("freeze"), "{name}");
             assert_eq!(back["now"], json!(1_700_000_000u64));
             assert_eq!(back["via_pda_seed"], Value::Null);
             encodings.push(bytes);

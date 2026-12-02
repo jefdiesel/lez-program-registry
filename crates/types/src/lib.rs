@@ -6,6 +6,7 @@
 //! `spel04-shim` (checked by tests in `program/` and `tools/idl-drift/`).
 
 pub mod events;
+pub mod message;
 pub mod pda;
 pub mod records;
 pub mod validate;

@@ -122,8 +122,8 @@ pub struct Network {
 }
 
 /// The built-in networks. `local` is a standalone sequencer on this machine (its registry id
-/// is whatever `chain/deploy.sh` deployed). `testnet` is a placeholder until LEZ testnet 0.4
-/// launches: no RPC and no registry id yet, so commands say so instead of guessing.
+/// is whatever `chain/deploy.sh` deployed). `testnet` is Logos's official LEZ testnet; its RPC
+/// and registry come from the built-in network file (`network_file::BUILTIN_RAW`).
 #[must_use]
 pub fn builtin_network(name: &str) -> Option<Network> {
     match name {

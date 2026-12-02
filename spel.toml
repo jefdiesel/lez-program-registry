@@ -1,0 +1,20 @@
+# SPEL v0.8 configuration for the LEZ Program Registry (logos-co/spel, docs/reference/cli.md
+# "Configuration: spel.toml"). Paths are relative to this file.
+#
+#   spel generate-idl --program lez_program_registry > idl/lez_program_registry.v2.json
+#   spel program-id artifacts/lez_program_registry.bin
+#   spel program-info lez_program_registry --verify
+#
+# `address` is the deployed registry on the official LEZ testnet; deploy/deploy.sh prints the
+# line to put here once the deploy is read back (it runs `spel deploy --no-save`).
+[programs.lez_program_registry]
+# address = ""
+idl = "idl/lez_program_registry.v2.json"
+binary = "artifacts/lez_program_registry.bin"
+# The core crate generate-idl reads: the message enum, the five state records and the events,
+# each marked with spel-attrs (`#[message]`, `#[state]`, `#[event]`).
+core = "crates/types"
+
+[programs.lez_program_registry.idl-gen]
+# The crate is lezreg-types; the IDL name and event namespace are the program's.
+namespace = "lez_program_registry"

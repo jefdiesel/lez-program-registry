@@ -807,7 +807,7 @@ impl Writer {
                 .await
                 .map_err(|e| Error::Wallet(e.to_string()))?;
             // Rotate to a Schnorr key, as the wallet's own transactions do
-            // (`wallet::account_manager::signer`, private in v0.4.0).
+            // (`wallet::account_manager::signer`, private in v0.4.1).
             tx_signers.push(Signer::new(secret, nonces[a], key_type, lee_core::signing_key::KeyType::Schnorr));
         }
         let public_actors = declared.into_iter().map(|a| {
@@ -828,7 +828,14 @@ impl Writer {
             Vec::new(),
         );
         debug_assert!(msg.admission_evidence.is_empty());
-        let witness = WitnessSet::sign(&msg, &tx_signers);
+        // LEZ v0.4.1 binds every signature to the chain's zone (the wallet's configured zone, else
+        // the sequencer's `getZoneId`).
+        let zone = self
+            .w
+            .zone()
+            .await
+            .map_err(|e| Error::Wallet(format!("reading the chain's zone: {e:?}")))?;
+        let witness = WitnessSet::sign(&msg, &zone, &tx_signers);
         let tx = PublicTransaction::new(msg, witness);
         let tx_bytes = borsh::to_vec(&tx).map(|v| v.len()).unwrap_or(0);
         let hash = self

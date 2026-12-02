@@ -35,14 +35,11 @@
 set -eu
 
 REPO=jefdiesel/lez-program-registry
-# r0vm 3.1.0: RISC Zero's release assets and their SHA-256 (GitHub's recorded digests).
+# r0vm 3.1.0: RISC Zero's release assets and their SHA-256 (GitHub's recorded digests, checked
+# against a download 2026-12-02).
 R0VM_URL=https://github.com/risc0/risc0/releases/download/v3.1.0
-# TODO(v0.4.0): compute and replace R0VM_MACOS_ARM64 with:
-#   curl -fsSL https://github.com/risc0/risc0/releases/download/v3.1.0/cargo-risczero-aarch64-apple-darwin.tgz | shasum -a 256
-R0VM_MACOS_ARM64=TODO_SHA256_R0VM_3_1_0_MACOS_ARM64
-# TODO(v0.4.0): compute and replace R0VM_LINUX_X86_64 with:
-#   curl -fsSL https://github.com/risc0/risc0/releases/download/v3.1.0/cargo-risczero-x86_64-unknown-linux-gnu.tgz | sha256sum
-R0VM_LINUX_X86_64=TODO_SHA256_R0VM_3_1_0_LINUX_X86_64
+R0VM_MACOS_ARM64=3b50b0393b8e4158e7129add4cfe0cbc536e994b5abc6a3a435e1e6b841c0990
+R0VM_LINUX_X86_64=415ca205d4408f5d768b9e4d623f2aac6b869329a6cf965f0c57a88a6dbb5871
 # Logos Storage v0.5.3: logos-storage/logos-storage-nim release assets and their SHA-256.
 STORAGE_URL=https://github.com/logos-storage/logos-storage-nim/releases/download/v0.5.3
 STORAGE_MACOS_ARM64=7f32f62a14e555399ee003f11d1e29bba9b6ff842d973f38b5b280f018c2f6ab

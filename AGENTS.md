@@ -10,12 +10,17 @@ Every `lezreg` command, in one table: README §"All commands".
 
 ## The live registry
 
-| | |
-|---|---|
-| Network | LEZ 0.4.0 is released; Logos's public testnet 0.4 upgrade is pending. This address is a test network run by this project (currently still on v0.4.0-rc3 until redeployed on v0.4.0), not Logos's public testnet. It is reset now and then; a reset wipes every entry and changes the id below. |
-| Sequencer | `https://lez.nameswallet.app/` |
-| Registry id | `7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82` |
-| Network file | embedded as `sdk/rust/network-rc3.json`: a lezreg built from this repo reaches it with `--network testnet` |
+**This branch (`lez-041-spel08`) targets Logos's official LEZ testnet (LEZ v0.4.1)**, built and
+deployed with SPEL v0.8 (`spel.toml`, `deploy/RUNBOOK.md`). The registry is **not deployed there
+yet**: `deploy/` is the prepared kit. Until it is, the only live registry is the rc3 one below,
+which a v0.4.1 build of lezreg can read but not write (v0.4.1 binds signatures to a zone).
+
+| | Official LEZ testnet (target) | Our rc3 test network (current) |
+|---|---|---|
+| LEZ | v0.4.1, channel `0404…04`, zone `52a0e231…1bcb` | v0.4.0-rc3 |
+| Sequencer | `https://testnet.lez.logos.co` (no browser CORS) | `https://lez.nameswallet.app/` |
+| Registry id | after the deploy: `deploy/state/network.json` | `7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82` |
+| Network file | `sdk/rust/network-lez-testnet.json` (`--network testnet`) | `sdk/rust/network-rc3.json` (`LEZREG_NETWORK_FILE=`) |
 
 ## Rules for agents
 
@@ -103,6 +108,10 @@ of program (`docs/CYCLES.md`).
 - `lezreg add` from a GitHub URL: the dry run prints `plan sha256`; sending needs
   `--yes --plan-sha256 <hash>` (the person passes it, never an agent on its own). Module tests: `cd module/rust-lib && cargo test` (needs
   `module/logos-rust-sdk-src`, see `module.yml`); no test touches the network.
+- SPEL v0.8: `scripts/idl-v2.sh [--check]` regenerates `idl/lez_program_registry.v2.json` with the
+  released `spel generate-idl` v0.8.0 from `crates/types` (`spel.toml`); `cargo check -p
+  lezreg-types --features idl` compiles the markers. Deploy kit: `deploy/RUNBOOK.md`,
+  `deploy/test-dry-run.sh`.
 - Offline IDL tools, no chain needed: `lezreg idl encode|decode --idl F`, `lezreg call --idl F
   --message M --args JSON --plan` (sends nothing), `lezreg image-id <elf|bin> --compare <hex>`.
 - The whole walk an evaluator runs: `scripts/demo.sh` (starts its own sequencer and Storage

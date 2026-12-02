@@ -535,7 +535,7 @@
         "name": "lez_program_registry",
         "program_version": "0.1.0"
       },
-      "sha256": "716e552b39d559fdd70ad501aec72c3766ea29834f3b8e76442b0bc39d0c885b",
+      "sha256": "d0bee3328becf36074a9209d45913912d9d4c8b46833479e11985082a10eb1b8",
       "status": "ok"
     },
     "sdk/fixtures/idl/garbage.json": {

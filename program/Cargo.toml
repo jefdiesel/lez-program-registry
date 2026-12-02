@@ -18,3 +18,4 @@ lezreg-types = { path = "../crates/types" }
 
 [dev-dependencies]
 lee_core = { workspace = true, features = ["host"] }
+hex.workspace = true

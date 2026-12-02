@@ -1,7 +1,7 @@
 # The Logos modules (DESIGN §8.3 item 7, milestone M6): build program_registry and
 # registry_browser as .lgx packages with the pinned logos-module-builder, run their unit tests,
 # then install the core module into logosctl (the Logos Core runtime Basecamp runs on), load it
-# and use it against a real LEZ v0.4.0 standalone sequencer with the registry deployed:
+# and use it against a real LEZ v0.4.1 standalone sequencer with the registry deployed:
 #
 # 1. `call program_registry resolve_program <REG>` must name lez_program_registry (the M6 exit
 #    check), and `program_label` / `get_idl` must answer;
@@ -28,8 +28,8 @@ on:
 
 env:
   # Keep these equal to e2e.yml's (one sequencer cache for both).
-  LEZ_TAG: v0.4.0
-  LEZ_COMMIT: "a255b42c"  # quoted: a hex commit can read as a number in YAML
+  LEZ_TAG: v0.4.1
+  LEZ_COMMIT: "34782113"  # quoted: a hex commit can read as a number in YAML
   # The builder module/flake.nix and registry_browser/flake.nix pin (Basecamp 0.3.x's).
   BUILDER_REV: de169fd45d7bdf6e28ce1f151b4c34880523ace9
   LOGOSCTL_VERSION: "0.3.2"

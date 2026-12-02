@@ -297,10 +297,10 @@ mod tests {
         assert_eq!(net.chain_id.as_deref(), Some(profile.chain_id.as_str()));
         assert_eq!(net.registry, profile.registry);
         assert_eq!(net.lns, profile.lns);
-        assert!(
-            net.registry_images
-                .contains(&profile.registry_image.unwrap())
-        );
+        // The official profile names a registry image once the registry is deployed there.
+        if let Some(image) = profile.registry_image {
+            assert!(net.registry_images.contains(&image));
+        }
         unsafe { std::env::remove_var("LEZREG_CONFIG_DIR") };
         std::fs::remove_dir_all(dir).unwrap();
     }
