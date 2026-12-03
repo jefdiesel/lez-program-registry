@@ -247,6 +247,8 @@ pub struct ProgramRegistry {
     checked: std::collections::HashMap<(String, [u8; 32]), (Value, u64)>,
     /// `check_app` results by [`entry_check_key`] or [`app_check_key`].
     app_checks: std::collections::HashMap<String, AppCheck>,
+    /// Set when saved settings pointed at our rc3 test chain and were dropped on load.
+    moved_from_rc3: bool,
 }
 
 /// One kept `check_app` result: its answer, its verdict, the descriptor the verdict was bound
@@ -268,7 +270,7 @@ impl AppCheck {
 
 impl ProgramRegistry {
     fn with_settings(sequencer: String, registry: Option<AccountId>, storage_api: String, lns: Option<AccountId>, basecamp_data: Option<PathBuf>) -> Self {
-        Self { sequencer, registry, storage_api, lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, checked: std::collections::HashMap::new(), app_checks: std::collections::HashMap::new() }
+        Self { sequencer, registry, storage_api, lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, checked: std::collections::HashMap::new(), app_checks: std::collections::HashMap::new(), moved_from_rc3: false }
     }
 }
 
@@ -287,11 +289,39 @@ impl Default for ProgramRegistry {
         if let Some(image) = profile.as_ref().and_then(|p| p.registry_image) {
             me.registry_images.push(image);
         }
-        if let Some(saved) = config_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        if let Some(mut saved) = config_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            me.moved_from_rc3 = drop_rc3_settings(&mut saved);
             let _ = me.apply(&saved);
         }
         me
     }
+}
+
+/// Registry ids and sequencer of our earlier rc3 test chain (lez.nameswallet.app), which
+/// 0.4.x builds had as their default.
+const RC3_SEQUENCER_HOST: &str = "lez.nameswallet.app";
+const RC3_IDS: &[&str] = &[
+    "7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82",
+    "6YWH8dnosbBhXQqpmA6GNy4oG93i2vVSxJm18A32VayN",
+    "6Yxj5k8AiuBSuMAYVQFGrYKjJGUSSaWWgoB9D9XXN3gA",
+];
+
+/// Saved settings that still point at our rc3 test chain: drop the chain settings
+/// (`sequencer`, `registry`, `lns`, `registry_images`) so the build's default, the LEZ testnet
+/// (v0.4.1), is used. A sequencer the person chose that isn't the rc3 one stays. Returns
+/// whether anything was dropped.
+fn drop_rc3_settings(saved: &mut Value) -> bool {
+    let rc3_sequencer = saved.get("sequencer").and_then(Value::as_str).is_some_and(|s| s.contains(RC3_SEQUENCER_HOST));
+    let rc3_ids = ["registry", "lns"].iter().any(|k| saved.get(*k).and_then(Value::as_str).is_some_and(|v| RC3_IDS.contains(&v)));
+    if !(rc3_sequencer || rc3_ids) {
+        return false;
+    }
+    if let Some(map) = saved.as_object_mut() {
+        for key in ["sequencer", "registry", "lns", "registry_images"] {
+            map.remove(key);
+        }
+    }
+    true
 }
 
 fn reply(r: Result<Value, String>) -> String {
@@ -321,6 +351,9 @@ fn reply_coded(r: Result<Value, writes::Failure>) -> String {
 /// LNS app checks, docs/APPS.md, once their root recomputation lands), any package that calls
 /// itself `registry_browser` and gets installed in its place is trusted the same way.
 const TRUSTED_APPS: &[&str] = &["registry_browser"];
+
+/// Told once settings from our rc3 test chain were dropped on load.
+const MOVED_NOTE: &str = "Moved to the LEZ testnet (v0.4.1). Settings for our earlier test network were cleared.";
 
 fn trusted(caller: &logos_rust_sdk::LogosCaller) -> bool {
     matches!(caller, logos_rust_sdk::LogosCaller::HostAnchor) || TRUSTED_APPS.iter().any(|app| caller.is_module(app))
@@ -929,7 +962,8 @@ impl ProgramRegistry {
         json!({"sequencer": self.sequencer, "registry": self.registry.map(|r| r.to_base58()), "storage_api": self.storage_api,
                "lns": self.lns.map(|l| l.to_base58()), "basecamp_data": self.basecamp_data.as_ref().map(|d| d.display().to_string()),
                "cli": self.cli.as_ref().map(|d| d.display().to_string()),
-               "registry_images": KNOWN_REGISTRY_IMAGES.iter().map(|i| (*i).to_owned()).chain(self.registry_images.iter().map(hex::encode)).collect::<Vec<_>>()})
+               "registry_images": KNOWN_REGISTRY_IMAGES.iter().map(|i| (*i).to_owned()).chain(self.registry_images.iter().map(hex::encode)).collect::<Vec<_>>(),
+               "note": if self.moved_from_rc3 { Value::from(MOVED_NOTE) } else { Value::Null }})
     }
 
     fn reader(&self) -> Result<Registry<HttpRpc>, String> {
@@ -2302,11 +2336,11 @@ mod tests {
         assert_eq!(m.shown()["lns"], Value::Null);
     }
 
-    /// Live read of our rc3 chain's LNS (the built-in network file): jef05 carries an NFT deed,
+    /// Live read of LNS on the built-in network (the LEZ testnet, v0.4.1): jef05 carries an NFT deed,
     /// a version-7 record, which SDKs before cec2133 refused to decode. Needs the network, so it
     /// is not in the default run: `cargo test -- --ignored live_`.
     #[test]
-    #[ignore = "reads the live rc3 chain"]
+    #[ignore = "reads the live LEZ testnet"]
     fn live_a_deeded_lns_name_reads() {
         let mut m = ProgramRegistry::default();
         let v = parsed(&m.publisher_apps("jef05".into()));
@@ -3451,5 +3485,47 @@ mod tests {
         .unwrap();
         assert!(plan["uploads"]["descriptor"].is_null() && plan["uploads"]["stub"].is_null());
         assert!(take_upload(&plan["change"]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod lez_testnet_default {
+    use super::*;
+
+    #[test]
+    fn the_built_in_network_is_the_lez_testnet() {
+        let profile = network_file::builtin().unwrap();
+        assert_eq!(profile.rpc, "https://testnet.lez.logos.co");
+        assert_eq!(profile.registry.unwrap().to_base58(), "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP");
+        assert_eq!(profile.lns.unwrap().to_base58(), "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U");
+        // Our rc3 test chain's file still reads, for reference.
+        let rc3 = network_file::parse(network_file::RC3_RAW).unwrap();
+        assert_eq!(rc3.rpc, "https://lez.nameswallet.app/");
+    }
+
+    #[test]
+    fn rc3_settings_are_dropped_once_and_others_kept() {
+        let mut saved = json!({"sequencer": "https://lez.nameswallet.app/", "registry": "7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82",
+                               "lns": "6Yxj5k8AiuBSuMAYVQFGrYKjJGUSSaWWgoB9D9XXN3gA", "registry_images": ["00"], "cli": "/opt/lezreg"});
+        assert!(drop_rc3_settings(&mut saved));
+        assert_eq!(saved, json!({"cli": "/opt/lezreg"}));
+        // An rc3 registry id under another sequencer is dropped too.
+        let mut saved = json!({"sequencer": "http://127.0.0.1:3062", "registry": "6YWH8dnosbBhXQqpmA6GNy4oG93i2vVSxJm18A32VayN"});
+        assert!(drop_rc3_settings(&mut saved));
+        assert_eq!(saved, json!({}));
+        // A person's own sequencer and registry stay.
+        let mut saved = json!({"sequencer": "http://127.0.0.1:3062", "registry": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP"});
+        assert!(!drop_rc3_settings(&mut saved));
+        assert_eq!(saved["sequencer"], "http://127.0.0.1:3062");
+        let mut saved = json!({});
+        assert!(!drop_rc3_settings(&mut saved));
+    }
+
+    #[test]
+    fn the_note_shows_only_after_a_move() {
+        let mut m = ProgramRegistry::with_settings("https://testnet.lez.logos.co".into(), None, lezreg_sdk::storage::DEFAULT_API.into(), None, None);
+        assert_eq!(m.shown()["note"], Value::Null);
+        m.moved_from_rc3 = true;
+        assert_eq!(m.shown()["note"], MOVED_NOTE);
     }
 }

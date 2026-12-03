@@ -7,7 +7,11 @@
 use lezreg_sdk::types::AccountId;
 use serde_json::Value;
 
-pub const BUILTIN_RAW: &str = include_str!("../network-rc3.json");
+/// The default network: Logos's LEZ testnet (v0.4.1), where the registry is deployed
+/// (6yM4pBfz…iCP). Our rc3 test chain's file stays beside it as [`RC3_RAW`].
+pub const BUILTIN_RAW: &str = include_str!("../network-lez-testnet.json");
+/// Our earlier rc3 test chain (lez.nameswallet.app), kept for settings that still point at it.
+pub const RC3_RAW: &str = include_str!("../network-rc3.json");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetworkFile {

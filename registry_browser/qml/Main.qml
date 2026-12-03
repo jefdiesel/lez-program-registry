@@ -533,6 +533,12 @@ Item {
             Action { label: "+ Add"; strong: true; enabledNow: !!(root.config && root.config.registry) && root.unifiedOk; onPressed: root.startAdd() }
             Action { label: root.settingsOpen ? "Close settings" : "Settings"; onPressed: root.settingsOpen = !root.settingsOpen }
         }
+        Text { textFormat: Text.PlainText
+            Layout.fillWidth: true
+            visible: !!(root.config && root.config.note)
+            text: root.config && root.config.note ? Logic.clean(root.config.note) : ""
+            color: root.dim; font.family: root.sans; font.pixelSize: root.px(13); wrapMode: Text.WordWrap
+        }
 
         // Settings: which sequencer and registry the module reads.
         Rectangle {
