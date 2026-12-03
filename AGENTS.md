@@ -10,16 +10,16 @@ Every `lezreg` command, in one table: README §"All commands".
 
 ## The live registry
 
-**This branch (`lez-041-spel08`) targets Logos's official LEZ testnet (LEZ v0.4.1)**, built and
-deployed with SPEL v0.8 (`spel.toml`, `deploy/RUNBOOK.md`). The registry is **not deployed there
-yet**: `deploy/` is the prepared kit. Until it is, the only live registry is the rc3 one below,
-which a v0.4.1 build of lezreg can read but not write (v0.4.1 binds signatures to a zone).
+**Logos's official LEZ testnet (LEZ v0.4.1)**: deployed 2026-12-02 with SPEL v0.8 (`spel deploy`
+from logos-co/spel PR #309, `deploy/RUNBOOK.md`), registered in itself. `--network testnet`
+reaches it. The older registry on this project's rc3 test network is still up, read-only for a
+v0.4.1 build of lezreg (v0.4.1 binds signatures to a zone).
 
-| | Official LEZ testnet (target) | Our rc3 test network (current) |
+| | Official LEZ testnet (live) | Our rc3 test network (older) |
 |---|---|---|
 | LEZ | v0.4.1, channel `0404…04`, zone `52a0e231…1bcb` | v0.4.0-rc3 |
 | Sequencer | `https://testnet.lez.logos.co` (no browser CORS) | `https://lez.nameswallet.app/` |
-| Registry id | after the deploy: `deploy/state/network.json` | `7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82` |
+| Registry id | `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` (image `b234bacf…850f`) | `7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82` |
 | Network file | `sdk/rust/network-lez-testnet.json` (`--network testnet`) | `sdk/rust/network-rc3.json` (`LEZREG_NETWORK_FILE=`) |
 
 ## Rules for agents

@@ -1,15 +1,15 @@
-# Cycles, gas and fees of the LEZ Program Registry (LEZ v0.4.0-rc3)
+# Cycles, gas and fees of the LEZ Program Registry (LEZ v0.4.1)
 
 This document gives the cycle count of every on-chain operation of the registry, and the gas and
-fee a real transaction pays for it on LEZ v0.4.0-rc3 (`bafd07be`). The LP-0023 spec asks for it
+fee a real transaction pays for it on LEZ v0.4.1 (`3478211`), the official LEZ testnet's version. The LP-0023 spec asks for it
 ("Document cycle count usage for each on-chain operation (register, update)"). Every number
 below was measured, not estimated. The last section says how to reproduce each one.
 
 ## What an author pays, in plain words
 
-Registry operations are cheap and flat. A registration costs 165k to 345k execution gas
-(about 1.3M to 2.8M native units at today's minimum base fees). An update costs 67k to 233k
-(0.5M to 1.9M). A transfer costs about 100k and a freeze 27k to 48k. These costs depend only
+Registry operations are cheap and flat. A registration costs 181k to 365k execution gas
+(about 1.4M to 2.9M native units at minimum base fees). An update costs 73k to 242k
+(0.6M to 1.9M). A transfer costs about 119k and a freeze 30k to 51k. These costs depend only
 on the size of the metadata, not on the program. The program's size is paid once, when it is
 deployed, and since rc3 it is paid twice per byte:
 
@@ -21,14 +21,14 @@ deployed, and since rc3 it is paid twice per byte:
   about one gas per byte of the program.
 
 At base fees of 8, a deploy therefore costs about 24 native units per byte of program plus about
-1.5M for the registration. That is about 10.5M for a 430 KB program, 13.3M for the registry's
-own 555 KB binary and 24.7M for a 1 MB program. The registration part (`DeployAndRegister`'s
-registry transitions, 187,776 cycles) is the same at every size. Updating metadata never
+1.5M for the registration. That is about 11.2M for a 430 KB program, 14.3M for the registry's
+own 587 KB binary and 25.4M for a 1 MB program. The registration part (`DeployAndRegister`'s
+registry transitions, 217,209 cycles; 42 more for the 1 MB program) does not grow with size. Updating metadata never
 touches the program, so an update costs the same for a 10 KB program as for a 2 MB one.
 Upgrading the code (`UpdateHeader`, outside the registry) costs the program's size in gas
 again, plus the new segments.
 
-## Gas and fees in rc3 (what the numbers mean)
+## Gas and fees since rc3 (what the numbers mean)
 
 - **Execution gas** of a public transaction is the cycles settlement charges, `ExecutionCharge::cycles`:
   - the risc0 user cycles of every guest transition (each delivery of the root message, and of
@@ -54,9 +54,9 @@ again, plus the new segments.
 ## Every operation
 
 Measured on the committed registry binary `artifacts/lez_program_registry.bin` (image
-`5ffbf8f5…6bdc`, 555,272 B). Every transaction declares a fee, as a real client's does. The
-transition cells give the user cycles of each guest transition, in execution order. `R` is a
-registry delivery, `F` the forwarder (the owner program in the PDA case) and `L` the loader.
+`b234bacf…850f`, 587,032 B, the code deployed on the official testnet). Every transaction declares a fee, as a real client's does. The
+transition cells give the user cycles of each guest transition, in execution order
+(`cargo run --release -p lezreg-engine-test --bin lezreg-cycles` prints this table).
 
 Field sets:
 
@@ -68,29 +68,28 @@ Field sets:
 Every registration uses a new name and a new author, so it creates both index heads, which is
 the most a registration writes. The exception is the row marked "taken name".
 
-| Operation | Case | Transitions (user cycles) | Execution gas | Data bytes | Fee at 8/8 |
-|---|---|---|---:|---:|---:|
-| RegisterDeployer | min fields, author = X (one signature) | R 43,764 + 24,249 + 24,679 + 25,125 + 25,029 + 21,663 | 164,509 | 1,043 | 1,324,416 |
-| RegisterDeployer | typical fields, author ≠ X (two signatures) | R 53,570 + 27,682 + 25,116 + 25,367 + 25,260 + 22,006 + 8,437 | 187,438 | 1,591 | 1,512,232 |
-| RegisterDeployer | worst-case fields, author ≠ X | R 106,510 + 45,259 + 25,152 + 25,352 + 25,233 + 22,185 + 8,437 | 258,128 | 3,317 | 2,091,560 |
-| RegisterDeployer | typical fields, taken name, author = X | R 52,584 + 27,682 + 25,116 + 26,565 + 26,016 + 22,749 | 180,712 | 1,351 | 1,456,504 |
-| RegisterDeployer | the registry's own entry at launch (REG signs), typical | R 52,449 + 27,682 + 23,725 + 24,466 + 24,354 + 21,173 | 173,849 | 1,358 | 1,401,656 |
-| RegisterDeployer | `via_pda_seed` through an owner program, typical | F 15,727 + R 55,916 + 27,682 + 25,170 + 25,314 + 25,205 + 21,851 | 196,865 ¹ | 1,553 ¹ | 1,587,344 ¹ |
-| RegisterThirdParty | min fields | R 48,279 + 27,119 + 24,249 + 24,306 + 24,972 + 24,827 + 24,848 + 21,385 | 219,985 | 1,171 | 1,769,248 |
-| RegisterThirdParty | typical fields | R 58,162 + 32,784 + 27,682 + 24,977 + 25,338 + 25,187 + 25,208 + 21,877 | 241,215 | 1,481 | 1,941,568 |
-| RegisterThirdParty | worst-case fields | R 114,142 + 59,535 + 45,259 + 25,152 + 25,352 + 25,189 + 26,477 + 22,904 | 344,010 | 3,204 | 2,777,712 |
-| Update | one field (version), author = X (inline) | R 42,730 + 24,249 | 66,979 | 553 | 540,256 |
-| Update | one field (version), author ≠ X (`PatchEntry`) | R 17,721 + 47,424 + 27,682 | 92,827 | 621 | 747,584 |
-| Update | typical: version, description, IDL; author ≠ X | R 20,431 + 49,845 + 27,682 | 97,958 | 776 | 789,872 |
-| Update | every field at its limit, author ≠ X | R 61,468 + 126,595 + 45,259 | 233,322 | 2,857 | 1,889,432 |
-| Update | third-party entry, one field | R 17,721 + 49,856 + 27,682 | 95,259 | 621 | 767,040 |
-| TransferAuthor | both sign | R 21,744 + 36,918 + 20,867 + 15,504 + 8,437 | 103,470 | 904 | 834,992 |
-| Freeze | author = X (inline) | R 26,962 | 26,962 | 440 | 219,216 |
-| Freeze | author ≠ X (`PatchEntry`) | R 12,122 + 35,496 | 47,618 | 504 | 384,976 |
-| DeployAndRegister | typical fields, author ≠ X, any program size | R 53,908 + L *(program size)* + R 27,682 + 25,116 + 25,367 + 25,260 + 22,006 + 8,437 | 187,776 + loader | 1,687 | see below |
+| Operation | Case | Transitions (user cycles) | Registry guest cycles | Loader gas | Execution gas | Data bytes | Fee at base fees 8/8 |
+|---|---|---|---:|---:|---:|---:|---:|
+| RegisterDeployer | the registry's own entry at launch (REG signs), typical fields | registry 57570 + registry 30019 + registry 26529 + registry 27270 + registry 27158 + registry 23643 | 192189 | 0 | 192189 | 1438 | 1549016 |
+| RegisterDeployer | min fields, author = X (one signature) | registry 48347 + registry 26585 + registry 27573 + registry 27354 + registry 27258 + registry 23993 | 181110 | 0 | 181110 | 1123 | 1457864 |
+| RegisterDeployer | typical fields, author ≠ X (two signatures) | registry 61955 + registry 30019 + registry 27879 + registry 27823 + registry 27716 + registry 24323 + registry 11287 | 211002 | 0 | 211002 | 1742 | 1701952 |
+| RegisterDeployer | worst-case fields, author ≠ X | registry 114068 + registry 47590 + registry 28093 + registry 28209 + registry 28090 + registry 24655 + registry 11287 | 281992 | 0 | 281992 | 3468 | 2283680 |
+| RegisterDeployer | typical fields, taken name, author = X | registry 57413 + registry 30019 + registry 27879 + registry 29376 + registry 28448 + registry 25066 | 198201 | 0 | 198201 | 1431 | 1597056 |
+| RegisterDeployer | via_pda_seed through an owner program, typical fields | forwarder 18318 + registry 61010 + registry 30019 + registry 27601 + registry 28072 + registry 27963 + registry 24105 | 198770 | 0 | 217088 | 1601 | 1749512 |
+| RegisterThirdParty | min fields | registry 52580 + registry 29455 + registry 26585 + registry 27389 + registry 27581 + registry 27436 + registry 27457 + registry 23986 | 242469 | 0 | 242469 | 1253 | 1949776 |
+| RegisterThirdParty | typical fields | registry 62260 + registry 34657 + registry 30019 + registry 27881 + registry 27997 + registry 27846 + registry 27867 + registry 24335 | 262862 | 0 | 262862 | 1563 | 2115400 |
+| RegisterThirdParty | worst-case fields | registry 115069 + registry 63712 + registry 47590 + registry 28093 + registry 28209 + registry 28046 + registry 29466 + registry 25374 | 365559 | 0 | 365559 | 3286 | 2950760 |
+| Update | one field (version), author ≠ X (PatchEntry) | registry 21329 + registry 48674 + registry 30019 | 100022 | 0 | 100022 | 665 | 805496 |
+| Update | typical (version, description, IDL), author ≠ X | registry 23596 + registry 50865 + registry 30019 | 104480 | 0 | 104480 | 820 | 842400 |
+| Update | every field at its limit, author ≠ X | registry 64826 + registry 130161 + registry 47590 | 242577 | 0 | 242577 | 2901 | 1963824 |
+| Update | one field (version), author = X (inline) | registry 47313 + registry 26585 | 73898 | 0 | 73898 | 596 | 595952 |
+| Update | third-party entry, one field (version) | registry 21328 + registry 49880 + registry 30019 | 101227 | 0 | 101227 | 665 | 815136 |
+| TransferAuthor | alice → carol, both sign | registry 29329 + registry 36897 + registry 23759 + registry 17838 + registry 11287 | 119110 | 0 | 119110 | 987 | 960776 |
+| Freeze | author ≠ X (PatchEntry) | registry 15659 + registry 35573 | 51232 | 0 | 51232 | 547 | 414232 |
+| Freeze | author = X (inline) | registry 30871 | 30871 | 0 | 30871 | 482 | 250824 |
 
-¹ The forwarder is a test guest built on the measuring machine, so its 15,727 cycles (and this
-row's totals) can differ by a few cycles elsewhere. The registry rows do not.
+The `via_pda_seed` row runs the forwarder, a test guest built on the measuring machine, so its
+cycles (and that row's totals) can differ by a few cycles elsewhere. The registry rows do not.
 
 What the transitions are:
 
@@ -98,7 +97,7 @@ What the transitions are:
   transition and the one that grows with the field sizes.
 - **Then one transition each** for the release snapshot, the global head, the name head, the
   author head and the link.
-- **The co-signer probe.** Its 8,437 cycles appear only when someone other than the root must
+- **The co-signer probe.** Its 11,287 cycles appear only when someone other than the root must
   also sign.
 - **Third-party entries** add the `IndexProgram` hop.
 - **Update and Freeze by a non-root author** go through `PatchEntry` at the entry: one more
@@ -117,21 +116,28 @@ one `DeployAndRegister` (or a plain loader `CreateHeader`, then `RegisterDeploye
 
 | Program | Binary | User ELF | Segments | `WriteSegment` gas / fee (all) | `DeployAndRegister` gas | loader part | `DeployAndRegister` fee | **Deploy + register, total fee at 8/8** |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| forwarder (test guest) ² | 329,920 | 297,496 | 4 | 199,274 / 3,987,856 | 485,392 | 297,616 | 3,896,632 | **7,884,488** |
-| ~430 KB (`lezreg_ballast_430k`) ² | 438,380 | 405,956 | 5 | 307,772 / 5,727,008 | 593,890 | 406,114 | 4,764,616 | **10,491,624** |
-| the registry itself (`artifacts/`) | 555,272 | 522,848 | 6 | 424,702 / 7,601,072 | 710,820 | 523,044 | 5,700,056 | **13,301,128** |
-| ~1 MB (`lezreg_ballast_1m`) ² | 1,028,196 | 995,772 | 11 | 897,816 / 15,186,816 | 1,183,934 | 996,158 | 9,484,968 | **24,671,784** |
+| forwarder (test guest) ² | 348,540 | 316,116 | 4 | 217,894 / 4,288,176 | 533,445 | 316,236 | 4,282,272 | **8,570,448** |
+| ~430 KB (`lezreg_ballast_430k`) ² | 459,348 | 426,924 | 5 | 328,740 / 6,065,496 | 644,291 | 427,082 | 5,169,040 | **11,234,536** |
+| the registry itself (`artifacts/`) | 587,032 | 554,608 | 6 | 456,462 / 8,112,832 | 772,013 | 554,804 | 6,190,816 | **14,303,648** |
+| ~1 MB (`lezreg_ballast_1m`) ² | 1,049,132 | 1,016,708 | 11 | 918,752 / 15,528,392 | 1,234,345 | 1,017,094 | 9,889,472 | **25,417,864** |
 
 ² Built on the measuring machine from `tools/engine-test/helper-methods/guest`. The ballast
 programs embed 128 KiB and 704 KiB of fixed bytes. Their sizes, and so their gas, can differ by
 a few bytes with another toolchain. The loader's charge is checked against the formula above on
 every run, whatever the size.
 
-The plain loader path on the registry's chain, for comparison: `CreateHeader` costs 523,044 gas
-and 432 data bytes (4,187,808). `UpdateHeader`, which repoints a program at new code, costs
-523,110: the chain plus the 66-byte header.
+The plain loader path on the registry's chain, for comparison: `CreateHeader` costs 554,804 gas
+and 507 data bytes (4,442,488). `UpdateHeader`, which repoints a program at new code, costs
+554,870: the chain plus the 66-byte header.
 
-## On chain (rc3 standalone sequencer)
+## On the official LEZ testnet (v0.4.1), 2026-12-02
+
+The real deploy (deploy/RUNBOOK.md "Deployed"): `spel deploy` of the 587,032 B binary (6 segments
+plus the header) and the self-entry `RegisterDeployer` at (R, R) (simulated 189,324 cycles, gas
+limit 283,986, fee 1,527,552, 1,619 bytes). The local v0.4.1 rehearsal of the same steps spent
+13,225,936 in total (deploy/rehearsal-results.txt).
+
+## On chain (rc3 standalone sequencer; the earlier build, kept for the record)
 
 `tools/cycle-bench/chain-costs.sh` ran on a fresh local v0.4.0-rc3 sequencer. It deployed the
 registry from `artifacts/` with `chain/deploy.sh`, then sent each operation with lezreg. The

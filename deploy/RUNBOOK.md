@@ -6,6 +6,23 @@ deploy; **Jef runs every send** and holds the wallet.
 
 Measured numbers (fees, timings) are from the local v0.4.1 rehearsal: `deploy/rehearsal-results.txt`.
 
+## Deployed (2026-12-02)
+
+| | |
+|---|---|
+| Registry (program id = header account) | `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` |
+| Image | `b234bacfc4b8bd52b83334ab682e50f84d0be20f619e9560ffb19bf44474850f` (repro run 46983019681, `deploy/expected-image-ids.txt`) |
+| Source | commit `094d1f293861254552f0c20f894bf8f7fa0ca13e` |
+| Deployed with | spel from logos-co/spel PR #309 at `ad0e023` (binary sha256 `af7c205f…686f`), lezreg from 094d1f2 |
+| Transactions | 6 segments + header, blocks 2553–2563 (header tx `9f0f8353…6b8a`); self-entry `RegisterDeployer` at (R, R), block 2564, tx `3b6b7ae0…c93df`, fee 1,527,552 |
+| Payer | `57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD`: funded 60,000,000, left 44,884,456 (15.1 M spent, two stalled attempts included) |
+| Upgrade key | in the deploy wallet (backed up twice, off this repository) |
+
+The first two `--send` attempts stopped at "Transaction not found in preconfigured amount of
+blocks": the official sequencer can take longer than the wallet's default polling to include a
+transaction. Raise `seq_tx_poll_max_blocks` and `seq_poll_max_retries` to 15 in the deploy
+wallet's `wallet_config.json` before sending.
+
 ## 0. Rules
 
 - No key, recovery phrase or password goes into `params.toml`, a log, a commit or a chat. Keys

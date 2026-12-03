@@ -30,6 +30,8 @@ const KEY_DOMAIN: &[u8] = b"logos-names/v5/key";
 const NAME_SEED_DOMAIN: &[u8] = b"logos-names/v5/name/";
 const RECORD_SEAL: &[u8] = b"logos-names/v5/record";
 const OWNER_DOMAIN: &[u8] = b"logos-names/v5/owner";
+/// LNS v8 (registry v8, LEZ 0.4.1): a top-level name lives at `tiered_id(id, price_tier)`.
+const TIER_ID_DOMAIN: &[u8] = b"logos-names/v7/tier/";
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 /// The program never stores a larger sealed profile; one that is larger didn't come from it.
@@ -143,6 +145,26 @@ pub fn record_address(lns: &AccountId, id: &[u8; 32]) -> AccountId {
     for_public_pda(lns, &sha256(&[NAME_SEED_DOMAIN, id].concat()))
 }
 
+/// The length-based price tier LNS v8 binds into a name's slot: 0 (up to 5 bytes), 1 (6-7), 2 (8+).
+#[must_use]
+pub const fn price_tier_for_len(len: usize) -> u8 {
+    if len <= 5 {
+        0
+    } else if len <= 7 {
+        1
+    } else {
+        2
+    }
+}
+
+/// LNS v8's slot id for the normalized name `name` with base id `id`:
+/// `SHA-256("logos-names/v7/tier/" ‖ tier ‖ id)` (names_core `tiered_id`). The record lives at
+/// `record_address(lns, slot)` and its owner tag is over the slot id.
+#[must_use]
+pub fn slot_id(name: &str, id: &[u8; 32]) -> [u8; 32] {
+    sha256(&[TIER_ID_DOMAIN, &[price_tier_for_len(name.len())], id.as_slice()].concat())
+}
+
 /// What a name resolves to, as its holder sealed it: only the parts app checking reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Profile {
@@ -205,6 +227,8 @@ pub struct NameRecord {
     pub deed: Option<Deed>,
     /// The public account the holder set in the profile (`account`), if any.
     pub profile_account: Option<[u8; 32]>,
+    /// LNS v8: the slot id the record lives at (its owner tag is over it, not the base id).
+    pub slot_id: Option<[u8; 32]>,
 }
 
 /// The owner tag `account` would have as the holder of the name with identifier `id`:
@@ -219,6 +243,7 @@ impl NameRecord {
     /// set in the profile. The entry author of an app the name vouches for must be one of them.
     #[must_use]
     pub fn held_by(&self, id: &[u8; 32], account: &AccountId) -> bool {
+        let id = self.slot_id.as_ref().unwrap_or(id);
         self.owner_tag == owner_tag(id, account) || self.profile_account == Some(account.0)
     }
 
@@ -332,6 +357,56 @@ pub fn decode_record(bytes: &[u8], key: &[u8; 32], name: &str) -> Result<NameRec
     // rather than guessed at (the Names CLI also refuses trailing bytes).
     let mut deed = None;
     match version {
+        8 => {
+            // names_core v8 NameRecord after `sealed`: claimed, price_tier, generation,
+            // subname_sale: Option<{price u128, payout}>, nft_token_id, nft_shielded,
+            // listing: Option<{price u128, pay_to, expires_at Option<u64>, nonce u64, in_market}>,
+            // listing_nonce u64, site_listed Option<u16>.
+            if r.u8()? > 1 {
+                return Err(Error::Invalid("an LNS record's claimed flag is not 0 or 1".into()));
+            }
+            if r.u8()? > 2 {
+                return Err(Error::Invalid("an LNS record's price tier is not 0, 1 or 2".into()));
+            }
+            r.take(32)?;
+            match r.u8()? {
+                0 => {}
+                1 => {
+                    r.take(16 + 32)?;
+                }
+                _ => return Err(Error::Invalid("an LNS subname-sale option tag is not 0 or 1".into())),
+            }
+            r.take(32)?; // nft_token_id (the tied NFT; not a v7 deed, so `deed` stays None)
+            if r.u8()? > 1 {
+                return Err(Error::Invalid("an LNS record's nft_shielded flag is not 0 or 1".into()));
+            }
+            match r.u8()? {
+                0 => {}
+                1 => {
+                    r.take(16 + 32)?;
+                    match r.u8()? {
+                        0 => {}
+                        1 => {
+                            r.take(8)?;
+                        }
+                        _ => return Err(Error::Invalid("an LNS listing expiry tag is not 0 or 1".into())),
+                    }
+                    r.take(8)?;
+                    if r.u8()? > 1 {
+                        return Err(Error::Invalid("an LNS listing's in_market flag is not 0 or 1".into()));
+                    }
+                }
+                _ => return Err(Error::Invalid("an LNS listing option tag is not 0 or 1".into())),
+            }
+            r.take(8)?;
+            match r.u8()? {
+                0 => {}
+                1 => {
+                    r.take(2)?;
+                }
+                _ => return Err(Error::Invalid("an LNS site_listed option tag is not 0 or 1".into())),
+            }
+        }
         7 => {
             if r.u8()? > 1 {
                 return Err(Error::Invalid("an LNS record's claimed flag is not 0 or 1".into()));
@@ -363,6 +438,7 @@ pub fn decode_record(bytes: &[u8], key: &[u8; 32], name: &str) -> Result<NameRec
         profile_account: opened.as_ref().and_then(|(_, a)| *a),
         profile: opened.map(|(p, _)| p),
         deed,
+        slot_id: None,
     })
 }
 
@@ -375,11 +451,21 @@ pub fn resolve<R: Rpc>(
     derived: &Derived,
     now_ms: u64,
 ) -> Result<Option<NameRecord>> {
-    let bytes = rpc.get_actor_state(&record_address(lns, &derived.id), lns)?;
+    // LNS v8 keeps a top-level name at its tiered slot; earlier registries at the base id.
+    let slot = slot_id(name, &derived.id);
+    let mut bytes = rpc.get_actor_state(&record_address(lns, &slot), lns)?;
+    let mut at_slot = true;
+    if bytes.is_empty() {
+        bytes = rpc.get_actor_state(&record_address(lns, &derived.id), lns)?;
+        at_slot = false;
+    }
     if bytes.is_empty() {
         return Ok(None);
     }
-    let record = decode_record(&bytes, &derived.key, name)?;
+    let mut record = decode_record(&bytes, &derived.key, name)?;
+    if at_slot {
+        record.slot_id = Some(slot);
+    }
     Ok((!record.gone(now_ms)).then_some(record))
 }
 
@@ -393,6 +479,16 @@ mod tests {
 
     /// C1: the owner tag (SPEC.md §3) an entry author must match, as nameswallet.app computes it.
     #[test]
+    fn v8_slot_ids_bind_the_length_tier() {
+        let id = [5_u8; 32];
+        assert_eq!(price_tier_for_len(5), 0);
+        assert_eq!(price_tier_for_len(7), 1);
+        assert_eq!(price_tier_for_len(8), 2);
+        assert_ne!(slot_id("alice", &id), slot_id("daniel", &id));
+        assert_eq!(slot_id("alice", &id), sha256(&[b"logos-names/v7/tier/".as_slice(), &[0], &id].concat()));
+    }
+
+    #[test]
     fn c1_owner_tag_binds_a_name_to_its_holder() {
         let jef = derive("jef");
         let holder = AccountId([7; 32]);
@@ -400,7 +496,7 @@ mod tests {
             owner_tag(&jef.id, &holder).to_vec(),
             h("f02c157bb758f2b11e60a563b6723d379d876bb246e67a7b69d569a2ec35ce8e")
         );
-        let rec = NameRecord { owner_tag: owner_tag(&jef.id, &holder), expires: NEVER, profile: None, deed: None, profile_account: None };
+        let rec = NameRecord { owner_tag: owner_tag(&jef.id, &holder), expires: NEVER, profile: None, deed: None, profile_account: None, slot_id: None };
         assert!(rec.held_by(&jef.id, &holder));
         assert!(!rec.held_by(&jef.id, &AccountId([8; 32])));
         // The public account the holder sets in the profile also counts.
@@ -512,6 +608,29 @@ mod tests {
         assert!(decode_record(&record(6, &[0, 0xab]), &key, "jef").is_err(), "trailing bytes");
         assert!(decode_record(&record(6, &[2]), &key, "jef").is_err(), "claimed is a bool");
         assert!(decode_record(&record(99, &[0]), &key, "jef").is_err(), "unknown version");
+        // v8 (names_core NameRecord): claimed, tier, generation, no sale, token, shielded,
+        // a listing with an expiry, listing_nonce, site_listed Some(3).
+        let mut v8 = vec![1_u8, 0];
+        v8.extend([2_u8; 32]);
+        v8.push(0);
+        v8.extend([3_u8; 32]);
+        v8.push(0);
+        v8.push(1);
+        v8.extend(5_u128.to_le_bytes());
+        v8.extend([4_u8; 32]);
+        v8.push(1);
+        v8.extend(9_u64.to_le_bytes());
+        v8.extend(1_u64.to_le_bytes());
+        v8.push(1);
+        v8.extend(2_u64.to_le_bytes());
+        v8.push(1);
+        v8.extend(3_u16.to_le_bytes());
+        let ok = decode_record(&record(8, &v8), &key, "jef").unwrap();
+        assert!(ok.deed.is_none() && ok.slot_id.is_none());
+        assert!(decode_record(&record(8, &v8[..v8.len() - 1]), &key, "jef").is_err(), "short v8");
+        let mut bad = v8.clone();
+        bad[1] = 3;
+        assert!(decode_record(&record(8, &bad), &key, "jef").is_err(), "tier 3");
         assert!(decode_record(&record(6, &[]), &key, "jef").is_err(), "v6 without claimed");
     }
 

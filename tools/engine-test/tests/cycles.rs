@@ -11,31 +11,31 @@ use lezreg_engine_test::cycles::{self, Op};
 /// `(operation, case, execution gas, data bytes)` for every case whose bytes come from
 /// `artifacts/` alone. Same numbers as docs/CYCLES.md.
 const EXPECTED: &[(&str, &str, u64, u64)] = &[
-    ("RegisterDeployer", "the registry's own entry at launch (REG signs), typical fields", 173849, 1358),
-    ("RegisterDeployer", "min fields, author = X (one signature)", 164509, 1043),
-    ("RegisterDeployer", "typical fields, author ≠ X (two signatures)", 187438, 1591),
-    ("RegisterDeployer", "worst-case fields, author ≠ X", 258128, 3317),
-    ("RegisterDeployer", "typical fields, taken name, author = X", 180712, 1351),
-    ("RegisterThirdParty", "min fields", 219985, 1171),
-    ("RegisterThirdParty", "typical fields", 241215, 1481),
-    ("RegisterThirdParty", "worst-case fields", 344010, 3204),
-    ("Update", "one field (version), author ≠ X (PatchEntry)", 92827, 621),
-    ("Update", "typical (version, description, IDL), author ≠ X", 97958, 776),
-    ("Update", "every field at its limit, author ≠ X", 233322, 2857),
-    ("Update", "one field (version), author = X (inline)", 66979, 553),
-    ("Update", "third-party entry, one field (version)", 95259, 621),
-    ("TransferAuthor", "alice → carol, both sign", 103470, 904),
-    ("Freeze", "author ≠ X (PatchEntry)", 47618, 504),
-    ("Freeze", "author = X (inline)", 26962, 440),
-    ("WriteSegment", "lez_program_registry, segment 6/6 (31328 bytes, the tail)", 0, 31732),
-    ("WriteSegment", "lez_program_registry, segment 5/6 (98304 bytes, links the next)", 31334, 98740),
-    ("WriteSegment", "lez_program_registry, segment 4/6 (98304 bytes, links the next)", 98342, 98740),
-    ("WriteSegment", "lez_program_registry, segment 3/6 (98304 bytes, links the next)", 98342, 98740),
-    ("WriteSegment", "lez_program_registry, segment 2/6 (98304 bytes, links the next)", 98342, 98740),
-    ("WriteSegment", "lez_program_registry, segment 1/6 (98304 bytes, links the next)", 98342, 98740),
-    ("DeployAndRegister", "lez_program_registry: 555272 B binary, 522848 B user ELF", 710820, 1687),
-    ("CreateHeader", "lez_program_registry (522848 B user ELF), plain loader", 523044, 432),
-    ("UpdateHeader", "lez_program_registry (522848 B user ELF), plain loader", 523110, 432),
+    ("RegisterDeployer", "the registry's own entry at launch (REG signs), typical fields", 192189, 1438),
+    ("RegisterDeployer", "min fields, author = X (one signature)", 181110, 1123),
+    ("RegisterDeployer", "typical fields, author ≠ X (two signatures)", 211002, 1742),
+    ("RegisterDeployer", "worst-case fields, author ≠ X", 281992, 3468),
+    ("RegisterDeployer", "typical fields, taken name, author = X", 198201, 1431),
+    ("RegisterThirdParty", "min fields", 242469, 1253),
+    ("RegisterThirdParty", "typical fields", 262862, 1563),
+    ("RegisterThirdParty", "worst-case fields", 365559, 3286),
+    ("Update", "one field (version), author ≠ X (PatchEntry)", 100022, 665),
+    ("Update", "typical (version, description, IDL), author ≠ X", 104480, 820),
+    ("Update", "every field at its limit, author ≠ X", 242577, 2901),
+    ("Update", "one field (version), author = X (inline)", 73898, 596),
+    ("Update", "third-party entry, one field (version)", 101227, 665),
+    ("TransferAuthor", "alice → carol, both sign", 119110, 987),
+    ("Freeze", "author ≠ X (PatchEntry)", 51232, 547),
+    ("Freeze", "author = X (inline)", 30871, 482),
+    ("WriteSegment", "lez_program_registry, segment 6/6 (63088 bytes, the tail)", 0, 63567),
+    ("WriteSegment", "lez_program_registry, segment 5/6 (98304 bytes, links the next)", 63094, 98815),
+    ("WriteSegment", "lez_program_registry, segment 4/6 (98304 bytes, links the next)", 98342, 98815),
+    ("WriteSegment", "lez_program_registry, segment 3/6 (98304 bytes, links the next)", 98342, 98815),
+    ("WriteSegment", "lez_program_registry, segment 2/6 (98304 bytes, links the next)", 98342, 98815),
+    ("WriteSegment", "lez_program_registry, segment 1/6 (98304 bytes, links the next)", 98342, 98815),
+    ("DeployAndRegister", "lez_program_registry: 587032 B binary, 554608 B user ELF", 772013, 1839),
+    ("CreateHeader", "lez_program_registry (554608 B user ELF), plain loader", 554804, 507),
+    ("UpdateHeader", "lez_program_registry (554608 B user ELF), plain loader", 554870, 474),
 ];
 
 /// Cases that run a guest built on this machine (the forwarder and the ballast programs):
@@ -114,8 +114,11 @@ fn cycles_match_docs_cycles_md() {
         }
     }
 
-    // DeployAndRegister's registry part does not depend on the program's size.
+    // DeployAndRegister's registry part does not grow with the program's size. On LEZ v0.4.1 the
+    // root delivery differs by a few dozen cycles between programs (42 for the 1 MB ballast,
+    // measured 2026-12-02): its input carries each program's own ids, not its bytes.
     let dar: Vec<u64> = ops.iter().filter(|o| o.op == "DeployAndRegister").map(|o| o.m.guest_cycles()).collect();
     assert_eq!(dar.len(), 4);
-    assert!(dar.iter().all(|c| *c == dar[0]), "registry cycles of DeployAndRegister vary with size: {dar:?}");
+    let (lo, hi) = (dar.iter().min().unwrap(), dar.iter().max().unwrap());
+    assert!(hi - lo <= 256, "registry cycles of DeployAndRegister vary with size: {dar:?}");
 }

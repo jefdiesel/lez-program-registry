@@ -1,7 +1,7 @@
 {
   "format": "names-network/1",
   "version": 2,
-  "revision": 1,
+  "revision": 2,
   "name": "LEZ testnet",
   "kind": "official",
   "lez": "0.4",
@@ -33,10 +33,19 @@
       "image_id": "a8980e216b6d6a34b42dce50a0026d466aeb681309e596671591c75b3531e8e8",
       "label": "Logos NFT program (LNS name deeds)"
     },
-    "program_registry": null
+    "program_registry": {
+      "id": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP",
+      "image_id": "b234bacfc4b8bd52b83334ab682e50f84d0be20f619e9560ffb19bf44474850f",
+      "label": "LEZ Program Registry",
+      "source": "https://github.com/jefdiesel/lez-program-registry 094d1f293861254552f0c20f894bf8f7fa0ca13e"
+    }
   },
-  "capabilities": { "private": true, "zones": true },
+  "capabilities": {
+    "private": true,
+    "zones": true
+  },
   "storage_api": null,
   "replaces": null,
-  "updated": "2026-12-02"
+  "updated": "2026-12-02",
+  "about": "Logos's official LEZ testnet (LEZ v0.4.1). LEZ Program Registry deployed 2026-12-02 23:35 UTC with spel (PR #309 build) from commit 094d1f2: header tx block 2563, self-entry block 2564 (deploy/RUNBOOK.md)."
 }

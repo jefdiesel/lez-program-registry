@@ -5,10 +5,10 @@
 #   spel program-id artifacts/lez_program_registry.bin
 #   spel program-info lez_program_registry --verify
 #
-# `address` is the deployed registry on the official LEZ testnet; deploy/deploy.sh prints the
-# line to put here once the deploy is read back (it runs `spel deploy --no-save`).
+# `address` is the registry on the official LEZ testnet (v0.4.1), deployed 2026-12-02 with
+# `spel deploy` (deploy/RUNBOOK.md).
 [programs.lez_program_registry]
-# address = ""
+address = "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP"
 idl = "idl/lez_program_registry.v2.json"
 binary = "artifacts/lez_program_registry.bin"
 # The core crate generate-idl reads: the message enum, the five state records and the events,

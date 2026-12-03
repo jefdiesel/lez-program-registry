@@ -144,9 +144,12 @@ mod tests {
             file.lns.unwrap().to_base58(),
             "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U"
         );
-        // Filled in by the deploy (deploy/RUNBOOK.md), not before.
-        assert!(file.registry.is_none());
-        assert!(file.registry_image.is_none());
+        // Deployed 2026-12-02 (deploy/RUNBOOK.md).
+        assert_eq!(
+            file.registry.unwrap().to_base58(),
+            "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP"
+        );
+        assert_eq!(hex::encode(file.registry_image.unwrap()), crate::REGISTRY_IMAGE_HEX);
         let rc3 = parse(RC3_RAW).unwrap();
         assert_eq!(rc3.registry_image.unwrap()[0], 0x5f);
         assert!(chain_matches(&file, &file.chain_id));
