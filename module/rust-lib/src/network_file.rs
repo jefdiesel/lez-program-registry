@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(file.chain_id.len(), 64);
         assert!(file.rpc.starts_with("https://"));
         assert!(file.lns.is_some());
-        assert_eq!(file.registry_image.unwrap()[0], 0x5f);
+        assert_eq!(file.registry_image.unwrap()[0], 0xb2); // b234bacf…850f, the LEZ testnet deploy
         assert!(chain_matches(&file, &file.chain_id));
         assert!(!chain_matches(&file, &"0".repeat(64)));
     }
