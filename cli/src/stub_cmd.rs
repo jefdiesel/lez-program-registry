@@ -419,6 +419,7 @@ mod tests {
                 pin_peers: Vec::new(),
                 dirs: Vec::new(),
                 tries: 1,
+                no_git: true,
             },
         };
 
@@ -466,6 +467,7 @@ mod tests {
                 pin_peers: Vec::new(),
                 dirs: Vec::new(),
                 tries: 1,
+                no_git: true,
             },
         };
         assert!(write_stub_folder(&args, None, None).is_err());
@@ -534,6 +536,7 @@ mod tests {
                 pin_peers: Vec::new(),
                 dirs: Vec::new(),
                 tries: 1,
+                no_git: true,
             },
         };
         // From a descriptor file there is no entry to check: refused, nothing written.
