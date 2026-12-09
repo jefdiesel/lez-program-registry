@@ -34,6 +34,7 @@ pub mod app_verify;
 pub mod apps;
 pub mod cid;
 pub mod error;
+pub mod git_idl;
 pub mod github;
 pub mod idl;
 pub mod idl_codec;
@@ -70,7 +71,7 @@ pub use app_verify::{
     unbound_entry_verdict, verify_app_entry,
 };
 pub use error::{Error, Result};
-pub use idl::{FetchConfig, IdlStatus, Peer, Unavailable};
+pub use idl::{FetchConfig, IdlFetch, IdlSource, IdlStatus, Peer, Unavailable};
 pub use idl_format::{IdlCall, IdlFormat, IdlInfo};
 pub use lezreg_types as types;
 pub use read::{

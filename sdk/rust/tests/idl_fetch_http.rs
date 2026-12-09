@@ -64,6 +64,7 @@ fn config(api: String) -> FetchConfig {
             stream: Duration::from_millis(500),
             dial: Duration::from_millis(500),
         },
+        git_fallback: false,
     }
 }
 

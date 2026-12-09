@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     cid,
-    idl::IdlStatus,
+    idl::{IdlFetch, IdlSource, IdlStatus},
     idl_format::{IdlCall, IdlInfo},
     read::{Freshness, Header, Kind, Listed, Located, Resolved},
 };
@@ -194,4 +194,26 @@ pub fn idl_status(s: &IdlStatus) -> Value {
         "format_version": info.and_then(|i| i.format_version),
         "calls": idl_calls(&s.calls()),
     })
+}
+
+/// Where the IDL came from: `null`, or `{"kind": "cache"|"dir"|"storage"|"git", ...}`, with
+/// `repo`, `ref` and `path` for git and `path` for a directory.
+#[must_use]
+pub fn idl_source(s: Option<&IdlSource>) -> Value {
+    match s {
+        None => Value::Null,
+        Some(IdlSource::Git(g)) => json!({"kind": "git", "repo": g.repo, "ref": g.git_ref, "path": g.path}),
+        Some(IdlSource::Dir(d)) => json!({"kind": "dir", "path": d.display().to_string()}),
+        Some(other) => json!({"kind": other.label()}),
+    }
+}
+
+/// [`idl_status`] of an entry fetch, plus two keys: `source` ([`idl_source`]) and `git` (why
+/// the git fallback did not serve the IDL, or `null`). The existing keys mean what they meant.
+#[must_use]
+pub fn idl_fetch(f: &IdlFetch) -> Value {
+    let mut v = idl_status(&f.status);
+    v["source"] = idl_source(f.source.as_ref());
+    v["git"] = json!(f.git_note);
+    v
 }

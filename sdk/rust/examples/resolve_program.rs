@@ -8,7 +8,7 @@
 
 use lezreg_sdk::{
     Freshness, HttpRpc, Registry,
-    idl::{FetchConfig, IdlStatus, fetch_idl},
+    idl::{FetchConfig, IdlStatus, fetch_entry_idl},
     types::AccountId,
 };
 
@@ -40,12 +40,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => {}
     }
 
-    // 2. The IDL from Logos Storage, checked against the sha256 the chain records. Every failure
-    //    is a status, never an error: the entry above stays shown.
+    // 2. The IDL from Logos Storage (else from the entry's git repository), checked against the
+    //    sha256 the chain records. Every failure is a status, never an error: the entry above
+    //    stays shown.
     let cfg = FetchConfig { storage_api: args.next().or(FetchConfig::default().storage_api), ..FetchConfig::default() };
     //    An IDL can be in any format (SPEL v1, SPEL v2, or one this SDK doesn't know); the
     //    status says which, and `calls()` lists its messages or instructions either way.
-    let status = fetch_idl(&entry.idl, &cfg);
+    let fetched = fetch_entry_idl(entry, &cfg);
+    if let Some(src) = &fetched.source {
+        println!("  IDL from {src}");
+    }
+    let status = fetched.status;
     match (&status, status.info()) {
         (IdlStatus::Ok(_), Some(info)) => {
             let calls = status.calls();

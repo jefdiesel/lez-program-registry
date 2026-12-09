@@ -8,12 +8,15 @@
 //!
 //! The hash check is on the raw bytes, before any parsing, so it is the same for every IDL
 //! format; [`crate::idl_format`] classifies the JSON afterwards.
+//!
+//! When the ladder fails, [`fetch_entry_idl`] also tries the entry's source repository
+//! ([`crate::git_idl`]): a mirror whose bytes are kept only if they hash to the same reference.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lezreg_types::ContentRef;
 use lezreg_types::pda::sha256;
+use lezreg_types::{ContentRef, Entry};
 use serde_json::Value;
 
 use crate::cid;
@@ -148,6 +151,10 @@ pub struct FetchConfig {
     /// Pauses between attempts against the node; its length plus one is the attempt count.
     pub backoff: Vec<Duration>,
     pub timeouts: crate::storage::Timeouts,
+    /// After everything above fails, read the IDL from the entry's source repository
+    /// ([`fetch_entry_idl`] only: [`fetch_idl`] has no entry). Default: on, unless
+    /// `LEZREG_NO_GIT=1`.
+    pub git_fallback: bool,
 }
 
 impl Default for FetchConfig {
@@ -163,8 +170,61 @@ impl Default for FetchConfig {
                 Duration::from_secs(20),
             ],
             timeouts: crate::storage::Timeouts::default(),
+            git_fallback: !no_git_env(),
         }
     }
+}
+
+/// `LEZREG_NO_GIT=1` turns the git fallback off in [`FetchConfig::default`].
+#[must_use]
+pub fn no_git_env() -> bool {
+    std::env::var("LEZREG_NO_GIT").is_ok_and(|v| v == "1")
+}
+
+/// Where an IDL's bytes came from (all of them hash-checked the same way).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdlSource {
+    /// The local blob cache.
+    Cache,
+    /// One of the caller's directories.
+    Dir(PathBuf),
+    /// The user's Storage node.
+    Storage,
+    /// The entry's source repository ([`crate::git_idl`]).
+    Git(crate::git_idl::GitServed),
+}
+
+impl IdlSource {
+    /// A stable one-word label for JSON output: `cache`, `dir`, `storage` or `git`.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Cache => "cache",
+            Self::Dir(_) => "dir",
+            Self::Storage => "storage",
+            Self::Git(_) => "git",
+        }
+    }
+}
+
+impl std::fmt::Display for IdlSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cache => write!(f, "cache"),
+            Self::Dir(d) => write!(f, "directory {}", d.display()),
+            Self::Storage => write!(f, "Storage"),
+            Self::Git(g) => write!(f, "git: {g}"),
+        }
+    }
+}
+
+/// What [`fetch_entry_idl`] found: the status, where the bytes came from (if they came), and
+/// why the git fallback did not serve them (if it was tried and failed).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IdlFetch {
+    pub status: IdlStatus,
+    pub source: Option<IdlSource>,
+    pub git_note: Option<String>,
 }
 
 /// `$XDG_CACHE_HOME/lez-registry/blobs` (or `~/.cache/lez-registry/blobs`).
@@ -180,16 +240,21 @@ pub fn default_blob_dir() -> Option<PathBuf> {
 /// Storage node (with retries, dialing `peer_hint` and the pin peers between attempts). Bytes
 /// are returned only if they match `r.sha256` and `r.size`; a match from the network is cached.
 pub fn fetch_content(r: &ContentRef, cfg: &FetchConfig) -> Result<Vec<u8>, IdlStatus> {
+    ladder(r, cfg).map(|(bytes, _)| bytes)
+}
+
+/// [`fetch_content`] with where the bytes came from.
+fn ladder(r: &ContentRef, cfg: &FetchConfig) -> Result<(Vec<u8>, IdlSource), IdlStatus> {
     if usize::try_from(r.size).map_or(true, |s| s > MAX_IDL) {
         return Err(IdlStatus::Unavailable(Unavailable::TooLarge));
     }
     if let Some(bytes) = cfg.cache_dir.as_deref().and_then(|d| from_cache(d, r)) {
-        return Ok(bytes);
+        return Ok((bytes, IdlSource::Cache));
     }
     for dir in &cfg.byo_dirs {
         if let Some(bytes) = from_dir(dir, r) {
             remember(cfg, r, &bytes);
-            return Ok(bytes);
+            return Ok((bytes, IdlSource::Dir(dir.clone())));
         }
     }
     let Some(api) = cfg.storage_api.as_deref() else {
@@ -230,7 +295,7 @@ pub fn fetch_content(r: &ContentRef, cfg: &FetchConfig) -> Result<Vec<u8>, IdlSt
                     });
                 }
                 remember(cfg, r, &bytes);
-                return Ok(bytes);
+                return Ok((bytes, IdlSource::Storage));
             }
             // Refusals that retrying won't change.
             Err(StorageError::TooLarge { .. }) => {
@@ -252,11 +317,69 @@ pub fn fetch_content(r: &ContentRef, cfg: &FetchConfig) -> Result<Vec<u8>, IdlSt
 }
 
 /// Fetches and checks an entry's IDL. Never fails: the outcome is the status.
+///
+/// This knows only the reference, so it never reads git; prefer [`fetch_entry_idl`] when the
+/// entry is at hand.
 #[must_use]
 pub fn fetch_idl(r: &ContentRef, cfg: &FetchConfig) -> IdlStatus {
     match fetch_content(r, cfg) {
         Ok(bytes) => parse_idl(&bytes),
         Err(status) => status,
+    }
+}
+
+/// [`fetch_content`] for an entry, then (if `cfg.git_fallback`) its source repository: at the
+/// recorded commit, then at `HEAD` ([`crate::git_idl`]). Git bytes are kept only if they hash
+/// to `e.idl`, and are then cached like Storage's. On failure the ladder's status is returned
+/// (the git fallback does not change what went wrong with Storage) with git's reason beside it.
+pub fn fetch_entry_content(
+    e: &Entry,
+    cfg: &FetchConfig,
+) -> Result<(Vec<u8>, IdlSource), (IdlStatus, Option<String>)> {
+    fetch_entry_content_with(e, cfg, &crate::git_idl::GitHttp::default())
+}
+
+/// [`fetch_entry_content`] with the HTTP client the git fallback uses (tests pass a fake).
+pub fn fetch_entry_content_with(
+    e: &Entry,
+    cfg: &FetchConfig,
+    http: &dyn crate::github::Http,
+) -> Result<(Vec<u8>, IdlSource), (IdlStatus, Option<String>)> {
+    let status = match ladder(&e.idl, cfg) {
+        Ok(found) => return Ok(found),
+        Err(s @ IdlStatus::Unavailable(Unavailable::TooLarge)) => return Err((s, None)),
+        Err(s) if !cfg.git_fallback => return Err((s, None)),
+        Err(s) => s,
+    };
+    match crate::git_idl::fetch(http, &crate::git_idl::GitSource::of(e), &e.idl) {
+        Ok((bytes, served)) => {
+            remember(cfg, &e.idl, &bytes);
+            Ok((bytes, IdlSource::Git(served)))
+        }
+        Err(note) => Err((status, Some(note))),
+    }
+}
+
+/// Fetches, checks and parses an entry's IDL, with the git fallback. Never fails.
+#[must_use]
+pub fn fetch_entry_idl(e: &Entry, cfg: &FetchConfig) -> IdlFetch {
+    fetch_entry_idl_with(e, cfg, &crate::git_idl::GitHttp::default())
+}
+
+/// [`fetch_entry_idl`] with the HTTP client the git fallback uses (tests pass a fake).
+#[must_use]
+pub fn fetch_entry_idl_with(e: &Entry, cfg: &FetchConfig, http: &dyn crate::github::Http) -> IdlFetch {
+    match fetch_entry_content_with(e, cfg, http) {
+        Ok((bytes, source)) => IdlFetch {
+            status: parse_idl(&bytes),
+            source: Some(source),
+            git_note: None,
+        },
+        Err((status, git_note)) => IdlFetch {
+            status,
+            source: None,
+            git_note,
+        },
     }
 }
 
@@ -474,6 +597,7 @@ mod tests {
             pin_peers: vec![],
             backoff: vec![],
             timeouts: Default::default(),
+            git_fallback: false,
         }
     }
 
@@ -632,6 +756,108 @@ mod tests {
             let got = fetch_idl(&r, &offline(None, vec![byo]));
             assert_eq!(got.info(), Some(p.info.clone()), "{tag}");
         }
+    }
+
+    /// GitHub raw URLs → bodies; anything else 404. Counts requests.
+    struct RawFake(Vec<(String, Vec<u8>)>, std::cell::Cell<usize>);
+
+    impl crate::github::Http for RawFake {
+        fn get(&self, url: &str, _cap: usize) -> Result<(u16, Vec<u8>, Option<String>), String> {
+            self.1.set(self.1.get() + 1);
+            Ok(self
+                .0
+                .iter()
+                .find(|(u, _)| u == url)
+                .map_or((404, Vec::new(), None), |(_, b)| (200, b.clone(), None)))
+        }
+    }
+
+    fn entry(idl: ContentRef) -> Entry {
+        Entry {
+            schema: 1,
+            kind: 0,
+            flags: 0,
+            program: lezreg_types::AccountId([1; 32]),
+            author: lezreg_types::AccountId([2; 32]),
+            registrant: lezreg_types::AccountId([2; 32]),
+            name: "toy".into(),
+            version: "0.1.0".into(),
+            author_label: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
+            idl,
+            source: lezreg_types::SourceRef {
+                repo: "https://github.com/o/r".into(),
+                commit: vec![0xcd; 20],
+                docker_root: ".".into(),
+                archive: None,
+            },
+            build: Default::default(),
+            image_id: [0; 32],
+            registered_at: 1,
+            updated_at: 1,
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn git_serves_a_matching_copy_after_storage_and_it_is_cached() {
+        let canon = prepare_idl(IDL).unwrap().bytes;
+        let pretty = serde_json::to_vec_pretty(&parse_limited(IDL).unwrap()).unwrap();
+        let at = |p: &str| format!("https://raw.githubusercontent.com/o/r/{}/{p}", "cd".repeat(20));
+        let http = RawFake(
+            vec![
+                (at("lezreg.toml"), b"[program]\nname = \"toy\"\nidl = \"idl/toy.json\"\n".to_vec()),
+                (at("idl/toy.json"), pretty),
+            ],
+            Default::default(),
+        );
+        let e = entry(reference(&canon));
+        let cache = tmpdir("git-cache");
+        let mut cfg = offline(Some(cache.clone()), vec![]);
+
+        // Off: nothing is asked, the ladder's status stands.
+        let f = fetch_entry_idl_with(&e, &cfg, &http);
+        assert!(matches!(f.status, IdlStatus::Unavailable(Unavailable::NoStorageNode(_))));
+        assert_eq!((f.source, f.git_note, http.1.get()), (None, None, 0));
+
+        cfg.git_fallback = true;
+        let f = fetch_entry_idl_with(&e, &cfg, &http);
+        assert!(matches!(f.status, IdlStatus::Ok(_)), "{:?}", f.status);
+        let Some(IdlSource::Git(served)) = &f.source else { panic!("{:?}", f.source) };
+        assert_eq!((served.git_ref.as_str(), served.path.as_str()), (&*"cd".repeat(20), "idl/toy.json"));
+        assert_eq!(f.source.as_ref().unwrap().label(), "git");
+        assert_eq!(std::fs::read(cache.join(hex::encode(e.idl.sha256))).unwrap(), canon, "canonical bytes cached");
+
+        // Next time the cache answers, before git.
+        let asked = http.1.get();
+        let f = fetch_entry_idl_with(&e, &cfg, &http);
+        assert_eq!((f.source, http.1.get()), (Some(IdlSource::Cache), asked));
+    }
+
+    #[test]
+    fn a_failed_git_fallback_keeps_the_ladder_status_and_says_why() {
+        let other = entry(reference(br#"{"name":"other","version":"1","instructions":[]}"#));
+        let at = |p: &str| format!("https://raw.githubusercontent.com/o/r/HEAD/{p}");
+        let http = RawFake(
+            vec![
+                (at("lezreg.toml"), b"[program]\nname = \"toy\"\nidl = \"toy.json\"\n".to_vec()),
+                (at("toy.json"), IDL.to_vec()),
+            ],
+            Default::default(),
+        );
+        let cfg = FetchConfig { git_fallback: true, ..offline(None, vec![]) };
+        let f = fetch_entry_idl_with(&other, &cfg, &http);
+        assert!(matches!(f.status, IdlStatus::Unavailable(Unavailable::NoStorageNode(_))));
+        assert_eq!(f.source, None);
+        assert!(f.git_note.unwrap().contains("not the IDL the chain names"));
+
+        let mut big = other.clone();
+        big.idl.size = (MAX_IDL + 1) as u32;
+        let before = http.1.get();
+        let f = fetch_entry_idl_with(&big, &cfg, &http);
+        assert_eq!(f.status, IdlStatus::Unavailable(Unavailable::TooLarge));
+        assert_eq!((f.git_note, http.1.get()), (None, before), "too large: git not tried");
     }
 
     #[test]
