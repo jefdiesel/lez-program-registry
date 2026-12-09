@@ -464,6 +464,17 @@ host Rust 1.91.1; an unknown version is refused, not guessed). It refuses a tree
 uncommitted changes (`--allow-dirty` overrides), and `--ci` also writes
 `.github/workflows/lezreg.yml`.
 
+**Commit `lezreg.toml` and the IDL file it names** (`[program] idl`, a path relative to
+`lezreg.toml`). Storage is the IDL's home, but when no Storage node can serve it, `show`,
+`idl get`, the SDKs and the module read `lezreg.toml` and that IDL from the entry's repository
+(at the recorded commit, then at `HEAD`) and keep them only if they hash to the IDL the chain
+records. A repository that registers several programs from the same directory (Vest's `vest`
+and `vest-token`) keeps one file per program as `lezreg/<name>.toml` (its `idl` is then
+`../idl/...`) and passes `--config lezreg/<name>.toml` to `publish` and `adopt`; clients look
+for `lezreg/<name>.toml` first, then `lezreg.toml` if its `[program] name` is the entry's.
+GitHub, GitLab and Gitea/Forgejo/Codeberg repositories are read over https; `--no-git` or
+`LEZREG_NO_GIT=1` turns the fallback off (it contacts the repository's host).
+
 `publish` then does whatever the chain still needs:
 
 | The chain has | publish does |
@@ -482,7 +493,7 @@ account across all your programs is what counts you as one author. The author pa
 unless `--payer` says otherwise. The IDL goes to `LEZREG_STORAGE_API` (only when it changed).
 
 ```sh
-lezreg adopt <PROGRAM_ID> [--project dir] [--name n]   # a program you deployed earlier (header key in the wallet)
+lezreg adopt <PROGRAM_ID> [--project dir | --config lezreg/<name>.toml] [--name n]   # a program you deployed earlier (header key in the wallet)
 lezreg stats --by-month --by-author [--exclude-keys team.txt]
 ```
 

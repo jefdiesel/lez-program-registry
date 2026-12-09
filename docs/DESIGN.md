@@ -648,7 +648,10 @@ The same extension is the template `lezreg idl gen` writes for third-party progr
    `advertise=false` keeps readers from becoming dead providers.
 4. On a stall: `GET /connect/{peer}?addrs=<relay or direct multiaddr>` for `peer_hint`, then for each peer in the user-editable `pin_peers` list, then retry. In the kill-check this cleared stalls that a plain retry did not. The default list contains our pinning node; **the SDK works with the list empty**.
 5. Optional, **off by default**, disclosed in the README: user-configured HTTP mirrors serving `<sha256>`, content-checked.
-6. If every step fails: `IdlStatus::Unavailable{reason}`.
+6. **The entry's git repository** (SDK `fetch_entry_idl`, JS `fetchIdl`; on by default, `--no-git` / `LEZREG_NO_GIT=1` off): `<docker_root>/lezreg/<name>.toml`, else `<docker_root>/lezreg.toml` naming the entry, at the recorded commit and then at `HEAD`, and the IDL its `[program] idl` names. A match is cached like Storage's.
+7. If every step fails: `IdlStatus::Unavailable{reason}` (the Storage reason; why git failed is reported beside it).
+
+**Git is a mirror; the chain's hash decides.** The repository URL, docker root and entry name come from the chain, and the project file and IDL path come from a repository anyone may control, so none of them is trusted. The client reads only `https://` repositories on GitHub (`raw.githubusercontent.com`), GitLab (`/-/raw/`) and Gitea/Forgejo (`/raw/commit/`), with no credentials, ports, IP-literal hosts, redirects or proxy (unless `LEZREG_USE_PROXY=1`), a 5 s connect and 10 s overall timeout, and bodies capped at 120 KiB (64 KiB for the project file). Paths are resolved lexically inside the repository, so `..` never climbs above its root and never reaches a URL. The bytes are kept only if they, or their RFC 8785 canonical form (what `publish` hashes and uploads), have the sha256 and size of the on-chain `ContentRef`. A repository that moved, rewrote history or changed its IDL since the entry was written therefore yields "unavailable", never a different IDL; reading `HEAD` only adds availability, because the hash is the same check. What the fallback reveals is that this client looked at that repository, to its host.
 
 **Persistence.**
 - We run ≥ 2 Storage nodes with `--block-ttl` of 10 years. It is never `0`, which expires blocks immediately in v0.5.3.

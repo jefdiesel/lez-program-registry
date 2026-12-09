@@ -78,6 +78,13 @@ lz adopt <PROGRAM_ID> --dry-run           # simulate: what would be written, the
 #   lz adopt <PROGRAM_ID> --payer <funded account> --yes
 ```
 
+Have the person commit `lezreg.toml` and the IDL file it names (`[program] idl`, relative to
+`lezreg.toml`) and push them: when Storage cannot serve the IDL, readers fetch both from the
+entry's repository (recorded commit, then `HEAD`) and keep the IDL only if it hashes to the
+on-chain reference. Several programs registered from one directory: one file each at
+`lezreg/<name>.toml` (`idl = "../idl/..."`), with `--config lezreg/<name>.toml` on `publish`
+and `adopt`. `--no-git` / `LEZREG_NO_GIT=1` turns the git fallback off.
+
 `publish` does the same for a program that is not deployed yet (`--elf <program.bin>`), and
 updates an entry that is already registered. Costs: registering Vest (a deployed program, IDL
 of 8 KB) on the official v0.4.1 testnet on 2026-12-09 simulated 194,835 cycles and needed about
