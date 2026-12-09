@@ -1,7 +1,7 @@
 [package]
 name = "lezreg-idl"
 description = "IDL tools for the registry: `lezreg-idl-extend` (adds x-lez04, fills discriminator/spec/metadata) and the IDL drift tests."
-version.workspace = true
+version = "0.1.0"  # pinned: written into the program IDL's metadata.version (the program interface is unchanged)
 edition.workspace = true
 license.workspace = true
 publish = false
