@@ -145,7 +145,7 @@ jobs:
           echo "PAYER=$payer" >> "$GITHUB_ENV"
           "$L" network set e2e --rpc "$RPC"
           LEZREG="$L" chain/deploy.sh --elf artifacts/lez_program_registry.bin --payer "$payer" --rpc "$RPC" \
-            --network e2e --commit "$GITHUB_SHA" | tee deploy.log
+            --network e2e --commit "$(git rev-parse HEAD)" | tee deploy.log
           REG=$(sed -n 's/^REG=//p' deploy.log | tail -1)
           test -n "$REG"
           echo "REG=$REG" >> "$GITHUB_ENV"

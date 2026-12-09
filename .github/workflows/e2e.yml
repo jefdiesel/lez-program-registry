@@ -139,7 +139,7 @@ jobs:
         run: |
           export LEZREG="$RUNNER_TEMP/lezreg"
           chain/deploy.sh --elf artifacts/lez_program_registry.bin --payer "$PAYER" --rpc "$RPC" \
-            --network e2e --commit "$GITHUB_SHA" --idl-cid push | tee deploy.log
+            --network e2e --commit "$(git rev-parse HEAD)" --idl-cid push | tee deploy.log
           REG=$(sed -n 's/^REG=//p' deploy.log | tail -1)
           test -n "$REG"
           echo "REG=$REG" >> "$GITHUB_ENV"
