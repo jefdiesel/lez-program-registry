@@ -5,8 +5,15 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   workflow_dispatch:
+
+# A new push cancels this workflow's older run on the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:

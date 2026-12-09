@@ -17,7 +17,9 @@ name: repro
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   workflow_dispatch:
 
 env:
@@ -26,6 +28,11 @@ env:
   CARGO_RISCZERO_VERSION: 3.1.0
   GUEST_MANIFEST: methods/guest/Cargo.toml
   GUEST_BIN: lez_program_registry
+
+# A new push cancels this workflow's older run on the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:

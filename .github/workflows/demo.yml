@@ -23,6 +23,11 @@ on:
       - "artifacts/**"
       - .github/workflows/demo.yml
 
+# A new push cancels this workflow's older run on the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   demo:
     runs-on: ubuntu-24.04
