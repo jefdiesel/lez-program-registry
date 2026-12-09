@@ -4,8 +4,8 @@ use anyhow::Result;
 use std::collections::HashMap;
 
 use lezreg_sdk::{
-    FetchConfig, Found, Freshness, Header, HttpRpc, IdlStatus, Kind, Listed, Page, Registry,
-    cid, idl::fetch_idl, json as j, text::shown, tx::Receipt,
+    FetchConfig, Found, Freshness, Header, HttpRpc, IdlFetch, IdlSource, IdlStatus, Kind, Listed,
+    Page, Registry, cid, idl::fetch_entry_idl, json as j, text::shown, tx::Receipt,
 };
 use lezreg_types::{AccountId, Entry};
 use serde_json::json;
@@ -58,13 +58,25 @@ fn freshness_text(f: &Freshness, claimed: &[u8; 32]) -> String {
 }
 
 /// The IDL status is fetched with an infallible SDK call: `show` must keep
-/// displaying the on-chain metadata when the IDL is unavailable.
-fn idl_status_of(e: &Entry, cfg: &FetchConfig) -> IdlStatus {
-    fetch_idl(&e.idl, cfg)
+/// displaying the on-chain metadata when the IDL is unavailable. Storage first, then (unless
+/// --no-git / LEZREG_NO_GIT=1) the entry's git repository, hash-checked the same way.
+fn idl_status_of(e: &Entry, cfg: &FetchConfig) -> IdlFetch {
+    fetch_entry_idl(e, cfg)
 }
 
 fn idl_status_text(status: &IdlStatus) -> String {
     format!("{} — {}", status.label(), shown(&status.to_string()))
+}
+
+/// [`idl_status_text`] with where the IDL came from when that was git (`ok — ok (from git:
+/// <repo>@<ref> <path>)`), or why git could not serve it.
+fn idl_fetch_text(f: &IdlFetch) -> String {
+    let base = idl_status_text(&f.status);
+    match (&f.source, &f.git_note) {
+        (Some(src @ IdlSource::Git(_)), _) => format!("{base} (from {src})"),
+        (None, Some(note)) => format!("{base}; git: {}", shown(note)),
+        _ => base,
+    }
 }
 
 fn entry_text(
@@ -75,7 +87,7 @@ fn entry_text(
     e: &Entry,
     header: Option<&Header>,
     f: &Freshness,
-    idl: &IdlStatus,
+    idl: &IdlFetch,
 ) {
     out.text(&format!(
         "{title}  {} v{}  (revision {})",
@@ -133,7 +145,7 @@ fn entry_text(
         short(&e.idl.sha256),
         e.idl.size
     ));
-    out.text(&format!("  idl status   {}", idl_status_text(idl)));
+    out.text(&format!("  idl status   {}", idl_fetch_text(idl)));
     if !e.source.repo.is_empty() {
         out.text(&format!(
             "  source       {} @ {} (docker root {})",
@@ -206,7 +218,7 @@ pub fn show(
             &idl,
         );
         let mut v = j::located(&loc);
-        v["idl_status"] = j::idl_status(&idl);
+        v["idl_status"] = j::idl_fetch(&idl);
         release(out, r, &at, revision, &mut v)?;
         out.json(v);
         return Ok(());
@@ -243,7 +255,7 @@ pub fn show(
                 &resolved.freshness().expect("entry"),
                 &idl,
             );
-            v["deployer_entry"]["idl_status"] = j::idl_status(&idl);
+            v["deployer_entry"]["idl_status"] = j::idl_fetch(&idl);
             release(out, r, &program, revision, &mut v)?;
         }
         None => out.text("\nno deployer entry: the program's header key has not registered it"),
@@ -271,7 +283,7 @@ pub fn show(
                     e.version,
                     e.revision,
                     f.label(),
-                    idl.label(),
+                    idl.status.label(),
                     i.address
                 ));
             }
@@ -282,7 +294,7 @@ pub fn show(
         }
         let mut x = j::listed(i);
         x["freshness"] = j::freshness(&f);
-        x["idl_status"] = j::idl_status(&idl);
+        x["idl_status"] = j::idl_fetch(&idl);
         tj.push(x);
     }
     v["third_party"] = json!(tj);
@@ -539,5 +551,31 @@ mod idl_status_tests {
             assert!(!text.is_empty());
             assert_eq!(j::idl_status(&status)["status"], json!(status.label()));
         }
+    }
+
+    #[test]
+    fn the_git_source_is_named_and_the_old_keys_keep_their_meaning() {
+        let served = lezreg_sdk::git_idl::GitServed {
+            repo: "https://github.com/o/r".into(),
+            git_ref: "HEAD".into(),
+            path: "idl/x.json".into(),
+        };
+        let f = IdlFetch {
+            status: IdlStatus::Ok(json!({"name": "x"})),
+            source: Some(IdlSource::Git(served)),
+            git_note: None,
+        };
+        assert_eq!(idl_fetch_text(&f), "ok — ok (from git: https://github.com/o/r@HEAD idl/x.json)");
+        let v = j::idl_fetch(&f);
+        assert_eq!(v["status"], json!("ok"));
+        assert_eq!(v["source"], json!({"kind": "git", "repo": "https://github.com/o/r", "ref": "HEAD", "path": "idl/x.json"}));
+        let failed = IdlFetch {
+            status: IdlStatus::Unavailable(Unavailable::NoStorageNode("none".into())),
+            source: None,
+            git_note: Some("at HEAD: no lezreg.toml".into()),
+        };
+        assert!(idl_fetch_text(&failed).ends_with("; git: at HEAD: no lezreg.toml"));
+        assert_eq!(j::idl_fetch(&failed)["status"], json!("unavailable"));
+        assert_eq!(j::idl_fetch(&failed)["source"], json!(null));
     }
 }

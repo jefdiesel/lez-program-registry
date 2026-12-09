@@ -142,6 +142,9 @@ PP=${DEMO_P2P_PORT:-8070}
 export LEE_WALLET_HOME_DIR=$OUT/wallet LEE_WALLET_PASSWORD=
 export LEZREG_CONFIG_DIR=$OUT/config XDG_CACHE_HOME=$OUT/cache XDG_DATA_HOME=$OUT/data
 unset LEZREG_NETWORK LEZREG_RPC LEZREG_REGISTRY LEZREG_STORAGE_API LEZREG_PIN_PEERS
+# IDLs come from the local Storage nodes only: the git fallback (which reads the entry's repository
+# from its host) stays off, so R1 shows Storage failures and R2's "nothing but 127.0.0.1" holds.
+export LEZREG_NO_GIT=1
 
 # ---- results ---------------------------------------------------------------------------------
 NR=0; NFAIL=0; NSKIP=0; NINFO=0

@@ -194,7 +194,8 @@ pub fn write_stub_folder_checked(
             }
         };
         let cfg = args.storage.show_fetch_config();
-        let fetched = idl::fetch_idl(&entry.idl, &cfg);
+        // Storage, else the entry's git repository (hash-checked; --no-git turns it off).
+        let fetched = idl::fetch_entry_idl(&entry, &cfg).status;
         let (desc, checked) = stub_descriptor(&entry, &fetched);
         (desc, Some(address), Some(entry), checked)
     };

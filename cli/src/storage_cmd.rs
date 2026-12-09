@@ -36,6 +36,11 @@ pub struct StorageOpts {
     /// Attempts against the node (backoff 2 s, 8 s, 20 s between them).
     #[arg(long, default_value_t = 4)]
     pub tries: usize,
+    /// Don't fall back to the entry's git repository when Storage cannot serve the IDL (also
+    /// LEZREG_NO_GIT=1). The fallback reads lezreg.toml and the IDL it names from the repository
+    /// host, and keeps them only if they hash to the on-chain IDL.
+    #[arg(long)]
+    pub no_git: bool,
 }
 
 impl StorageOpts {
@@ -48,8 +53,14 @@ impl StorageOpts {
             byo_dirs: self.dirs.clone(),
             pin_peers: Vec::new(),
             backoff: Vec::new(),
+            git_fallback: self.git_fallback(),
             ..FetchConfig::default()
         }
+    }
+
+    /// On unless --no-git or LEZREG_NO_GIT=1.
+    fn git_fallback(&self) -> bool {
+        !self.no_git && !idl::no_git_env()
     }
 
     fn fetch_config(&self) -> Result<FetchConfig> {
@@ -68,6 +79,7 @@ impl StorageOpts {
             byo_dirs: self.dirs.clone(),
             pin_peers,
             backoff,
+            git_fallback: self.git_fallback(),
             ..FetchConfig::default()
         })
     }
@@ -134,7 +146,21 @@ pub fn get(
     save: Option<&std::path::Path>,
 ) -> Result<()> {
     let e = deployer_entry(r, target)?;
-    let status = idl::fetch_idl(&e.idl, &o.fetch_config()?);
+    // The hash-checked canonical bytes (what the chain hashes) and where they came from.
+    let (bytes, source) = match idl::fetch_entry_content(&e, &o.fetch_config()?) {
+        Ok(found) => found,
+        Err((status, note)) => {
+            return fail(out, &e, &idl::IdlFetch { status, source: None, git_note: note });
+        }
+    };
+    let status = idl::parse_idl(&bytes);
+    if let src @ idl::IdlSource::Git(_) = &source {
+        eprintln!(
+            "{} {}: Storage could not serve the IDL; the copy from {src} matches the on-chain sha256",
+            e.name, e.version
+        );
+    }
+    let fetched = idl::IdlFetch { status: status.clone(), source: Some(source), git_note: None };
     match (&status, status.info()) {
         (IdlStatus::Ok(v) | IdlStatus::UnknownFormat(v), Some(info)) => {
             let pretty = serde_json::to_string_pretty(v)?;
@@ -153,15 +179,7 @@ pub fn get(
             }
             if let Some(path) = save {
                 // The canonical bytes, exactly what the chain hashes, not the pretty print.
-                let bytes = idl::fetch_content(
-                    &e.idl,
-                    &FetchConfig {
-                        storage_api: None,
-                        ..o.fetch_config()?
-                    },
-                )
-                .map_err(|s| anyhow!("{s}"))?;
-                std::fs::write(path, bytes)?;
+                std::fs::write(path, &bytes)?;
                 out.text(&format!(
                     "saved {} {}'s IDL ({} B, sha256 {}) to {}",
                     e.name,
@@ -184,19 +202,28 @@ pub fn get(
                 "format": st["format"],
                 "format_version": st["format_version"],
                 "calls": st["calls"],
+                "source": lezreg_sdk::json::idl_source(fetched.source.as_ref()),
             }));
             Ok(())
         }
-        (other, _) => {
-            out.json(json!({"name": e.name, "idl": lezreg_sdk::json::idl_status(other), "cid": cid::to_string(&e.idl.cid)}));
-            bail!(
-                "{} {}: IDL {other}. Try --pin-peer <peer> or ask the author to run `lezreg pin {}`",
-                e.name,
-                e.version,
-                e.name
-            )
-        }
+        _ => fail(out, &e, &fetched),
     }
+}
+
+/// `idl get` when there is no usable IDL: the status as JSON, and the error.
+fn fail(out: &mut Out, e: &Entry, f: &idl::IdlFetch) -> Result<()> {
+    out.json(json!({"name": e.name, "idl": lezreg_sdk::json::idl_fetch(f), "cid": cid::to_string(&e.idl.cid)}));
+    let git = f
+        .git_note
+        .as_deref()
+        .map_or_else(String::new, |n| format!(" (git: {})", lezreg_sdk::text::shown(n)));
+    bail!(
+        "{} {}: IDL {}{git}. Try --pin-peer <peer> or ask the author to run `lezreg pin {}`",
+        e.name,
+        e.version,
+        f.status,
+        e.name
+    )
 }
 
 /// `lezreg idl push <file>`: canonicalize, upload to the user's node, print the reference.

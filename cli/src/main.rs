@@ -378,6 +378,10 @@ enum Command {
         /// The project directory (holding lezreg.toml).
         #[arg(long, default_value = ".")]
         project: std::path::PathBuf,
+        /// The project file, instead of <project>/lezreg.toml: for example lezreg/<name>.toml
+        /// in a repository that registers several programs.
+        #[arg(long, conflicts_with = "project")]
+        config: Option<std::path::PathBuf>,
         /// Entry name, instead of lezreg.toml's.
         #[arg(long)]
         name: Option<String>,
@@ -1134,6 +1138,13 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             for n in &notes {
                 eprintln!("note: {n}");
             }
+            eprintln!(
+                "note: commit {} and the IDL it names: clients read the IDL from the repository when Storage cannot serve it (checked against the on-chain hash)",
+                path.display()
+            );
+            if o.name.is_some() {
+                eprintln!("note: {}", project::several_programs_hint(&m));
+            }
             out.text(&format!(
                 "wrote {}: {} {} (guest {} in {}, risc0-build {})\nnext: commit it, then `lezreg publish --elf <program .bin>` (`lezreg build` makes one)",
                 path.display(),
@@ -1222,12 +1233,14 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         Command::Adopt {
             program,
             project: dir,
+            config,
             name,
             author,
             allow_dirty,
             opts,
         } => {
-            let mut p = project::Project::load(&dir.join(project::FILE))?;
+            let mut p =
+                project::Project::load(&config.unwrap_or_else(|| dir.join(project::FILE)))?;
             if let Some(n) = name {
                 p.m.program.name = n;
             }

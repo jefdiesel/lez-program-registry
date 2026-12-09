@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::args::DEFAULT_IMAGE_DIGEST;
 
 pub const FILE: &str = "lezreg.toml";
+/// Where a repository with several programs keeps one project file per program.
+pub const NAMED_DIR: &str = "lezreg";
 
 /// A risc0-build version and the canonical builder that goes with it (DESIGN §4.1). The digest
 /// is the one LEZ's own CI pins; the host Rust is the rzup toolchain that version ships with.
@@ -224,14 +226,43 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Tracked files with changes, other than `lezreg.toml` itself (it does not affect the build,
-/// and `publish` writes the program id into it).
+/// `lezreg.toml`, or `lezreg/<name>.toml` (one per program in a repository that registers
+/// several), anywhere in the tree.
+pub fn is_project_file(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let file = parts.next().unwrap_or_default();
+    file == FILE || (parts.next() == Some(NAMED_DIR) && file.ends_with(".toml") && file.len() > ".toml".len())
+}
+
+/// The project file for one program of several sharing a docker root: `lezreg/<name>.toml`
+/// (paths in it are relative to `lezreg/`). Clients reading the IDL from git look for it
+/// before `lezreg.toml`.
+pub fn named_file(name: &str) -> String {
+    format!("{NAMED_DIR}/{name}.toml")
+}
+
+/// The hint `init --name` prints: how to keep several programs' project files in one
+/// repository.
+pub fn several_programs_hint(m: &Manifest) -> String {
+    let named = named_file(&m.program.name);
+    let idl = if m.program.idl.is_empty() {
+        "../<your IDL>".to_owned()
+    } else {
+        format!("../{}", m.program.idl.trim_start_matches("./"))
+    };
+    format!(
+        "if this repository registers several programs from the same directory, save this file as {named} instead (then set idl = \"{idl}\", since paths are relative to the file) and pass --config {named} to publish and adopt"
+    )
+}
+
+/// Tracked files with changes, other than the project files (they do not affect the build,
+/// and `publish` writes the program id into them).
 pub fn dirty_files(dir: &Path) -> Result<Vec<String>> {
     Ok(
         // Staged and unstaged changes to tracked files, against HEAD.
         git(dir, &["diff", "--name-only", "HEAD", "--"])?
             .lines()
-            .filter(|f| !f.is_empty() && *f != FILE && !f.ends_with(&format!("/{FILE}")))
+            .filter(|f| !f.is_empty() && !is_project_file(f))
             .map(str::to_owned)
             .collect(),
     )
@@ -904,6 +935,22 @@ mod tests {
         ] {
             assert!(https_repo(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn project_files_never_make_the_tree_dirty() {
+        for f in ["lezreg.toml", "sub/lezreg.toml", "lezreg/vest.toml", "a/lezreg/vest-token.toml"] {
+            assert!(is_project_file(f), "{f}");
+        }
+        for f in ["src/main.rs", "lezreg/.toml", "lezreg/x.json", "notlezreg/x.toml", "Cargo.toml", "lezreg"] {
+            assert!(!is_project_file(f), "{f}");
+        }
+        let m = Manifest {
+            program: ProgramSection { name: "vest-token".into(), idl: "idl/vest_token.json".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let hint = several_programs_hint(&m);
+        assert!(hint.contains("lezreg/vest-token.toml") && hint.contains("\"../idl/vest_token.json\""), "{hint}");
     }
 
     #[test]
