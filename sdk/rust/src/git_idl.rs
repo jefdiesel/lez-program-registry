@@ -313,8 +313,8 @@ pub fn fetch(http: &dyn Http, src: &GitSource<'_>, r: &ContentRef) -> Result<(Ve
         format!("'{}' is not an https repository URL this client reads", crate::text::shown(src.repo))
     })?;
     lezreg_types::validate::name(src.name).map_err(|e| format!("entry name: {e}"))?;
-    let root = match src.docker_root.trim_matches('/') {
-        "" | "." => Vec::new(),
+    let root = match src.docker_root {
+        "" | "." | "./" => Vec::new(),
         dr => resolve(&[], dr).map_err(|e| format!("docker root {e}"))?,
     };
     let mut refs = Vec::new();
@@ -614,6 +614,7 @@ mod tests {
         assert!(fetch(&http, &src("", ".", "toy"), &r).is_err());
         assert!(fetch(&http, &src("http://github.com/o/r", ".", "toy"), &r).is_err());
         assert!(fetch(&http, &src("https://github.com/o/r", "../x", "toy"), &r).is_err());
+        assert!(fetch(&http, &src("https://github.com/o/r", "/abs", "toy"), &r).is_err());
         assert!(fetch(&http, &src("https://github.com/o/r", ".", "../x"), &r).is_err());
         let mut big = r.clone();
         big.size = (MAX_IDL + 1) as u32;

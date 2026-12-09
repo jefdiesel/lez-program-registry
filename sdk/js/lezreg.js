@@ -782,8 +782,8 @@ export async function fetchIdlFromGit(entry, { fetch: f } = {}) {
   if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(entry.name ?? "")) return { error: "the entry name is not a registry name" };
   let root;
   try {
-    const dr = String(src.dockerRoot ?? ".").replace(/^\/+|\/+$/g, "");
-    root = dr === "" || dr === "." ? [] : resolveRepoPath([], dr);
+    const dr = String(src.dockerRoot ?? ".");
+    root = dr === "" || dr === "." || dr === "./" ? [] : resolveRepoPath([], dr);
   } catch (e) {
     return { error: `docker root ${e.message}` };
   }
