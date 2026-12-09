@@ -29,7 +29,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      # On a pull request, test the branch's own commit (not GitHub's temporary merge commit):
+      # `lezreg verify` clones the public repo and rebuilds the recorded commit, and a merge ref
+      # can't be cloned.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: System libraries (PC/SC for the wallet's Keycard support)
         run: sudo apt-get update -q && sudo apt-get install -y -q libpcsclite-dev pkg-config
       - name: Install rzup (risc0 toolchain)

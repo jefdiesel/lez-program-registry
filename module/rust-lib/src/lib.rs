@@ -2297,7 +2297,10 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert_eq!(parsed(&m.submit_status(request.clone()))["value"]["state"], "expired");
         as_caller(app("registry_browser"));
-        assert!(parsed(&m.pending_requests())["value"].as_array().unwrap().is_empty());
+        // REQUESTS is shared by tests running in parallel: check that this one is gone, not that
+        // the whole list is empty.
+        let listed = parsed(&m.pending_requests());
+        assert!(!listed["value"].as_array().unwrap().iter().any(|q| q["request"] == request.as_str()));
         assert_eq!(parsed(&m.approve_request(request))["code"], "expired");
         as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
     }
