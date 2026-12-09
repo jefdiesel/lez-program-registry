@@ -11,7 +11,7 @@ Every `lezreg` command, in one table: README §"All commands".
 ## The live registry
 
 **Logos's official LEZ testnet (LEZ v0.4.1)**: deployed 2026-12-02 with SPEL v0.8 (`spel deploy`
-from logos-co/spel PR #309, `deploy/RUNBOOK.md`), registered in itself. `--network testnet`
+from logos-co/spel PR #309, since released as SPEL v0.8.1; `deploy/RUNBOOK.md`), registered in itself. `--network testnet`
 reaches it. The older registry on this project's rc3 test network is still up, read-only for a
 v0.4.1 build of lezreg (v0.4.1 binds signatures to a zone).
 
@@ -40,16 +40,17 @@ v0.4.1 build of lezreg (v0.4.1 binds signatures to a zone).
 # install lezreg (Linux x86_64/aarch64 with glibc 2.34+, macOS on Apple silicon; checks SHA-256; edits no shell files)
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/jefdiesel/lez-program-registry/releases/latest/download/install.sh | sh
 export PATH="$HOME/.lezreg/bin:$PATH"
-lz() { lezreg --rpc https://lez.nameswallet.app/ --registry 7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82 "$@"; }
+lz() { lezreg --network testnet "$@"; }   # Logos's official LEZ v0.4.1 testnet
 lz doctor                                 # sequencer, clock and registry should say ok
 lz list                                   # every entry, newest first
-lz show 7sGWX1JTYoD2GFs69sWdX9PqJzhpcdk8ouZBu3BYeY82    # the registry's own entry
+lz show 6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP    # the registry's own entry
+lz show H4BEP7pMFjS2tiZmPfRgjfYUeMkC8A3U5VmFRs8UeDN    # a registered program (Vest)
 lz show <PROGRAM_ID> --json               # any program: entry, status, IDL pointer, source
 ```
 
-The installer fetches the latest release, 0.1.0. It predates `--network testnet` (hence `lz`
-above), the IDL status in `show`, `idl encode|decode`, `call --plan`, `image-id` and
-`verify --offline`; for those, build from source.
+The installer fetches the latest release. 0.2.0 is the first built for LEZ v0.4.1 (it signs for
+the official testnet's zone); 0.1.0 was for this project's older rc3 network and can't write to
+v0.4.1.
 
 No prebuilt build for your machine (Intel Mac, musl)? Build it: `git clone` this repository,
 `cargo build --release -p lezreg` (Linux also needs libpcsclite-dev and pkg-config), and use
@@ -63,7 +64,7 @@ correct, just slower.
 ## Register a program (needs a person)
 
 What the person must have: the program deployed on this network, the program's header key in
-their LEZ wallet (`~/.lee/wallet`; note that rc3 wallets do not load on v0.4.0), a funded account, an IDL file, and a public git repository
+their LEZ wallet (`~/.lee/wallet`; rc3 wallets do not load on v0.4.x), a funded account, an IDL file, and a public git repository
 at the deployed commit. Writes also need `r0vm` 3.1.0 for the local simulation and a Logos
 Storage node for the IDL upload: add `-s -- --with-r0vm --with-storage` to the install line
 (`... | sh -s -- --with-r0vm --with-storage`), then `lezreg storage up` starts the node. Before
@@ -78,9 +79,9 @@ lz adopt <PROGRAM_ID> --dry-run           # simulate: what would be written, the
 ```
 
 `publish` does the same for a program that is not deployed yet (`--elf <program.bin>`), and
-updates an entry that is already registered. Costs (last measured on rc3; v0.4.0 re-measurement
-pending the canonical repro build): registering a deployed program
-spends about 1.5M and needs about 2.6M held; deploying and registering costs about 24 per byte
+updates an entry that is already registered. Costs: registering Vest (a deployed program, IDL
+of 8 KB) on the official v0.4.1 testnet on 2026-12-09 simulated 194,835 cycles and needed about
+2.6M held for the fee reserve (rc3 figure: about 1.5M spent); deploying and registering costs about 24 per byte
 of program (`docs/CYCLES.md`).
 
 ## Work on this repository

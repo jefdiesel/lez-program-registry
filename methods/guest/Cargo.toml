@@ -1,6 +1,6 @@
 [package]
 name = "lez_program_registry"
-version.workspace = true
+version = "0.1.0"  # pinned: compiled into the on-chain guest (its image id is the registry identity)
 edition.workspace = true
 license.workspace = true
 
