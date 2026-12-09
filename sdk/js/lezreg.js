@@ -537,6 +537,9 @@ function idlResult(status, kind, idl = null, statusKind) {
     status, kind, statusKind: statusKind ?? names[kind] ?? "ParseError",
     idl, format: info?.format ?? null, formatVersion: info?.formatVersion ?? null,
     calls: idl ? idlCalls(idl) : [],
+    // Where the bytes came from (`{kind: "storage"}` or `{kind: "git", repo, ref, path}`) and
+    // why the git fallback could not serve them; set by fetchIdl.
+    source: null, git: null,
   };
 }
 
@@ -564,28 +567,269 @@ export function parseIdl(bytes) {
 
 /**
  * Fetches IDL bytes from a Logos Storage node and keeps them only if they match the entry's
- * sha256 and size; then parses. Never throws for the IDL itself. Returns
- * `{status, kind, idl, format, formatVersion, calls}`: `status` is "ok" or the reason as text
- * (as in the Rust SDK's `IdlStatus` Display), `kind` one of `ok`, `unknown-format`,
- * `unavailable`, `hash-mismatch`, `unparseable`. `idl` is set for `ok` and `unknown-format`.
+ * sha256 and size; then parses. If Storage cannot serve them and the entry records a source
+ * repository, reads the IDL from git instead (`fetchIdlFromGit`, same hash check; `git: false`
+ * turns it off). Never throws for the IDL itself. Returns
+ * `{status, kind, idl, format, formatVersion, calls, source, git}`: `status` is "ok" or the
+ * reason as text (as in the Rust SDK's `IdlStatus` Display), `kind` one of `ok`,
+ * `unknown-format`, `unavailable`, `hash-mismatch`, `unparseable`. `idl` is set for `ok` and
+ * `unknown-format`. `source` is `{kind: "storage"}` or `{kind: "git", repo, ref, path}` when
+ * bytes were kept; `git` is why the git fallback failed, if it was tried. A failed fallback
+ * leaves Storage's status as it was.
  */
-export async function fetchIdl(entry, { storageApi = "http://127.0.0.1:8080/api/storage/v1", fetch: f } = {}) {
+export async function fetchIdl(entry, { storageApi = "http://127.0.0.1:8080/api/storage/v1", fetch: f, git = true } = {}) {
   const get = f ?? globalThis.fetch.bind(globalThis);
   const ref = entry.idl;
   if (ref.size > MAX_IDL) return idlResult("unavailable: too large", "unavailable");
+  const storage = await fromStorage(ref, storageApi, get);
+  if (storage.bytes) return { ...parseIdl(storage.bytes), source: { kind: "storage" } };
+  if (!git || !entry.source?.repo) return storage.result;
+  const g = await fetchIdlFromGit(entry, { fetch: get });
+  if (g.bytes) return { ...parseIdl(g.bytes), source: { kind: "git", repo: g.repo, ref: g.ref, path: g.path } };
+  return { ...storage.result, git: g.error };
+}
+
+/** `{bytes}` that match `ref`, or `{result}` saying why not. */
+async function fromStorage(ref, storageApi, get) {
   const cid = "z" + toBase58(ref.cid);
   let bytes;
   try {
     const res = await get(`${storageApi}/data/${cid}/network/stream?advertise=false`, { redirect: "error" });
-    if (!res.ok) return idlResult(`unavailable: HTTP ${res.status}`, "unavailable");
+    if (!res.ok) return { result: idlResult(`unavailable: HTTP ${res.status}`, "unavailable") };
     bytes = await readCapped(res, MAX_IDL);
   } catch (e) {
-    return idlResult(`unavailable: ${e.message}`, "unavailable");
+    return { result: idlResult(`unavailable: ${e.message}`, "unavailable") };
   }
-  if (bytes.length > MAX_IDL) return idlResult("unavailable: too large", "unavailable");
+  if (bytes.length > MAX_IDL) return { result: idlResult("unavailable: too large", "unavailable") };
   const got = hex(await sha256(bytes));
-  if (got !== ref.sha256 || bytes.length !== ref.size) return idlResult(`hash mismatch: the chain names ${ref.sha256}, the bytes hash to ${got}`, "hash-mismatch");
-  return parseIdl(bytes);
+  if (got !== ref.sha256 || bytes.length !== ref.size) return { result: idlResult(`hash mismatch: the chain names ${ref.sha256}, the bytes hash to ${got}`, "hash-mismatch") };
+  return { bytes };
+}
+
+// ── IDLs from git (the same rules as sdk/rust/src/git_idl.rs) ─────────────────────────────
+// Git is a mirror: the bytes are kept only if they, or their RFC 8785 canonical form (what
+// `lezreg publish` hashes), match the on-chain sha256 and size.
+
+/** Largest project file (`lezreg.toml`) read. */
+export const MAX_PROJECT_FILE = 64 * 1024;
+const SEGMENT = /^[A-Za-z0-9._-]{1,255}$/;
+
+function hostOk(host) {
+  return host.length > 0 && host.length <= 253 && host.includes(".") && !host.startsWith(".") && !host.endsWith(".")
+    && !host.includes("..") && /^[a-z0-9.-]+$/.test(host) && !/^[0-9.]+$/.test(host)
+    && !host.endsWith(".localhost") && /[a-z]/.test(host.split(".").pop());
+}
+
+const segmentOk = (s) => SEGMENT.test(s) && s !== "." && s !== "..";
+
+/**
+ * The forge of a repository URL: `{kind: "github", owner, repo}`, `{kind: "gitlab", base}` or
+ * `{kind: "gitea", base}`; null for anything this client does not read (not https, credentials,
+ * a port, a query or fragment, an IP or dotless host, fewer than two plain path segments).
+ */
+export function gitForge(url) {
+  const u = String(url ?? "").trim();
+  if (!u.startsWith("https://")) return null;
+  const rest = u.slice("https://".length);
+  if (/[?#@\\%\s]/.test(rest) || /[\x00-\x1f\x7f]/.test(rest)) return null;
+  const slash = rest.indexOf("/");
+  if (slash < 0) return null;
+  const host = rest.slice(0, slash).toLowerCase();
+  if (!hostOk(host)) return null;
+  let path = rest.slice(slash + 1).replace(/\/+$/, "");
+  if (path.endsWith(".git")) path = path.slice(0, -4);
+  const segs = path.split("/");
+  if (segs.length < 2 || !segs.every(segmentOk)) return null;
+  if (host === "github.com" || host === "www.github.com") {
+    if (segs.length !== 2) return null;
+    const [owner, repo] = segs;
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) || repo.length > 100) return null;
+    return { kind: "github", owner, repo };
+  }
+  const base = `https://${host}/${segs.join("/")}`;
+  return host === "gitlab.com" || host.startsWith("gitlab.") ? { kind: "gitlab", base } : { kind: "gitea", base };
+}
+
+/** The URL of one file at one ref (`HEAD` or a commit). `path` must come from resolveRepoPath. */
+export function gitRawUrl(forge, ref, path) {
+  if (forge.kind === "github") return `https://raw.githubusercontent.com/${forge.owner}/${forge.repo}/${ref}/${path}`;
+  if (forge.kind === "gitlab") return `${forge.base}/-/raw/${ref}/${path}`;
+  return `${forge.base}/raw/commit/${ref}/${path}`;
+}
+
+/**
+ * Resolves `rel` against the directory `base` (segments from the repository root), lexically:
+ * `..` may go up but never above the root; absolute paths, backslashes and segments outside
+ * `[A-Za-z0-9._-]` throw. Returns the segments.
+ */
+export function resolveRepoPath(base, rel) {
+  if (typeof rel !== "string" || rel === "") throw new Error("empty path");
+  if (rel.startsWith("/") || rel.includes("\\") || rel.includes(":")) throw new Error(`'${rel}' is not a relative path inside the repository`);
+  const out = [...base];
+  for (const seg of rel.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) throw new Error(`'${rel}' leaves the repository`);
+      out.pop();
+    } else if (segmentOk(seg)) out.push(seg);
+    else throw new Error(`'${rel}' has a segment that is not a plain file name`);
+  }
+  if (out.length === 0) throw new Error(`'${rel}' names no file`);
+  if (out.reduce((n, s) => n + s.length + 1, 0) > 512) throw new Error(`'${rel}' is too long`);
+  return out;
+}
+
+/** One TOML string value (basic or literal, one line) and an optional trailing comment; else null. */
+function tomlString(v) {
+  v = v.trim();
+  let out = "";
+  let i;
+  if (v.startsWith("'")) {
+    if (v.startsWith("'''")) return null;
+    const end = v.indexOf("'", 1);
+    if (end < 0) return null;
+    out = v.slice(1, end);
+    i = end + 1;
+  } else if (v.startsWith('"')) {
+    if (v.startsWith('"""')) return null;
+    const esc = { '"': '"', "\\": "\\", n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" };
+    for (i = 1; i < v.length; i++) {
+      const c = v[i];
+      if (c === '"') break;
+      if (c !== "\\") {
+        out += c;
+        continue;
+      }
+      const n = v[++i];
+      if (n in esc) out += esc[n];
+      else if (n === "u" && /^[0-9a-fA-F]{4}$/.test(v.slice(i + 1, i + 5))) {
+        out += String.fromCharCode(parseInt(v.slice(i + 1, i + 5), 16));
+        i += 4;
+      } else return null;
+    }
+    if (i >= v.length) return null;
+    i += 1;
+  } else return null;
+  const rest = v.slice(i).trim();
+  return rest === "" || rest.startsWith("#") ? out : null;
+}
+
+/**
+ * `[program] name` and `[program] idl` of a project file's text (other keys and tables are
+ * ignored). Throws if there is no `[program] idl`.
+ */
+export function projectIdl(text) {
+  let table = null;
+  const found = {};
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[\s*([A-Za-z0-9_.-]+)\s*\]\s*(#.*)?$/.exec(line);
+    if (header) {
+      table = header[1];
+      continue;
+    }
+    if (line.startsWith("[")) {
+      table = null;
+      continue;
+    }
+    if (table !== "program") continue;
+    const kv = /^(name|idl)\s*=(.*)$/.exec(line);
+    if (!kv) continue;
+    const value = tomlString(kv[2]);
+    if (value === null) throw new Error(`[program] ${kv[1]} is not a plain TOML string`);
+    if (kv[1] in found) throw new Error(`[program] ${kv[1]} is given twice`);
+    found[kv[1]] = value;
+  }
+  if (!found.idl) throw new Error("no [program] idl");
+  return { name: found.name ?? "", idl: found.idl };
+}
+
+/** The bytes the chain names from a repository's copy: as is, else canonicalized; else null. */
+export async function matchingIdl(raw, ref) {
+  if (raw.length === ref.size && hex(await sha256(raw)) === ref.sha256) return raw;
+  let canon;
+  try {
+    canon = new TextEncoder().encode(canonicalJson(parseStrictJson(raw, { maxBytes: MAX_IDL })));
+  } catch {
+    return null;
+  }
+  return canon.length === ref.size && hex(await sha256(canon)) === ref.sha256 ? canon : null;
+}
+
+async function getFile(get, url, cap) {
+  const res = await get(url, { redirect: "error", credentials: "omit" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return readCapped(res, cap);
+}
+
+/**
+ * Reads an entry's IDL from its source repository: at the recorded commit, then at `HEAD`; at
+ * each, `<docker_root>/lezreg/<name>.toml`, else `<docker_root>/lezreg.toml` if its
+ * `[program] name` is the entry's; then the IDL its `idl` names (relative to that file).
+ * Returns `{bytes, repo, ref, path}` for bytes that hash to `entry.idl`, else `{error}`.
+ * Never throws.
+ */
+export async function fetchIdlFromGit(entry, { fetch: f } = {}) {
+  const get = f ?? globalThis.fetch.bind(globalThis);
+  const ref = entry.idl;
+  const src = entry.source ?? {};
+  if (ref.size > MAX_IDL) return { error: "the IDL is too large" };
+  if (!src.repo) return { error: "the entry records no repository" };
+  const forge = gitForge(src.repo);
+  if (!forge) return { error: `'${src.repo}' is not an https repository URL this client reads` };
+  if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(entry.name ?? "")) return { error: "the entry name is not a registry name" };
+  let root;
+  try {
+    const dr = String(src.dockerRoot ?? ".").replace(/^\/+|\/+$/g, "");
+    root = dr === "" || dr === "." ? [] : resolveRepoPath([], dr);
+  } catch (e) {
+    return { error: `docker root ${e.message}` };
+  }
+  const refs = [];
+  const commit = String(src.commit ?? "").toLowerCase();
+  if (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) refs.push(commit);
+  refs.push("HEAD");
+  const notes = [];
+  for (const at of refs) {
+    const why = [];
+    for (const [rel, mustMatch] of [[`lezreg/${entry.name}.toml`, false], ["lezreg.toml", true]]) {
+      const segs = resolveRepoPath(root, rel);
+      const path = segs.join("/");
+      try {
+        const text = await getFile(get, gitRawUrl(forge, at, path), MAX_PROJECT_FILE);
+        if (!text) {
+          why.push(`no ${path}`);
+          continue;
+        }
+        const project = projectIdl(new TextDecoder("utf-8", { fatal: true }).decode(text));
+        if (mustMatch && project.name !== entry.name) {
+          why.push(`${path} is for '${project.name}'`);
+          continue;
+        }
+        let idlPath;
+        try {
+          idlPath = resolveRepoPath(segs.slice(0, -1), project.idl).join("/");
+        } catch (e) {
+          why.push(`${path}: idl ${e.message}`);
+          continue;
+        }
+        const raw = await getFile(get, gitRawUrl(forge, at, idlPath), MAX_IDL);
+        if (!raw) {
+          why.push(`${path} names ${idlPath}, which is not there`);
+          continue;
+        }
+        const bytes = await matchingIdl(raw, ref);
+        if (bytes) return { bytes, repo: src.repo, ref: at, path: idlPath };
+        why.push(`${idlPath} is not the IDL the chain names (sha256/size differ)`);
+      } catch (e) {
+        why.push(`${path}: ${e.message}`);
+      }
+    }
+    notes.push(`at ${at.slice(0, 12)}: ${why.join(", ")}`);
+  }
+  return { error: notes.join("; ") };
 }
 
 /** Largest sequencer answer read (as the Rust SDK's `MAX_RPC_RESPONSE_BYTES`). */
@@ -627,5 +871,5 @@ export async function readCapped(res, max) {
   return out;
 }
 
-import { parseStrictJson } from "./app_registry.js";
+import { canonicalJson, parseStrictJson } from "./app_registry.js";
 export * from "./app_registry.js";

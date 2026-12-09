@@ -137,5 +137,57 @@ check("valid v2 IDL is Ok", parseIdl(enc.encode('{"version":"2","name":"x","mess
 check("author search is on the registry", typeof registry.byAuthor, "function");
 check("third-party search is on the registry", typeof registry.thirdParty, "function");
 
+// ── IDL from git when Storage cannot serve it (sdk/rust/src/git_idl.rs rules) ─────────────
+{
+  const { fetchIdlFromGit, gitForge, gitRawUrl, resolveRepoPath, projectIdl } = await import("./lezreg.js");
+  check("forge: GitHub raw URL", gitRawUrl(gitForge("https://github.com/o/r.git/"), "HEAD", "a/lezreg.toml"), "https://raw.githubusercontent.com/o/r/HEAD/a/lezreg.toml");
+  check("forge: GitLab raw URL", gitRawUrl(gitForge("https://gitlab.com/g/sub/r"), "HEAD", "lezreg.toml"), "https://gitlab.com/g/sub/r/-/raw/HEAD/lezreg.toml");
+  check("forge: Codeberg raw URL", gitRawUrl(gitForge("https://Codeberg.org/o/r"), "ab".repeat(20), "x.json"), `https://codeberg.org/o/r/raw/commit/${"ab".repeat(20)}/x.json`);
+  check("forge: refusals", ["http://github.com/o/r", "https://user@github.com/o/r", "https://codeberg.org:8443/o/r", "https://127.0.0.1/o/r", "https://localhost/o/r", "https://codeberg.org/o", "https://github.com/o/r/tree/x", "https://codeberg.org/o/%2e%2e"].map(gitForge), Array(8).fill(null));
+  check("path: ../ inside the repo resolves", resolveRepoPath(["lezreg"], "../idl/x.json"), ["idl", "x.json"]);
+  for (const bad of ["../x", "/etc/passwd", "a/../../x", "a\\b", "a b"]) await throws(`path refused: ${bad}`, async () => resolveRepoPath([], bad));
+  check("project file: name and idl, comments and other tables ignored",
+    projectIdl('# x\n[program]\nname = "toy"\nversion = "1"\nidl = "idl/toy.json"   # the IDL\n[build]\nidl = "nope"\n'), { name: "toy", idl: "idl/toy.json" });
+  await throws("project file without [program] idl", async () => projectIdl('[program]\nname = "toy"\n'));
+
+  const pretty = enc.encode('{\n  "version": "0.1.0",\n  "name": "toy",\n  "instructions": []\n}\n');
+  const canonical = enc.encode('{"instructions":[],"name":"toy","version":"0.1.0"}');
+  const commit = "cd".repeat(20);
+  const ref = { cid: e.idl.cid, sha256: hex(await sha256(canonical)), size: canonical.length, peerHint: null };
+  const entry = (name = "toy", dockerRoot = ".") => ({ name, idl: ref, source: { repo: "https://github.com/o/r", commit, dockerRoot } });
+  const gh = (at, path) => `https://raw.githubusercontent.com/o/r/${at}/${path}`;
+  // Storage is down; the repository answers from `files`; every URL asked for is recorded.
+  const repoFetch = (files, asked = []) => async (url) => {
+    asked.push(url);
+    if (url.includes("/network/stream")) throw new Error("connection refused");
+    const body = files[url];
+    return body ? { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) } : { ok: false, status: 404 };
+  };
+  const toml = (name, idl) => enc.encode(`[program]\nname = "${name}"\nidl = "${idl}"\n`);
+
+  const ok = await fetchIdl(entry(), { fetch: repoFetch({ [gh(commit, "lezreg.toml")]: toml("toy", "idl/toy.json"), [gh(commit, "idl/toy.json")]: pretty }) });
+  check("git: a matching copy is accepted (canonicalized)", [ok.kind, ok.source, ok.idl?.name], ["ok", { kind: "git", repo: "https://github.com/o/r", ref: commit, path: "idl/toy.json" }, "toy"]);
+
+  const other = enc.encode('{"instructions":[],"name":"toy","version":"0.2.0"}');
+  const wrong = await fetchIdl(entry(), { fetch: repoFetch({ [gh(commit, "lezreg.toml")]: toml("toy", "idl/toy.json"), [gh(commit, "idl/toy.json")]: other, [gh("HEAD", "lezreg.toml")]: toml("toy", "idl/toy.json"), [gh("HEAD", "idl/toy.json")]: other }) });
+  check("git: a wrong hash is refused, Storage's status kept", [wrong.kind, wrong.idl, wrong.source, wrong.git?.includes("not the IDL the chain names")], ["unavailable", null, null, true]);
+
+  const asked = [];
+  const escape = await fetchIdl(entry(), { fetch: repoFetch({ [gh(commit, "lezreg.toml")]: toml("toy", "../../other/r/HEAD/x.json"), [gh("HEAD", "lezreg.toml")]: toml("toy", "../x.json") }, asked) });
+  check("git: an idl path with .. leaving the repository is refused, never fetched", [escape.kind, asked.filter((u) => !u.includes("/network/") && !u.endsWith(".toml")), escape.git?.includes("leaves the repository")], ["unavailable", [], true]);
+
+  const head = await fetchIdl(entry("toy", "prog"), { fetch: repoFetch({ [gh("HEAD", "prog/lezreg.toml")]: toml("toy", "toy.json"), [gh("HEAD", "prog/toy.json")]: canonical }) });
+  check("git: HEAD is read when the commit has no lezreg.toml", [head.kind, head.source?.ref, head.source?.path], ["ok", "HEAD", "prog/toy.json"]);
+
+  const several = await fetchIdlFromGit(entry("vest-token"), { fetch: repoFetch({ [gh(commit, "lezreg.toml")]: toml("vest", "idl/vest.json"), [gh(commit, "lezreg/vest-token.toml")]: toml("vest-token", "../idl/vest_token.json"), [gh(commit, "idl/vest_token.json")]: canonical }) });
+  check("git: lezreg/<name>.toml for one of several programs", [several.path, several.ref], ["idl/vest_token.json", commit]);
+  const notMine = await fetchIdlFromGit(entry("vest-token"), { fetch: repoFetch({ [gh(commit, "lezreg.toml")]: toml("vest", "idl/vest.json"), [gh(commit, "idl/vest.json")]: canonical }) });
+  check("git: a lezreg.toml for another program is not used", [notMine.bytes, notMine.error?.includes("is for 'vest'")], [undefined, true]);
+
+  const off = [];
+  const noGit = await fetchIdl(entry(), { fetch: repoFetch({}, off), git: false });
+  check("git: off means Storage only", [noGit.kind, noGit.git, off.length], ["unavailable", null, 1]);
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
 process.exit(failed ? 1 : 0);
