@@ -417,6 +417,10 @@ fn line(i: &Listed, f: Option<&Freshness>) -> String {
         None => "UNVERIFIED ".to_owned(),
     };
     let fresh = match f {
+        // A program-less app sits at app_id(module) on purpose: nothing is deployed there.
+        Some(Freshness::NoProgram) if e.program == lezreg_sdk::app_descriptor::app_id_unchecked(&e.name) => {
+            "  app (no LEZ program of its own)".to_owned()
+        }
         Some(Freshness::NoProgram) => {
             "  NO-PROGRAM (nothing deployed at this program id)".to_owned()
         }
