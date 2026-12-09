@@ -39,6 +39,11 @@ env:
   RISC0_PROVER: local
   RPC: http://127.0.0.1:3062
 
+# A new push cancels this workflow's older run on the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   module:
     runs-on: ubuntu-24.04
