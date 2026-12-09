@@ -81,8 +81,13 @@ for call in status.calls() {
 }
 ```
 
-`fetch_idl` tries a local cache, then your Storage node with retries. Whatever arrives is
-hashed and compared with the sha256 on chain before it is parsed. **It never fails the view:** an
+`fetch_idl` tries a local cache, then your Storage node with retries. With the entry at hand,
+`idl::fetch_entry_idl(&entry, &cfg)` does the same and then, if Storage could not serve the IDL,
+reads it from the entry's git repository (its `lezreg.toml` and the IDL it names, at the
+recorded commit and then `HEAD`); it returns the status, `source` (cache, dir, Storage or git)
+and why git failed, if it did. `cfg.git_fallback = false` (or `LEZREG_NO_GIT=1`) turns that off.
+Whatever arrives, from any of them, is hashed and compared with the sha256 on chain before it is
+parsed. **It never fails the view:** an
 unreachable node, a wrong hash or an unparsable IDL each come back as a status (`Unavailable`,
 `HashMismatch`, `ParseError`), so the entry's metadata still displays.
 
