@@ -1,5 +1,5 @@
-name: Claim or list a Basecamp app
-description: Claim an app Names Wallet lists for you, ask for yours to be listed, or ask for a listing to be removed
+name: Add, claim or remove a Basecamp app
+description: Suggest any Basecamp app from its GitHub repository, list yours, claim a listing made for you, or ask for one to be removed
 title: "App: "
 labels: [app-listing]
 body:
@@ -17,6 +17,7 @@ body:
       options:
         - Claim my listed app (I published it from my LNS name)
         - List my app (not published under a name yet)
+        - Suggest an app someone else made (it is listed for its developer, who can claim it)
         - Remove my app's listing
     validations: { required: true }
   - type: input
@@ -29,6 +30,7 @@ body:
     id: repo
     attributes:
       label: Your repository
+      description: The app's GitHub repository (yours, or the one you suggest). Its metadata.json and its latest release (.lgx) fill in the listing.
       placeholder: https://github.com/you/your-app
     validations: { required: true }
   - type: input
