@@ -38,6 +38,8 @@ Item {
     property bool loading: false
     property string problem: ""        // why the list could not be read
     property var selected: null        // the listed row open on the right
+    // A notice belongs to the entry it was said on (a "Copied:" under Source): another entry clears it.
+    onSelectedChanged: if (noticeWhere !== "top") notice = ""
     property var claim: null           // check_app for it: the live three-check verdict (module-fetched)
     property bool claimBusy: false
     property string claimLgx: ""       // a downloaded .lgx to check its release files against
@@ -307,12 +309,24 @@ Item {
         preparePlan()
     }
 
+    /// Anything typed or ticked in the form after a preview makes that preview stale: it goes,
+    /// with its approval card, so "Review and approve" never signs what the form no longer says.
+    function formEdited() {
+        if (addSheet) { addSheet = false; change = null }
+        plan = null
+        unsay("add-preview")
+    }
+    onAddUseNameChanged: formEdited()
+    onAddDeployerChanged: formEdited()
+
     /// Guess from repository: the repository's name, with a hint saying where the real one is.
     property string guessHint: ""
+    property string guessedModule: ""
     function guessModule() {
         addRepo = repoField.text.trim()
         addModule = Logic.suggestModule(addRepo)
         moduleField.text = addModule
+        guessedModule = addModule
         guessHint = Logic.moduleGuessHint(addRepo, addModule)
     }
 
@@ -361,15 +375,23 @@ Item {
         say("Copied: " + Logic.clean(text), where)
     }
     function openNamesWallet() {
-        if (bridgeReady && logos.request) logos.request("basecamp.apps.launch", { app: "names_ui" }, function() {})
+        if (bridgeReady && logos.request) logos.request("basecamp.apps.launch", { app: "names_ui" }, function(r) {
+            if (r && r.ok === false) say("Basecamp didn't open the Names Wallet (" + Logic.clean(String(r.error || "refused")) + "). Open it from Basecamp's apps, register the name there, then press Check name again.", "add-name")
+        })
         else say("Open the Names Wallet from Basecamp's apps, register the name there, then press Check name again.", "add-name")
     }
     /// Opens this app's own pages, or a public https address (what Logic.linkUrl accepts), in the
     /// browser; anything else is refused with a notice where the button is.
     function openLink(url, where) {
         var u = Logic.openableUrl(url)
-        if (u) Qt.openUrlExternally(u)
-        else say("This address can't be opened from here (only public https:// addresses): " + Logic.clean(url), where)
+        if (!u) { say("This address can't be opened from here (only public https:// addresses): " + Logic.clean(url), where); return }
+        var opened = false
+        try { opened = Qt.openUrlExternally(u) } catch (e) { opened = false }
+        // Basecamp's app sandbox can refuse to open web pages: then the address is copied instead.
+        if (!opened) {
+            clipboard.text = u; clipboard.selectAll(); clipboard.copy()
+            say("Basecamp didn't open the page, so its address is copied: paste it into your browser. " + Logic.clean(u), where)
+        }
     }
     TextEdit { id: clipboard; visible: false }
 
@@ -465,6 +487,7 @@ Item {
         property string placeholder: ""
         property bool monospace: false
         signal accepted()
+        signal edited()
         implicitHeight: 34
         radius: 6
         color: root.slate
@@ -472,6 +495,7 @@ Item {
         border.color: input.activeFocus ? root.brass : root.line
         TextInput {
             id: input
+            onTextEdited: field.edited()
             anchors.fill: parent
             anchors.leftMargin: 10
             anchors.rightMargin: 10
@@ -838,7 +862,9 @@ Item {
                                 }
                                 Text { textFormat: Text.PlainText;
                                     text: Logic.rowSubtitle(modelData)
-                                    elide: Text.ElideRight; Layout.fillWidth: true
+                                    // Narrow: wrapped whole (the kind and entry number came last and were cut).
+                                    wrapMode: root.narrow ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
+                                    elide: root.narrow ? Text.ElideNone : Text.ElideRight; Layout.fillWidth: true
                                     color: root.dim; font.family: root.mono; font.pixelSize: root.px(12)
                                 }
                             }
@@ -1216,13 +1242,13 @@ Item {
                         Labelled {
                             label: "Repository"
                             help: "Its public https:// address. The entry links it; the checks compare its metadata.json and release files with the LNS name."
-                            Field { id: repoField; Layout.fillWidth: true; monospace: true; text: root.addRepo; placeholder: "https://github.com/owner/repo"
+                            Field { id: repoField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addRepo; placeholder: "https://github.com/owner/repo"
                                     onAccepted: { root.addRepo = text.trim(); if (root.addModule === "") root.guessModule() } }
                         }
                         Labelled {
                             label: "Module name"
                             help: "The \"name\" in the app's metadata.json (for example bosphorus_ui)."
-                            Field { id: moduleField; Layout.fillWidth: true; monospace: true; text: root.addModule; placeholder: "module_name"; onAccepted: root.addModule = text.trim() }
+                            Field { id: moduleField; onEdited: { root.formEdited(); if (text.trim() !== root.guessedModule) root.guessHint = "" } Layout.fillWidth: true; monospace: true; text: root.addModule; placeholder: "module_name"; onAccepted: root.addModule = text.trim() }
                             Action { label: "Guess from repository"; onPressed: root.guessModule() }
                             Text { textFormat: Text.PlainText; visible: root.guessHint !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: root.guessHint
                                    color: root.brass; font.family: root.sans; font.pixelSize: root.px(12) }
@@ -1230,7 +1256,7 @@ Item {
                         Labelled {
                             label: "Your account"
                             help: "The account your lezreg wallet signs with: it publishes the entry and pays its fee."
-                            Field { id: accountField; Layout.fillWidth: true; monospace: true; text: root.myAccount; placeholder: "your account id (Public/…)"; onAccepted: root.myAccount = text.trim() }
+                            Field { id: accountField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.myAccount; placeholder: "your account id (Public/…)"; onAccepted: root.myAccount = text.trim() }
                             Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: Logic.ACCOUNT_HELP; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                             Flow {
                                 Layout.fillWidth: true
@@ -1243,14 +1269,14 @@ Item {
                         Labelled {
                             label: "LEZ program id (optional)"
                             help: "Leave it empty for an app with no LEZ program of its own."
-                            Field { id: programField; Layout.fillWidth: true; monospace: true; text: root.addProgram; placeholder: "program id, or empty"; onAccepted: root.addProgram = text.trim() }
+                            Field { id: programField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addProgram; placeholder: "program id, or empty"; onAccepted: root.addProgram = text.trim() }
                             Tick { visible: programField.text.trim() !== ""; Layout.fillWidth: true; checked: root.addDeployer; onToggled: root.addDeployer = !root.addDeployer
                                    label: "My wallet holds this program's header key (a deployer entry). Otherwise it is a community entry, written by you about the program." }
                         }
                         Labelled {
                             label: "Release package (optional)"
                             help: "A downloaded .lgx (or unpacked package folder) on this machine: its version, files, hashes and platforms go into the entry."
-                            Field { id: lgxField; Layout.fillWidth: true; monospace: true; text: root.addLgx; placeholder: "/path/to/module-1.0.0.lgx"; onAccepted: root.addLgx = text.trim() }
+                            Field { id: lgxField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addLgx; placeholder: "/path/to/module-1.0.0.lgx"; onAccepted: root.addLgx = text.trim() }
                         }
 
                         // The project's LNS name, checked inline. Names are registered in the Names Wallet.
@@ -1267,7 +1293,7 @@ Item {
                                     visible: root.addUseName
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Field { id: nameField; Layout.fillWidth: true; monospace: true; text: root.addName; placeholder: "alice"; onAccepted: { root.addName = text.trim(); root.checkName() } }
+                                    Field { id: nameField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addName; placeholder: "alice"; onAccepted: { root.addName = text.trim(); root.checkName() } }
                                     Action { label: root.nameBusy ? "Checking…" : "Check name"; enabledNow: !root.nameBusy
                                              onPressed: { root.addName = nameField.text.trim(); root.addModule = moduleField.text.trim(); root.addRepo = repoField.text.trim(); root.checkName() } }
                                 }

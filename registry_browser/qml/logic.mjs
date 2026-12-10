@@ -182,17 +182,27 @@ const PLAIN_VALUES = ["name", "version", "description", "tags", "author_label", 
 /** The confirm sheet of a prepared change in two parts: `main` (what it does, its cost, who pays
  * and signs, the plain values) and `details` (ids, hashes and build values). Both are signed and
  * both are shown, from the module's own decoding of it (summary.values), with full ids. */
+/** What a change does, in words, for the approval card's first line (the module's names stay
+ * under it in the signed details). */
+const WHAT_PLAIN = {
+  RegisterThirdParty: "Add an entry to the registry",
+  RegisterDeployer: "Add your program to the registry, as its deployer",
+  Update: "Change an entry",
+  Freeze: "Freeze an entry for good",
+  TransferAuthor: "Hand an entry to another author",
+};
+
 export function changeGroups(change) {
   if (!change) return { main: [], details: [] };
   const s = change.summary || {};
   // What matters most comes first, before any long value: where it spends, whether it can be
   // undone, what it can cost, who pays and signs.
-  const main = [`${clean(change.what)} of entry ${clean(change.entry)}`];
+  const main = [`${WHAT_PLAIN[change.what] || clean(change.what)}: entry ${clean(change.entry)}`];
   main.push(s.spends_real_funds ? `This spends real funds on ${clean(change.sequencer)}` : `Sent to ${clean(change.sequencer)}`);
   if (s.irreversible) main.push("This can't be undone: a frozen entry never changes again.");
   const cost = costLine(s);
   if (cost) main.push(cost);
-  main.push(s.payer ? `Fee paid by ${clean(s.payer)}` : "Fee paid by the first signer");
+  main.push(s.payer ? `Fee paid by ${clean(s.payer)}` : "Fee paid by the account that signs first");
   main.push(`Signed by ${list(change.signers).map(clean).join(" and ")} with your lezreg wallet`);
   if (s.current) main.push(`Now: ${clean(s.current.name)} ${versionText(s.current.version)} (${clean(s.current.kind)}, revision ${s.current.revision}), author ${clean(s.current.author)}`);
   else if (/^Register/.test(change.what || "")) main.push("Now: no entry (this creates it)");
