@@ -91,6 +91,49 @@ export function labelText(v, programId) {
   return shortId(programId);
 }
 
+/** A version for display: "v1.2.0", but a word such as "unreleased" stays a word (never "vunreleased"). */
+export function versionText(v) {
+  const s = clean(v);
+  if (!s) return "";
+  return /^[0-9]/.test(s) ? "v" + s : s;
+}
+
+/** "4521978" as "4,521,978" (plain digits only; anything else is returned cleaned, as is). */
+export function groupDigits(n) {
+  const s = clean(n === undefined || n === null ? "" : String(n));
+  return /^[0-9]+$/.test(s) ? s.replace(/\B(?=([0-9]{3})+(?![0-9]))/g, ",") : s;
+}
+
+/** Whether a hex value is all zeros: the registry's "none given" (no commit, no image, no build). */
+export function isZeroHex(s) {
+  return typeof s === "string" && s.length >= 8 && /^0+$/.test(s);
+}
+
+/** The cost of a change in words, from its summary (`max_fee`, `max_gas`), or "". Fees are in LEZ. */
+export function costLine(s) {
+  if (!s || (!s.max_fee && !s.max_gas)) return "";
+  if (s.max_fee) return `Costs at most ${groupDigits(s.max_fee)} LEZ in fees${s.max_gas ? ` (gas limit ${groupDigits(s.max_gas)})` : ""}.`;
+  return `Gas limit ${groupDigits(s.max_gas)}; the fee is worked out when it is sent.`;
+}
+
+/** Where a developer claims a listing (the issue forms of this repository). */
+export const CLAIM_ISSUE_URL = "https://github.com/jefdiesel/lez-program-registry/issues/new/choose";
+/** How to install lezreg, and how to make its wallet account (README). */
+export const INSTALL_URL = "https://github.com/jefdiesel/lez-program-registry#install";
+export const WALLET_URL = "https://github.com/jefdiesel/lez-program-registry#wallet";
+
+/** A public https address that may be opened in the browser, or "" (only what parseRepoUrl accepts). */
+export function linkUrl(text) {
+  const r = parseRepoUrl(text);
+  return r.ok ? r.url : "";
+}
+
+/** The repository's metadata.json on GitHub (where the module name is its "name"), or "". */
+export function metadataUrl(repo) {
+  const r = parseRepoUrl(repo);
+  return r.ok && /^https:\/\/github\.com\//.test(r.url) ? `https://github.com/${r.owner}/${r.repo}/blob/HEAD/metadata.json` : "";
+}
+
 /** A date for a millisecond timestamp, or "" for none. */
 export function when(ms) {
   if (!ms) return "";
@@ -103,38 +146,63 @@ function list(x) {
   return Array.isArray(x) ? x : x && typeof x === "object" && typeof x.length === "number" ? Array.prototype.slice.call(x) : [];
 }
 
-/** A value a change writes, as one line of text. */
+/** A value a change writes, as one line of text. An all-zero hash is the registry's "none given"
+ * and says so in words, with the zeros still named (they are what is signed). */
 function valueText(key, v) {
   if (v === null || v === undefined) return "";
   if (key === "idl" || key === "archive") return `CID ${clean(v.cid)}, sha256 ${clean(v.sha256)}, ${v.size} bytes${v.peer_hint ? `, peer ${clean(v.peer_hint)}` : ""}`;
-  if (key === "source") return `${clean(v.repo) || "(no repo)"} @ ${clean(v.commit)} in ${clean(v.docker_root)}${v.archive ? `; archive ${valueText("archive", v.archive)}` : ""}`;
-  if (key === "build") return `binary ${clean(v.binary)} from ${clean(v.manifest_path)}; builder image ${clean(v.image_digest)} (${clean(v.image_tag)}), risc0-build ${clean(v.risc0_build)}, rust ${clean(v.host_risc0_rust)}, Cargo.lock ${clean(v.lock_sha256)}${list(v.features).length ? `, features ${list(v.features).map(clean).join(" ")}` : ""}${list(v.docker_env).length ? `, build environment ${list(v.docker_env).map((e) => `${clean(e.key)}=${clean(e.value)}`).join(" ")}` : ", no build environment"}`;
+  if (key === "source") {
+    const commit = isZeroHex(v.commit) ? "no git commit given (stored as zeros)" : `@ ${clean(v.commit)}`;
+    const root = clean(v.docker_root);
+    return `${clean(v.repo) || "(no repo)"}, ${commit}, ${root === "." || root === "" ? "from the repository's top folder" : "in " + root}${v.archive ? `; archive ${valueText("archive", v.archive)}` : ""}`;
+  }
+  if (key === "build") {
+    if (isZeroHex(v.image_digest) && isZeroHex(v.lock_sha256))
+      return `nothing to build: no builder image and no Cargo.lock given (stored as zeros); names ${clean(v.binary)} from ${clean(v.manifest_path)}`;
+    return `binary ${clean(v.binary)} from ${clean(v.manifest_path)}; builder image ${clean(v.image_digest)} (${clean(v.image_tag)}), risc0-build ${clean(v.risc0_build)}, rust ${clean(v.host_risc0_rust)}, Cargo.lock ${clean(v.lock_sha256)}${list(v.features).length ? `, features ${list(v.features).map(clean).join(" ")}` : ""}${list(v.docker_env).length ? `, build environment ${list(v.docker_env).map((e) => `${clean(e.key)}=${clean(e.value)}`).join(" ")}` : ", no build environment"}`;
+  }
+  if (key === "image_id" && isZeroHex(v)) return "none: no LEZ program code (stored as zeros)";
   if (Array.isArray(v) || (typeof v === "object" && typeof v.length === "number")) return list(v).map(clean).join(", ") || "(none)";
   if (typeof v === "object") return clean(JSON.stringify(v));
   return clean(v) === "" ? "(empty)" : clean(v);
 }
 
-const VALUE_ORDER = ["name", "version", "description", "tags", "author_label", "author", "new_author", "program", "image_id", "idl", "source", "build", "revision", "frozen"];
+const VALUE_ORDER = ["name", "version", "description", "tags", "author_label", "author", "new_author", "revision", "program", "image_id", "idl", "source", "build"];
+/** Values a first-time reader needs; the rest (ids, hashes, build) are shown after them as details. */
+const PLAIN_VALUES = ["name", "version", "description", "tags", "author_label", "author", "new_author", "revision"];
 
-/** Lines for the confirm sheet of a prepared change: everything that will be signed, from the
- * module's own decoding of it (summary.values), with full ids. */
-export function changeLines(change) {
-  if (!change) return [];
+/** The confirm sheet of a prepared change in two parts: `main` (what it does, its cost, who pays
+ * and signs, the plain values) and `details` (ids, hashes and build values). Both are signed and
+ * both are shown, from the module's own decoding of it (summary.values), with full ids. */
+export function changeGroups(change) {
+  if (!change) return { main: [], details: [] };
   const s = change.summary || {};
   // What matters most comes first, before any long value: where it spends, whether it can be
   // undone, what it can cost, who pays and signs.
-  const lines = [`${clean(change.what)} of entry ${clean(change.entry)}`];
-  lines.push(s.spends_real_funds ? `This spends real funds on ${clean(change.sequencer)}` : `Sent to ${clean(change.sequencer)}`);
-  if (s.irreversible) lines.push("This can't be undone: a frozen entry never changes again.");
-  if (s.max_gas) lines.push(`At most ${s.max_gas} gas${s.max_fee ? `, at most ${clean(s.max_fee)} in fees` : ""}`);
-  lines.push(s.payer ? `Fee paid by ${clean(s.payer)}` : "Fee paid by the first signer");
-  lines.push(`Signed by ${list(change.signers).map(clean).join(" and ")} with your lezreg wallet`);
-  if (s.current) lines.push(`Now: ${clean(s.current.name)} v${clean(s.current.version)} (${clean(s.current.kind)}, revision ${s.current.revision}), author ${clean(s.current.author)}`);
-  else if (/^Register/.test(change.what || "")) lines.push("Now: no entry (this creates it)");
+  const main = [`${clean(change.what)} of entry ${clean(change.entry)}`];
+  main.push(s.spends_real_funds ? `This spends real funds on ${clean(change.sequencer)}` : `Sent to ${clean(change.sequencer)}`);
+  if (s.irreversible) main.push("This can't be undone: a frozen entry never changes again.");
+  const cost = costLine(s);
+  if (cost) main.push(cost);
+  main.push(s.payer ? `Fee paid by ${clean(s.payer)}` : "Fee paid by the first signer");
+  main.push(`Signed by ${list(change.signers).map(clean).join(" and ")} with your lezreg wallet`);
+  if (s.current) main.push(`Now: ${clean(s.current.name)} ${versionText(s.current.version)} (${clean(s.current.kind)}, revision ${s.current.revision}), author ${clean(s.current.author)}`);
+  else if (/^Register/.test(change.what || "")) main.push("Now: no entry (this creates it)");
   const values = s.values || {};
-  for (const k of VALUE_ORDER.concat(Object.keys(values).filter((k) => !VALUE_ORDER.includes(k))))
-    if (k in values && k !== "frozen") lines.push(`${k.replace(/_/g, " ")}: ${valueText(k, values[k])}`);
-  return lines;
+  const details = [];
+  for (const k of VALUE_ORDER.concat(Object.keys(values).filter((k) => !VALUE_ORDER.includes(k)))) {
+    if (!(k in values) || k === "frozen") continue;
+    let text = valueText(k, values[k]);
+    if (k === "author_label" && text === "(empty)") text = "none (no LNS name)";
+    (PLAIN_VALUES.includes(k) ? main : details).push(`${k.replace(/_/g, " ")}: ${text}`);
+  }
+  return { main: main, details: details };
+}
+
+/** Every line of the confirm sheet, plain ones first. */
+export function changeLines(change) {
+  const g = changeGroups(change);
+  return g.main.concat(g.details);
 }
 
 /** A submitted change's state in words. */
@@ -212,6 +280,10 @@ export function unified(item) {
     programStatus: String(it.program_status || (it.freshness && it.freshness.status) || ""),
     isInstallable: !!it.is_installable,
     isInTrust: !!it.is_in_trust,
+    // The entry says of itself that the apps directory listed it in trust for its developer (its
+    // "in-trust" tag or descriptor): a claim the entry makes, never the Held-in-trust badge.
+    claimsInTrust: !!it.claims_in_trust || list(e && e.tags).indexOf("in-trust") >= 0 || !!(desc && desc.trust && desc.trust.in_trust),
+    repo: String((desc && desc.repo) || (e && e.source && e.source.repo) || ""),
     isVerified: !!it.is_verified,
     isDelisted: !!it.is_delisted,
     frozen: !!(e && e.frozen),
@@ -340,7 +412,9 @@ export function rowPills(u) {
     // A verified verdict that is not bound to this entry never shows as verified here.
     if ((status === "verified" || status === "verified_digest") && !u.isVerified) status = "unchecked";
     const b = verdictBadge(status);
-    out.push({ text: b.text, tone: b.tone });
+    // Listed by the apps directory for its developer: say so, not a bare "Listed".
+    if (u.claimsInTrust && (status === "listed" || status === "unchecked")) out.push({ text: "Listed in trust", tone: "warn" });
+    else out.push({ text: b.text, tone: b.tone });
   }
   if (u.hasProgram) {
     const k = kindBadge(u.kind);
@@ -356,6 +430,27 @@ export function rowPills(u) {
   return out;
 }
 
+/** For a listing the apps directory made in trust for its developer (and not verified): what it
+ *  is, in plain words, and how the developer claims it (README, docs/APPS.md, the claim-app issue
+ *  form). `{title, text, steps}`, or null for any other entry. Only steps the docs give. */
+export function trustListing(u, verdict) {
+  if (!u || !u.claimsInTrust || u.isVerified) return null;
+  const name = u.lnsName ? clean(u.lnsName) : "";
+  const module = clean(u.module);
+  let text = "The apps directory listed this app from its public repository so people can find it, and keeps the listing in trust for the app's developer, who has not claimed it yet. "
+    + "It is not the developer's own entry and vouches for no files: check the repository before you install anything.";
+  if (u.author) text += ` (The entry says this of itself, with its "in-trust" tag; it was written by account ${shortId(u.author)}.)`;
+  const steps = [];
+  steps.push(`1. Register your LNS name in the Names Wallet${name ? ` (this listing suggests lns://${name}; a name you already hold works too)` : ""}.`);
+  const held = verdict && (verdict.failed_check === "lns_held_in_trust" || (verdict.leg1_lns && verdict.leg1_lns.check === "lns_held_in_trust"));
+  if (held && name) steps.push(`   lns://${name} is held in trust for you: commit .well-known/lns-claim.txt containing "transfer lns:${name} to <your account id>" and the directory moves the name to you for free.`);
+  steps.push(`2. Put "author": "lns:<your name>" in metadata.json on your repository's default branch, and publish a release with its .lgx.`);
+  steps.push(`3. Vouch for the release from your name: lezreg app record <your .lgx> --upload prints a names set-text line; run it (your name signs it).`);
+  if (u.hasProgram && u.program) steps.push(`   Its own LEZ program, if you deployed it: lezreg adopt ${clean(u.program)} registers you as its deployer (header key in your wallet).`);
+  steps.push(`4. Open the "Add, claim or remove a Basecamp app" form (Claim my listed app). Your entry then shows as vouched for by your name and this listing goes away. lezreg claim ${module} says which check still fails.`);
+  return { title: "Listed in trust for its developer", text: text, steps: steps, url: CLAIM_ISSUE_URL };
+}
+
 /** The row's second line: lns://name · program id (or "app") · #seq. */
 export function rowSubtitle(u) {
   const parts = [];
@@ -363,6 +458,34 @@ export function rowSubtitle(u) {
   parts.push(u.isPureApp ? "app (no program)" : `program ${shortId(u.program)}`);
   if (u.seq !== "") parts.push(`#${clean(u.seq)}`);
   return parts.join("  ·  ");
+}
+
+/** Whether the list should read every page by itself: a search or a filter covers the whole
+ *  registry, not just the pages loaded so far. */
+export function wantsAllPages(query, filter) {
+  return String(query || "") !== "" || (filter || "all") !== "all";
+}
+
+/** The line above the list. `st`: {loading, problem, query, filter, shown, items, total, next, all}
+ *  (counts are numbers; `all` = the list reads every page while searching or filtering). */
+export function listStatus(st) {
+  if (st.problem) return clean(st.problem);
+  const narrowing = wantsAllPages(st.query, st.filter);
+  if (st.loading && !st.items) return "Reading the registry…";
+  if (st.loading) return narrowing ? `Searching the whole registry: ${st.items} entries read so far…` : `Reading more: ${st.items} of ${st.total} entries…`;
+  const scope = !narrowing ? "" : st.next ? ` in the newest ${st.items} entries only (More reads older ones)` : st.all === false ? "" : " (the whole registry)";
+  if (st.query) return `${st.shown} matching “${clean(st.query)}”${scope}`;
+  if (narrowing) return `${st.shown} shown${scope}`;
+  return `${st.items} of ${st.total} entries, newest first`;
+}
+
+/** The line in an empty list, or "". */
+export function emptyText(st) {
+  if (st.loading || st.problem || st.shown > 0) return "";
+  if (st.next) return "Nothing here in the entries read so far: More reads older entries.";
+  if (st.filter === "verified" && !st.query) return "No entry is verified yet: a verified app's LNS name, repository and release files all agree.";
+  if (st.filter === "mine" && !st.query) return "None of the entries is written by this account.";
+  return "Nothing matches.";
 }
 
 /** Whether a row matches the search box: every word in its name, title, description, LNS name, tags or author. */
@@ -424,6 +547,19 @@ export function suggestModule(repoUrl) {
   return s;
 }
 
+/** The hint under the module name after "Guess from repository": the guess is only the
+ *  repository's name, so say where the real one is. */
+export function moduleGuessHint(repoUrl, guess) {
+  if (!guess) return "Paste the repository's https:// address first.";
+  const where = metadataUrl(repoUrl);
+  return `“${clean(guess)}” is only a guess from the repository's name and may be wrong. The module name is the "name" field of the repository's metadata.json${where ? " (" + where + ")" : ""}: copy it from there.`;
+}
+
+/** What "Your account" is, for someone who has never used lezreg. */
+export const ACCOUNT_HELP = "Your lezreg wallet is the LEZ wallet built into lezreg, the registry's command line: this app asks it to sign. "
+  + "No wallet yet? Install lezreg (README, Install), run lezreg wallet account new public and paste the id it prints (Public/<id>) here. "
+  + "The account pays the fee, so it needs LEZ on this network.";
+
 /** Whether a module name fits an entry: 1–28 of [a-z0-9._-], starting with a letter or digit. */
 export function isModuleName(s) {
   return /^[a-z0-9][a-z0-9._-]{0,27}$/.test(String(s || ""));
@@ -459,7 +595,9 @@ export function addInput(f) {
   const input = { repo: parseRepoUrl(f.repo).url, module: String(f.module || "").trim(), publisher: accountText(f.publisher) };
   const name = lnsNameText(f.lnsName);
   if (f.useName && name) { input.lns_name = name; input.publish_stub = true; }
-  else input.publish_stub = false;
+  // No name: say so. Left out, the module would guess one from the module name and sign it as
+  // the author label (app_autofill: an empty lns_name is "none").
+  else { input.lns_name = ""; input.publish_stub = false; }
   const program = accountText(f.program);
   if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) { delete input.publisher; input.author = accountText(f.publisher); } }
   if (String(f.lgxPath || "").trim()) input.lgx_paths = [String(f.lgxPath).trim()];
@@ -478,19 +616,61 @@ export function addProblem(f) {
   return "";
 }
 
-/** Lines for a plan_add answer, above the confirm sheet's own lines. */
-export function planLines(plan) {
-  if (!plan) return [];
-  const lines = [];
+/** A plan_add warning in plain words, or "" to leave it out (`named`: the entry carries an LNS name). */
+export function planWarningText(w, named) {
+  const t = clean(w);
+  if (/^metadata\.json does not yet declare/.test(t)) return named ? `Until metadata.json says ${t.replace(/^metadata\.json does not yet declare /, "").replace(/;.*$/, "")}, the entry shows as Listed, not Verified.` : "";
+  if (/^No git commit supplied/i.test(t)) return "No git commit given: the entry records none (stored as zeros).";
+  if (/^No release yet/i.test(t)) return "No release yet: the entry is marked unreleased until you publish one.";
+  return `Note: ${t}`;
+}
+
+/** The author label the plan signs ("" for none): read from the plan itself, never from the form. */
+export function planAuthorLabel(plan) {
+  const v = plan && plan.change && plan.change.summary && plan.change.summary.values;
+  if (v && v.author_label !== undefined && v.author_label !== null) return clean(v.author_label);
+  if (plan && plan.signed && plan.signed.author_label !== undefined) return clean(plan.signed.author_label);
+  return "";
+}
+
+/** A plan_add answer for the preview: `main` in plain words (what is added, its cost, its name),
+ *  `details` (entry address, derived app ID, descriptor reference) for whoever wants them. */
+export function planView(plan) {
+  if (!plan) return { main: [], details: [] };
+  const main = [];
+  const details = [];
   const d = plan.descriptor || {};
-  lines.push(plan.is_pure_app
-    ? `An app with no program of its own: entry ${clean(plan.entry)} for ${clean(d.module)}, at its derived app ID ${clean(plan.program)}`
-    : `An entry for program ${clean(plan.program)}: ${clean(plan.entry)}`);
-  if (plan.descriptor_ref) lines.push(`Descriptor (lezreg-app/1): CID ${clean(plan.descriptor_ref.cid)}, sha256 ${clean(plan.descriptor_ref.sha256)}, ${plan.descriptor_ref.size} bytes`);
-  lines.push("This approval signs the registry entry only. Basecamp does not upload the descriptor or the stub site to Logos Storage yet: until they are there, apps show the entry's own fields.");
-  if (plan.metadata_author_snippet) lines.push(`Add to the repository's metadata.json: ${clean(plan.metadata_author_snippet)}`);
-  for (const w of list(plan.warnings)) lines.push(`Note: ${clean(w)}`);
-  return lines;
+  const s = (plan.change && plan.change.summary) || {};
+  main.push(plan.is_pure_app
+    ? `Adds ${clean(d.module) || "the app"} to the registry as an app with no LEZ program of its own.`
+    : `Adds an entry for LEZ program ${clean(plan.program)}.`);
+  const cost = costLine(s);
+  main.push(cost ? `${cost} Paid by ${s.payer ? clean(s.payer) : "your account"} when you approve; nothing is sent before.` : "The fee is shown on the approval card; nothing is sent before you approve.");
+  const label = planAuthorLabel(plan);
+  const named = /^lns:/.test(label);
+  if (named) {
+    main.push(`Publisher: ${label} (the checks prove it once the name vouches for the release).`);
+    if (plan.metadata_author_snippet) main.push(`Add to the repository's metadata.json: ${clean(plan.metadata_author_snippet)}`);
+  } else {
+    main.push("No LNS name: the entry names no publisher and shows as Listed (it can't be verified without one).");
+  }
+  for (const w of list(plan.warnings)) {
+    const t = planWarningText(w, named);
+    if (t) main.push(t);
+  }
+  const up = plan.uploads;
+  if (up && (up.descriptor || up.stub)) main.push(`When you approve, the app's details file${up.stub ? " and its stub site go" : " goes"} on Logos Storage first (Basecamp's Storage module), then the entry is signed.`);
+  else if (!up) main.push("This approval signs the registry entry only. Basecamp does not upload the descriptor or the stub site to Logos Storage yet: until they are there, apps show the entry's own fields.");
+  details.push(`Entry address: ${clean(plan.entry)}`);
+  if (plan.is_pure_app) details.push(`Derived app ID (where the registry files an app with no program, from its module name): ${clean(plan.program)}`);
+  if (plan.descriptor_ref) details.push(`Descriptor (lezreg-app/1, the app's details file): CID ${clean(plan.descriptor_ref.cid)}, sha256 ${clean(plan.descriptor_ref.sha256)}, ${plan.descriptor_ref.size} bytes`);
+  return { main: main, details: details };
+}
+
+/** Every line of a plan, plain ones first. */
+export function planLines(plan) {
+  const v = planView(plan);
+  return v.main.concat(v.details);
 }
 
 /** A stub preview's one-line summary and its text lines (shown as text, never rendered). */

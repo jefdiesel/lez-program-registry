@@ -12,7 +12,8 @@
 // a name and hands off to it.
 //
 // Controls are drawn here, as the Names app does, so it looks the same whatever style the host
-// applies; colours come from the shared Logos theme.
+// applies; colours come from the shared Logos theme. Below about 760 px of content the screen is
+// one column: the list, and an opened entry or + Add takes the whole width with a Back button.
 
 import QtQuick
 import QtQuick.Layouts
@@ -75,6 +76,17 @@ Item {
     onRequestsChanged: { armed = false; armTimer.restart() }
     Timer { id: armTimer; interval: 1500; onTriggered: root.armed = true }
     property string notice: ""
+    // Where the notice shows: next to the control that caused it ("top", "list", "detail",
+    // "detail-check", "detail-author", "add-module", "add-name", "add-preview", "add-sheet").
+    property string noticeWhere: "top"
+    function say(text, where) { notice = text; noticeWhere = where || "top" }
+    function unsay(where) { if (noticeWhere === where) notice = "" }
+
+    // One column below this content width: the list, or the open entry / + Add with Back.
+    readonly property bool narrow: width - 40 < 760
+    readonly property bool paneOpen: !!selected || adding
+    readonly property int listWidth: Math.round(Math.max(300, Math.min(420, (width - 40) * 0.4)))
+    function back() { selected = null; adding = false; change = null; addSheet = false; if (noticeWhere !== "top" && noticeWhere !== "list") notice = "" }
 
     readonly property bool bridgeReady: typeof logos !== "undefined" && !!logos && !!logos.callModuleAsync
 
@@ -117,26 +129,38 @@ Item {
 
 
     /// The list: list_unified (apps and programs, deduplicated, with verdicts), filtered by the
-    /// pill; the search box narrows what is loaded. With an older module, the plain list.
+    /// pill. A search or a filter reads every page by itself (up to maxPages), so it covers the
+    /// whole registry, not only what was loaded. With an older module, the plain list.
+    property int listGen: 0            // a new list (filter, search, reload) makes older replies stale
+    property int pagesRead: 0
+    readonly property int maxPages: 40 // 1,000 entries; past that, More reads on
     function loadList(more) {
+        if (!more) { listGen++; pagesRead = 0 }
+        var gen = listGen
+        var cursor = more ? next : ""
         loading = true
         problem = ""
         if (!unifiedOk) { loadLegacy(more); return }
-        var o = Logic.listOptions(filter, more ? next : "", myAccount)
+        var o = Logic.listOptions(filter, cursor, myAccount)
         if (!o.ok) { loading = false; problem = o.error; if (!more) { items = []; next = ""; total = 0 } return }
         ask("list_unified", [JSON.stringify(o.options)], function(v) {
+            if (gen !== root.listGen) return
             var got = (v.items || []).map(function(i) { return Logic.unified(i) })
             items = more ? items.concat(got) : got
-            next = v.next || ""
+            var cursorNext = v.next || ""
+            next = cursorNext === cursor ? "" : cursorNext   // a cursor that doesn't move ends the read
             total = v.total || 0
+            pagesRead++
             loading = false
+            readRest()
         }, function(e, code) {
+            if (gen !== root.listGen) return
             // An older program_registry has no list_unified: show the plain list, as before. A
             // timeout is not that (the list reads LNS names and descriptors and can be slow): it is
             // shown as a problem, and Retry asks again.
             if (code === "no_module" || /unknown method|no such method|method .*not found|not a method/i.test(e)) {
                 unifiedOk = false
-                notice = "This program_registry module is older than the one list of apps and programs: showing the plain list. Update it from the catalog for apps and their checks."
+                say("This program_registry module is older than the one list of apps and programs: showing the plain list. Update it from the catalog for apps and their checks.", "top")
                 loadLegacy(more)
                 return
             }
@@ -148,7 +172,7 @@ Item {
         if (query !== "") {
             ask("search_name", [query, 50], function(v) {
                 items = v.items.map(function(i) { return Logic.unified(i) }); next = ""; total = v.items.length; loading = false
-                if (v.truncated) notice = "The search looked at the newest " + v.scanned + " entries."
+                if (v.truncated) say("The search looked at the newest " + v.scanned + " entries.", "list")
             }, function(e) { problem = e; loading = false })
             return
         }
@@ -161,9 +185,22 @@ Item {
         }, function(e) { problem = e; loading = false })
     }
 
+    /// While a search or filter is on, the rest of the registry is read page by page.
+    function readRest() {
+        if (unifiedOk && Logic.wantsAllPages(query, filter) && next !== "" && !loading && pagesRead < maxPages) loadList(true)
+    }
+    onQueryChanged: readRest()
+
+    function searchFor(text) {
+        query = String(text || "").trim()
+        if (!unifiedOk) loadList(false)
+    }
+
     function setFilter(key) {
         filter = key
         selected = null
+        // No old list under "Reading the registry…": the pill shows what it found, or nothing.
+        items = []; next = ""; total = 0
         loadList(false)
     }
 
@@ -177,7 +214,7 @@ Item {
         editVersion = u.entry ? u.entry.version : ""
         editDescription = u.entry ? u.entry.description : ""
         if (u.hasProgram && u.program) {
-            ask("resolve_program", [u.program], function(v) { resolved = v }, function(e) { notice = e })
+            ask("resolve_program", [u.program], function(v) { resolved = v }, function(e) { say(e, "detail") })
             ask("program_label", [u.program], function(v) { label = v }, function(e) {})
             ask("third_party_entries", [u.program], function(v) { community = v }, function(e) {})
             ask("get_idl", [u.program], function(v) { idl = v }, function(e) { idl = { status: "unavailable: " + e, idl: null } }, 30000)
@@ -206,7 +243,7 @@ Item {
                 selected = next[i]
             }
         }, function(e, code) {
-            if (root.selected === u) { claimBusy = false; notice = "The check could not run: " + e + (code ? " (" + code + ")" : "") }
+            if (root.selected === u) { claimBusy = false; say("The check could not run: " + e + (code ? " (" + code + ")" : ""), "detail-check") }
         }, 60000)
     }
 
@@ -216,6 +253,8 @@ Item {
 
     function startAdd() {
         addFollow = false
+        guessHint = ""
+        if (noticeWhere !== "top") notice = ""
         selected = null
         change = null
         addSheet = false
@@ -227,37 +266,54 @@ Item {
 
     function checkName() {
         var name = Logic.lnsNameText(addName)
-        if (!name) { notice = "Type the project's LNS name first."; return }
-        if (!Logic.isModuleName(addModule.trim())) { notice = "Type the module name first: the name check looks for that module's record."; return }
+        unsay("add-name")
+        if (!name) { say("Type the project's LNS name first.", "add-name"); return }
+        if (!Logic.isModuleName(addModule.trim())) { say("Type the module name first: the name check looks for that module's record.", "add-name"); return }
         nameBusy = true
         nameCheck = null
         var input = { module: addModule.trim(), lns_name: name }
         var r = Logic.parseRepoUrl(addRepo)
         if (r.ok) input.repo = r.url
         ask("check_claim", [JSON.stringify(input)], function(v) { nameCheck = { name: name, value: v }; nameBusy = false },
-            function(e, code) { nameBusy = false; notice = "The name could not be checked: " + e + (code ? " (" + code + ")" : "") }, 60000)
+            function(e, code) { nameBusy = false; say("The name could not be checked: " + e + (code ? " (" + code + ")" : ""), "add-name") }, 60000)
     }
 
     readonly property var nameState: nameCheck && nameCheck.name === Logic.lnsNameText(addName) ? Logic.nameStatus(nameCheck.value, nameCheck.name, addModule.trim()) : null
 
     function preparePlan() {
-        notice = ""
+        unsay("add-preview")
         plan = null
         change = null
         addSheet = false
         var why = Logic.addProblem(addForm)
-        if (why) { notice = why; return }
+        if (why) { say(why, "add-preview"); return }
         if (addUseName && !(nameState && nameState.usable)) {
-            notice = "Check the LNS name first (it must be registered, and yours), or untick “Name it”."
+            say("Check the LNS name first (it must be registered, and yours), or untick “Name it”.", "add-preview")
             return
         }
         if (remote && !remoteOk) {
-            notice = "This sequencer (" + config.sequencer + ") is not on this machine: an entry there spends real funds. Tick the box first."
+            say("This sequencer (" + config.sequencer + ") is not on this machine: an entry there spends real funds. Tick the box first.", "add-preview")
             return
         }
         planBusy = true
         ask("plan_add", [JSON.stringify(Logic.addInput(addForm))], function(v) { plan = v; planBusy = false; Qt.callLater(scrollAddToEnd) },
-            function(e, code) { planBusy = false; notice = e + (code ? " (" + code + ")" : "") }, 60000)
+            function(e, code) { planBusy = false; say(e + (code ? " (" + code + ")" : ""), "add-preview") }, 60000)
+    }
+
+    /// Preview: takes what is typed in the form, then asks for a plan.
+    function previewPressed() {
+        addRepo = repoField.text.trim(); addModule = moduleField.text.trim(); myAccount = accountField.text.trim()
+        addProgram = programField.text.trim(); addLgx = lgxField.text.trim(); addName = nameField.text.trim()
+        preparePlan()
+    }
+
+    /// Guess from repository: the repository's name, with a hint saying where the real one is.
+    property string guessHint: ""
+    function guessModule() {
+        addRepo = repoField.text.trim()
+        addModule = Logic.suggestModule(addRepo)
+        moduleField.text = addModule
+        guessHint = Logic.moduleGuessHint(addRepo, addModule)
     }
 
     function reviewPlan() {
@@ -282,14 +338,14 @@ Item {
         plan = null
         remoteOk = false   // asked again for every change
         uploadedLine = ""
-        notice = "Putting the app descriptor and stub site on Logos Storage, then signing…"
+        say("Putting the app descriptor and stub site on Logos Storage, then signing…", "add-sheet")
         // The uploads (Basecamp's Storage module) come first: a longer wait than a plain submit.
         ask("confirm_add", [JSON.stringify(p)], function(v) {
-            notice = ""
+            unsay("add-sheet")
             uploadedLine = Logic.uploadedText(v.uploaded, p.stub_preview ? p.stub_preview.lns_name : "")
             job = v; pollJob()
         }, function(e, code) {
-            notice = e + (code ? " (" + code + ")" : "")
+            say(e + (code ? " (" + code + ")" : ""), "add-sheet")
             // Storage could not take the files: nothing was signed and the module keeps the plan,
             // so it can be reviewed and confirmed again once Storage runs.
             if (code === "storage_failed") plan = p
@@ -298,37 +354,42 @@ Item {
 
     // The Names Wallet registers names: its module signs only for that app, so the name is
     // handed over (copied) and the app opened.
-    function copyText(text) {
+    function copyText(text, where) {
         clipboard.text = text
         clipboard.selectAll()
         clipboard.copy()
-        notice = "Copied: " + Logic.clean(text)
+        say("Copied: " + Logic.clean(text), where)
     }
     function openNamesWallet() {
         if (bridgeReady && logos.request) logos.request("basecamp.apps.launch", { app: "names_ui" }, function() {})
-        else notice = "Open the Names Wallet from Basecamp's apps, register the name there, then press Check name again."
+        else say("Open the Names Wallet from Basecamp's apps, register the name there, then press Check name again.", "add-name")
+    }
+    /// Opens a public https address (only what Logic.linkUrl accepts) in the browser.
+    function openLink(url) {
+        var u = Logic.linkUrl(url)
+        if (u) Qt.openUrlExternally(u)
     }
     TextEdit { id: clipboard; visible: false }
 
     function prepare(method, fields) {
-        notice = ""
+        unsay("detail-author")
         var input = Object.assign({ entry: selected.address }, fields)
         // A sequencer that is not on this machine spends real funds: only when the person said so.
         if (remote) {
             if (!remoteOk) {
-                notice = "This sequencer (" + config.sequencer + ") is not on this machine: changes there spend real funds. Tick the box first."
+                say("This sequencer (" + config.sequencer + ") is not on this machine: changes there spend real funds. Tick the box first.", "detail-author")
                 return
             }
             input.allow_remote = true
         }
-        ask(method, [JSON.stringify(input)], function(v) { change = v }, function(e, code) { notice = e + (code ? " (" + code + ")" : "") })
+        ask(method, [JSON.stringify(input)], function(v) { change = v }, function(e, code) { say(e + (code ? " (" + code + ")" : ""), "detail-author") })
     }
 
     function submitChange() {
         var c = change
         change = null
         remoteOk = false   // "spends real funds" is asked again for every change
-        ask("submit", [JSON.stringify(c)], function(v) { job = v; pollJob() }, function(e, code) { notice = e + (code ? " (" + code + ")" : "") })
+        ask("submit", [JSON.stringify(c)], function(v) { job = v; pollJob() }, function(e, code) { say(e + (code ? " (" + code + ")" : ""), "detail-author") })
     }
 
     function pollJob() {
@@ -337,7 +398,7 @@ Item {
             job = v
             if (v.state === "running") jobTimer.start()
             else if (v.state === "applied") { if (selected && !adding) open(selected); else loadList(false) }
-        }, function(e) { notice = e })
+        }, function(e) { say(e, root.adding ? "add-sheet" : "detail-author") })
     }
 
     Timer { id: jobTimer; interval: 2000; onTriggered: root.pollJob() }
@@ -355,7 +416,7 @@ Item {
         ask(approve ? "approve_request" : "deny_request", [id], function(v) {
             if (approve) { job = v; pollJob() }
             loadRequests()
-        }, function(e, code) { notice = e + (code ? " (" + code + ")" : ""); loadRequests() })
+        }, function(e, code) { say(e + (code ? " (" + code + ")" : ""), "top"); loadRequests() })
     }
     Timer { interval: 5000; running: root.bridgeReady; repeat: true; triggeredOnStart: true; onTriggered: root.loadRequests() }
 
@@ -422,8 +483,8 @@ Item {
         }
         Text { textFormat: Text.PlainText;
             anchors.fill: input
-            anchors.leftMargin: 10
             verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
             visible: input.text === "" && !input.activeFocus
             text: field.placeholder
             color: root.faint
@@ -451,15 +512,58 @@ Item {
         }
     }
 
-    component Row2: RowLayout {
+    /// A key and its value: side by side, or the key above the value in one column.
+    component Row2: GridLayout {
+        id: row2
         property string key: ""
         property string value: ""
         property bool monospace: false
         property color tone: root.ink
         Layout.fillWidth: true
-        spacing: 12
-        Text { textFormat: Text.PlainText; text: parent.key; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13); Layout.preferredWidth: 120; Layout.alignment: Qt.AlignTop }
-        Text { textFormat: Text.PlainText; text: Logic.clean(parent.value); color: parent.tone; font.family: parent.monospace ? root.mono : root.sans; font.pixelSize: root.px(13); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+        columns: root.narrow ? 1 : 2
+        columnSpacing: 12
+        rowSpacing: 1
+        Text { textFormat: Text.PlainText; text: row2.key; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13); Layout.preferredWidth: root.narrow ? -1 : 120; Layout.alignment: Qt.AlignTop }
+        Text { textFormat: Text.PlainText; text: Logic.clean(row2.value); color: row2.tone; font.family: row2.monospace ? root.mono : root.sans; font.pixelSize: root.px(13); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+    }
+
+    /// The notice for one place, shown next to the control that caused it.
+    component NoticeText: Text { textFormat: Text.PlainText
+        property string at: "top"
+        visible: root.notice !== "" && root.noticeWhere === at
+        Layout.fillWidth: true
+        text: Logic.clean(root.notice); color: root.brass; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold
+    }
+
+    /// A public https address: underlined, opens in the browser; Copy next to it.
+    component LinkRow: GridLayout {
+        id: linkRow
+        property string key: ""
+        property string url: ""
+        property string after: ""      // plain words after the link (a commit)
+        property string copyAt: "detail"
+        Layout.fillWidth: true
+        columns: root.narrow ? 1 : 2
+        columnSpacing: 12
+        rowSpacing: 1
+        Text { textFormat: Text.PlainText; text: linkRow.key; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13); Layout.preferredWidth: root.narrow ? -1 : 120; Layout.alignment: Qt.AlignTop }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 4
+            Text { textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: Logic.clean(linkRow.url)
+                color: root.brass; font.underline: true; font.family: root.mono; font.pixelSize: root.px(13); wrapMode: Text.WrapAnywhere
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openLink(linkRow.url) }
+            }
+            Text { textFormat: Text.PlainText; visible: linkRow.after !== ""; Layout.fillWidth: true; text: linkRow.after; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); wrapMode: Text.Wrap }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                Action { label: "Open"; onPressed: root.openLink(linkRow.url) }
+                Action { label: "Copy"; onPressed: root.copyText(linkRow.url, linkRow.copyAt) }
+            }
+        }
     }
 
     function toneColor(tone) { return tone === "good" ? root.good : tone === "warn" ? root.brass : tone === "bad" ? root.alarm : root.dim }
@@ -469,14 +573,19 @@ Item {
         id: pill
         property string text: ""
         property string tone: "dim"
+        property real maxWidth: 100000    // a long pill elides instead of running past its row
         readonly property color c: root.toneColor(tone)
-        implicitWidth: pillText.implicitWidth + 14
+        implicitWidth: Math.min(pillText.implicitWidth + 14, maxWidth)
+        width: implicitWidth
         implicitHeight: 22
         radius: 11
         color: Qt.rgba(c.r, c.g, c.b, 0.16)
         Text { textFormat: Text.PlainText;
             id: pillText
-            anchors.centerIn: parent
+            anchors.fill: parent
+            anchors.leftMargin: 7; anchors.rightMargin: 7
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
             text: Logic.clean(pill.text)
             color: pill.c
             font.family: root.sans
@@ -521,7 +630,9 @@ Item {
         anchors.margins: 20
         spacing: 14
 
+        // The title row; in one column the buttons wrap under the title when they don't fit.
         RowLayout {
+            visible: !root.narrow
             Layout.fillWidth: true
             spacing: 10
             Text { textFormat: Text.PlainText; text: "Registry"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(24); font.weight: Font.Bold }
@@ -532,6 +643,20 @@ Item {
             }
             Action { label: "+ Add"; strong: true; enabledNow: !!(root.config && root.config.registry) && root.unifiedOk; onPressed: root.startAdd() }
             Action { label: root.settingsOpen ? "Close settings" : "Settings"; onPressed: root.settingsOpen = !root.settingsOpen }
+        }
+        Flow {
+            visible: root.narrow
+            Layout.fillWidth: true
+            spacing: 10
+            Text { textFormat: Text.PlainText; text: "Registry"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(24); font.weight: Font.Bold; height: 34; verticalAlignment: Text.AlignVCenter }
+            Action { label: "+ Add"; strong: true; enabledNow: !!(root.config && root.config.registry) && root.unifiedOk; onPressed: root.startAdd() }
+            Action { label: root.settingsOpen ? "Close settings" : "Settings"; onPressed: root.settingsOpen = !root.settingsOpen }
+        }
+        Text { textFormat: Text.PlainText
+            visible: root.narrow && text !== ""
+            Layout.fillWidth: true
+            text: root.config && root.config.registry ? "apps and programs · registry " + Logic.shortId(root.config.registry) + " on " + Logic.clean(root.config.sequencer) : ""
+            color: root.dim; font.family: root.sans; font.pixelSize: root.px(13); wrapMode: Text.WrapAnywhere
         }
         Text { textFormat: Text.PlainText
             Layout.fillWidth: true
@@ -549,38 +674,44 @@ Item {
             ColumnLayout {
                 id: settingsCol
                 anchors.fill: parent; anchors.margins: 12; spacing: 8
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13)
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13)
                        text: "Sequencer: " + Logic.clean(root.config ? root.config.sequencer : "") + "\nRegistry: " + Logic.clean(root.config && root.config.registry ? root.config.registry : "(none)") }
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12)
                        text: "The sequencer and the registry decide what every app is told and where changes are signed, so only the host sets them: logosctl call program_registry config_set, or ~/.config/lez-registry/module.json." }
             }
         }
 
+        // Search and filters belong to the list: in one column they show only with it.
         RowLayout {
+            visible: !root.narrow || !root.paneOpen
             Layout.fillWidth: true
             spacing: 8
-            // The one list narrowed as you search (what is loaded; More loads older entries).
+            // A search covers the whole registry: the list reads every page while it is on.
             // An older module searches the chain by name instead.
             Field { id: searchField; Layout.fillWidth: true; placeholder: root.unifiedOk ? "Search name, title, LNS name, tag or author" : "Search by name"
-                    onAccepted: { root.query = text.trim(); if (!root.unifiedOk) root.loadList(false) } }
-            Action { label: "Search"; strong: true; onPressed: { root.query = searchField.text.trim(); if (!root.unifiedOk) root.loadList(false) } }
-            Action { label: "Clear"; visible: root.query !== ""; onPressed: { searchField.text = ""; root.query = ""; if (!root.unifiedOk) root.loadList(false) } }
+                    onAccepted: root.searchFor(text) }
+            Action { label: "Search"; strong: true; onPressed: root.searchFor(searchField.text) }
+            Action { label: "Clear"; visible: root.query !== ""; onPressed: { searchField.text = ""; root.searchFor("") } }
         }
 
-        // The filter pills over the one list.
-        RowLayout {
-            visible: root.unifiedOk
+        // The filter pills over the one list; they wrap in a narrow window.
+        Flow {
+            visible: root.unifiedOk && (!root.narrow || !root.paneOpen)
             Layout.fillWidth: true
             spacing: 6
             Repeater {
                 model: Logic.FILTERS
                 Action { required property var modelData; label: modelData.label; strong: root.filter === modelData.key; onPressed: root.setFilter(modelData.key) }
             }
-            Field { id: mineField; visible: root.filter === "mine"; Layout.fillWidth: true; monospace: true; text: root.myAccount
+        }
+        RowLayout {
+            visible: root.unifiedOk && root.filter === "mine" && (!root.narrow || !root.paneOpen)
+            Layout.fillWidth: true
+            spacing: 8
+            Field { id: mineField; Layout.fillWidth: true; monospace: true; text: root.myAccount
                     placeholder: "your account (the one your lezreg wallet signs with)"
                     onAccepted: { root.myAccount = text.trim(); root.loadList(false) } }
-            Action { visible: root.filter === "mine"; label: "Show mine"; onPressed: { root.myAccount = mineField.text.trim(); root.loadList(false) } }
-            Item { Layout.fillWidth: root.filter !== "mine" }
+            Action { label: "Show mine"; onPressed: { root.myAccount = mineField.text.trim(); root.loadList(false) } }
         }
 
         // Requests from other apps: in their own scroll area, so long ones can't push the
@@ -593,67 +724,74 @@ Item {
             clip: true
             contentWidth: width
             contentHeight: reqColumn.implicitHeight
+            flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
             ColumnLayout {
                 id: reqColumn
                 width: reqFlick.width
                 spacing: 8
-        Repeater {
-            model: root.requests
-            Rectangle {
-                required property var modelData
-                Layout.fillWidth: true
-                implicitHeight: reqCol.implicitHeight + 20
-                radius: 8; color: Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.12); border.color: root.brass
-                ColumnLayout {
-                    id: reqCol
-                    anchors.fill: parent; anchors.margins: 10; spacing: 4
-                    Text { textFormat: Text.PlainText;
+                Repeater {
+                    model: root.requests
+                    Rectangle {
+                        required property var modelData
                         Layout.fillWidth: true
-                        text: Logic.requestTitle(modelData)
-                        color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(14); font.weight: Font.DemiBold
-                    }
-                    Repeater {
-                        model: Logic.changeLines(modelData.change)
-                        Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.dim; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13) }
-                    }
-                    RowLayout {
-                        spacing: 8
-                        Action { label: "Approve and sign"; enabledNow: root.armed; strong: true; grave: !!(modelData.change && modelData.change.summary && modelData.change.summary.irreversible); onPressed: root.answerRequest(modelData.request, true) }
-                        Action { label: "Refuse"; onPressed: root.answerRequest(modelData.request, false) }
+                        implicitHeight: reqCol.implicitHeight + 20
+                        radius: 8; color: Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.12); border.color: root.brass
+                        ColumnLayout {
+                            id: reqCol
+                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+                            Text { textFormat: Text.PlainText;
+                                Layout.fillWidth: true
+                                text: Logic.requestTitle(modelData)
+                                color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(14); font.weight: Font.DemiBold
+                            }
+                            Repeater {
+                                model: Logic.changeLines(modelData.change)
+                                Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.dim; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13) }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Action { label: "Approve and sign"; enabledNow: root.armed; strong: true; grave: !!(modelData.change && modelData.change.summary && modelData.change.summary.irreversible); onPressed: root.answerRequest(modelData.request, true) }
+                                Action { label: "Refuse"; onPressed: root.answerRequest(modelData.request, false) }
+                            }
+                        }
                     }
                 }
             }
         }
-            }
-        }
 
-        Text { textFormat: Text.PlainText;
-            visible: root.notice !== ""
-            Layout.fillWidth: true
-            text: Logic.clean(root.notice); color: root.brass; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13)
-        }
+        NoticeText { at: "top" }
 
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 16
 
-            // The list.
+            // The list. In one column it hides while an entry or + Add is open.
             Rectangle {
-                Layout.preferredWidth: 420
+                visible: !root.narrow || !root.paneOpen
+                Layout.preferredWidth: root.narrow ? -1 : root.listWidth
+                Layout.fillWidth: root.narrow
                 Layout.fillHeight: true
                 radius: 8; color: root.card; border.color: root.line
+                readonly property var st: ({ loading: root.loading, problem: root.problem, query: root.query, filter: root.filter, shown: root.shown.length,
+                                             items: root.items.length, total: root.total, next: root.next, all: root.unifiedOk })
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: 10; spacing: 6
                     Text { textFormat: Text.PlainText;
-                        text: root.loading ? "Reading the registry…" : root.problem !== "" ? Logic.clean(root.problem)
-                              : root.query !== "" ? root.shown.length + " matching “" + Logic.clean(root.query) + "”" + (root.next !== "" ? " so far (More reads older entries)" : "")
-                              : root.filter !== "all" ? root.shown.length + " shown" + (root.next !== "" ? " so far (More reads older entries)" : "")
-                              : root.items.length + " of " + root.total + " entries, newest first"
+                        text: Logic.listStatus(parent.parent.st)
                         color: root.problem !== "" ? root.alarm : root.dim
                         wrapMode: Text.Wrap; Layout.fillWidth: true
                         font.family: root.sans; font.pixelSize: root.px(13)
+                    }
+                    NoticeText { at: "list" }
+                    Text { textFormat: Text.PlainText;
+                        readonly property string line: Logic.emptyText(parent.parent.st)
+                        visible: line !== ""
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: line
+                        color: root.dim; font.family: root.sans; font.pixelSize: root.px(13)
                     }
                     ListView {
                         id: list
@@ -665,22 +803,34 @@ Item {
                         delegate: Rectangle {
                             required property var modelData
                             width: list.width
-                            height: 58
+                            height: rowCol.implicitHeight + 16
                             radius: 6
                             color: root.selected && root.selected.address === modelData.address ? root.raised : rowArea.containsMouse ? Qt.rgba(root.raised.r, root.raised.g, root.raised.b, 0.6) : "transparent"
                             ColumnLayout {
-                                anchors.fill: parent; anchors.margins: 8; spacing: 2
-                                RowLayout {
+                                id: rowCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
+                                spacing: 3
+                                // Name and version first (a long name elides, the version stays);
+                                // the pills follow, on the next line when there's no room.
+                                Flow {
+                                    id: rowFlow
+                                    Layout.fillWidth: true
                                     spacing: 8
                                     Text { textFormat: Text.PlainText;
-                                        Layout.maximumWidth: list.width * 0.5
+                                        width: Math.min(implicitWidth, rowFlow.width - (rowVersion.visible ? rowVersion.implicitWidth + 8 : 0))
                                         elide: Text.ElideRight
-                                        text: Logic.clean(modelData.title + (modelData.version ? "  v" + modelData.version : ""))
+                                        text: Logic.clean(modelData.title)
                                         color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold
+                                    }
+                                    Text { textFormat: Text.PlainText;
+                                        id: rowVersion
+                                        visible: text !== ""
+                                        text: Logic.versionText(modelData.version)
+                                        color: root.ink; font.family: root.sans; font.pixelSize: root.px(15)
                                     }
                                     Repeater {
                                         model: Logic.rowPills(modelData)
-                                        Pill { required property var modelData; text: modelData.text; tone: modelData.tone }
+                                        Pill { required property var modelData; text: modelData.text; tone: modelData.tone; maxWidth: rowFlow.width }
                                     }
                                 }
                                 Text { textFormat: Text.PlainText;
@@ -692,34 +842,35 @@ Item {
                             MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.open(modelData) }
                         }
                     }
-                    Text { textFormat: Text.PlainText;
-                        visible: !root.loading && root.problem === "" && root.shown.length === 0
-                        Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: root.next !== "" ? "Nothing here on this page: More reads older entries." : root.filter === "verified" ? "No entry is verified yet: a verified app's LNS name, repository and release files all agree." : "Nothing matches."
-                        color: root.dim; font.family: root.sans; font.pixelSize: root.px(13)
-                    }
-                    Action { visible: root.next !== "" && (root.unifiedOk || root.query === ""); label: "More"; onPressed: root.loadList(true) }
+                    Action { visible: root.next !== "" && !root.loading && (root.unifiedOk || root.query === ""); label: "More"; onPressed: root.loadList(true) }
                     Action { visible: !root.loading && root.problem !== ""; label: "Retry"; onPressed: root.loadList(false) }
                 }
             }
 
-            // The entry.
+            // The entry, or + Add. In one column it takes the whole width, with Back.
             Rectangle {
+                visible: !root.narrow || root.paneOpen
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 8; color: root.card; border.color: root.line
                 Text { textFormat: Text.PlainText;
                     visible: !root.selected && !root.adding
                     anchors.centerIn: parent
+                    width: parent.width - 40
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
                     text: "Pick an entry to see what the registry says about it, or + Add one."
                     color: root.dim; font.family: root.sans; font.pixelSize: root.px(14)
                 }
                 Flickable {
+                    id: detailFlick
                     visible: !!root.selected && !root.adding
                     anchors.fill: parent
                     anchors.margins: 14
                     clip: true
+                    contentWidth: width
                     contentHeight: detail.implicitHeight
+                    flickableDirection: Flickable.VerticalFlick
                     ColumnLayout {
                         id: detail
                         width: parent.width
@@ -731,15 +882,23 @@ Item {
                         readonly property bool hasProgram: !!(u && u.hasProgram)
                         // The live check when it has run, else the list's verdict.
                         readonly property var verdict: root.claim ? root.claim : u ? u.verdict : null
+                        readonly property var trust: Logic.trustListing(u, verdict)
 
-                        RowLayout {
-                            spacing: 10
+                        Action { visible: root.narrow; label: "‹ Back to the list"; onPressed: root.back() }
+
+                        Flow {
+                            id: detailHead
                             Layout.fillWidth: true
-                            Text { textFormat: Text.PlainText; text: detail.u ? Logic.clean(detail.u.title) : ""; color: root.ink; font.family: root.sans; font.pixelSize: root.px(22); font.weight: Font.Bold }
-                            Text { textFormat: Text.PlainText; text: detail.u && detail.u.version ? "v" + Logic.clean(detail.u.version) : ""; color: root.dim; font.family: root.sans; font.pixelSize: root.px(18) }
+                            spacing: 10
+                            Text { textFormat: Text.PlainText
+                                width: Math.min(implicitWidth, detailHead.width)
+                                wrapMode: Text.WrapAnywhere
+                                text: detail.u ? Logic.clean(detail.u.title) : ""
+                                color: root.ink; font.family: root.sans; font.pixelSize: root.px(22); font.weight: Font.Bold }
+                            Text { textFormat: Text.PlainText; visible: text !== ""; text: detail.u ? Logic.versionText(detail.u.version) : ""; color: root.dim; font.family: root.sans; font.pixelSize: root.px(18); height: 30; verticalAlignment: Text.AlignVCenter }
                             Repeater {
                                 model: detail.u ? Logic.rowPills(detail.u) : []
-                                Pill { required property var modelData; text: modelData.text; tone: modelData.tone }
+                                Pill { required property var modelData; text: modelData.text; tone: modelData.tone; maxWidth: detailHead.width }
                             }
                             Text { textFormat: Text.PlainText;
                                 visible: !!(root.label && root.label.verified)
@@ -747,6 +906,7 @@ Item {
                                 color: root.good; font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold
                             }
                         }
+                        NoticeText { at: "detail" }
                         Text { textFormat: Text.PlainText;
                             Layout.fillWidth: true
                             visible: detail.hasProgram
@@ -760,6 +920,37 @@ Item {
                             color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(14)
                         }
 
+                        // Listed by the apps directory for its developer: what that means, and
+                        // how the developer claims it.
+                        Rectangle {
+                            visible: !!detail.trust
+                            Layout.fillWidth: true
+                            implicitHeight: trustCol.implicitHeight + 16
+                            radius: 6; color: Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.10); border.color: root.brass
+                            ColumnLayout {
+                                id: trustCol
+                                anchors.fill: parent; anchors.margins: 8; spacing: 5
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.title : ""
+                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.text : ""
+                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(13) }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Are you its developer? Claim it:"
+                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold; Layout.topMargin: 4 }
+                                Repeater {
+                                    model: detail.trust ? detail.trust.steps : []
+                                    Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData
+                                           color: root.ink; font.family: root.sans; font.pixelSize: root.px(13) }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Action { label: "Open the claim form"; strong: true; onPressed: root.openLink(Logic.CLAIM_ISSUE_URL) }
+                                    Action { label: "Copy its address"; onPressed: root.copyText(Logic.CLAIM_ISSUE_URL, "detail-trust") }
+                                }
+                                NoticeText { at: "detail-trust" }
+                            }
+                        }
+
                         // An app: the three checks, and which one decided.
                         Rectangle {
                             id: checkCard
@@ -771,11 +962,13 @@ Item {
                             ColumnLayout {
                                 id: checkCol
                                 anchors.fill: parent; anchors.margins: 8; spacing: 5
-                                RowLayout {
+                                Flow {
+                                    id: checkHead
+                                    Layout.fillWidth: true
                                     spacing: 8
                                     Text { textFormat: Text.PlainText; text: "Three checks"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold }
-                                    Pill { text: checkCard.badge.text; tone: checkCard.badge.tone }
-                                    Text { textFormat: Text.PlainText; text: root.claimBusy ? "checking…" : root.claim ? "checked just now" : "from the list"; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
+                                    Pill { text: checkCard.badge.text; tone: checkCard.badge.tone; maxWidth: checkHead.width }
+                                    Text { textFormat: Text.PlainText; text: root.claimBusy ? "checking…" : root.claim ? "checked just now" : "from the list"; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); height: 22; verticalAlignment: Text.AlignVCenter }
                                 }
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: checkCard.badge.note; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                                 Text { textFormat: Text.PlainText;
@@ -790,15 +983,19 @@ Item {
                                        text: "This entry names no LNS name, so no check can pass: it shows as Listed."; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13) }
                                 Repeater {
                                     model: Logic.legRows(detail.verdict)
-                                    RowLayout {
+                                    GridLayout {
                                         required property var modelData
                                         Layout.fillWidth: true
-                                        spacing: 8
+                                        columns: root.narrow ? 2 : 3
+                                        columnSpacing: 8
+                                        rowSpacing: 1
                                         Text { textFormat: Text.PlainText; text: modelData.state === "passed" ? "✓" : modelData.state === "failed" ? (modelData.failed ? "✗" : "!") : "·"
                                                color: modelData.state === "passed" ? root.good : modelData.state === "failed" ? root.alarm : root.dim
                                                font.family: root.sans; font.pixelSize: root.px(14); font.weight: Font.Bold; Layout.alignment: Qt.AlignTop }
-                                        Text { textFormat: Text.PlainText; text: modelData.label; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); Layout.preferredWidth: 190; Layout.alignment: Qt.AlignTop
+                                        Text { textFormat: Text.PlainText; text: modelData.label; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); Layout.alignment: Qt.AlignTop
+                                               Layout.preferredWidth: root.narrow ? -1 : 190; Layout.fillWidth: root.narrow; wrapMode: Text.Wrap
                                                font.weight: modelData.failed ? Font.Bold : Font.Normal }
+                                        Item { visible: root.narrow; implicitWidth: 1 }
                                         Text { textFormat: Text.PlainText; text: modelData.text + (modelData.failed ? "  ← this check decided" : ""); color: modelData.failed ? root.ink : root.dim
                                                wrapMode: Text.Wrap; Layout.fillWidth: true; font.family: root.sans; font.pixelSize: root.px(13) }
                                     }
@@ -812,15 +1009,16 @@ Item {
                                     Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData; color: root.ink
                                            font.family: modelData.indexOf("  ") === 0 ? root.mono : root.sans; font.pixelSize: root.px(13) }
                                 }
-                                RowLayout {
+                                Field { id: claimLgxField; Layout.fillWidth: true; monospace: true; text: root.claimLgx; placeholder: "downloaded .lgx on this machine (optional: checks the release files)"
+                                        onAccepted: { root.claimLgx = text; root.checkNow() } }
+                                Flow {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Field { id: claimLgxField; Layout.fillWidth: true; monospace: true; text: root.claimLgx; placeholder: "downloaded .lgx on this machine (optional: checks the release files)"
-                                            onAccepted: { root.claimLgx = text; root.checkNow() } }
                                     Action { label: root.claimBusy ? "Checking…" : "Check now"; enabledNow: !root.claimBusy && !!(detail.u && detail.u.lnsName)
-                                             onPressed: { root.claimLgx = claimLgxField.text; root.checkNow(true) } }
-                                    Action { label: "Copy lns://"; visible: !!(detail.u && detail.u.lnsName); onPressed: root.copyText("lns://" + detail.u.lnsName) }
+                                             onPressed: { root.unsay("detail-check"); root.claimLgx = claimLgxField.text; root.checkNow(true) } }
+                                    Action { label: "Copy lns://"; visible: !!(detail.u && detail.u.lnsName); onPressed: root.copyText("lns://" + detail.u.lnsName, "detail-check") }
                                 }
+                                NoticeText { at: "detail-check" }
                             }
                         }
                         // What the app's descriptor (lezreg-app/1 on Logos Storage) says.
@@ -839,10 +1037,21 @@ Item {
                         Text { textFormat: Text.PlainText;
                             readonly property var f: Logic.freshnessText(root.resolved ? root.resolved.freshness : null)
                             visible: detail.hasProgram && f.text !== ""
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
                             text: f.text
                             color: f.tone === "good" ? root.good : f.tone === "warn" ? root.brass : root.dim
                             font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold
                         }
+                        // The source repository, as a link.
+                        LinkRow {
+                            readonly property var src: detail.e && detail.e.source ? detail.e.source : null
+                            visible: !!src && Logic.linkUrl(src.repo) !== ""
+                            key: "Source"
+                            url: src ? Logic.linkUrl(src.repo) : ""
+                            after: !src ? "" : Logic.isZeroHex(src.commit) ? "No git commit recorded" : src.commit ? "at commit " + Logic.clean(src.commit) : ""
+                        }
+                        Row2 { key: "Source"; visible: !!(detail.e && detail.e.source) && Logic.linkUrl(detail.e.source.repo) === ""
+                               value: detail.e && detail.e.source ? (detail.e.source.repo || "archive on Storage") + (detail.e.source.commit && !Logic.isZeroHex(detail.e.source.commit) ? " @ " + detail.e.source.commit.slice(0, 12) : "") : ""; monospace: true }
                         Row2 { key: detail.u && detail.u.isPureApp ? "Derived app ID" : "Program"; value: detail.e ? detail.e.program : detail.u ? detail.u.program : ""; monospace: true }
                         Row2 { key: "Entry"; value: root.selected ? root.selected.address : ""; monospace: true }
                         Row2 { key: "Author (proven)"; value: detail.e ? detail.e.author : ""; monospace: true }
@@ -857,7 +1066,6 @@ Item {
                             value: root.resolved && root.resolved.header ? (root.resolved.header.immutable ? "immutable" : "upgradeable by its header key") + ", image " + root.resolved.header.image_id.slice(0, 16) + "…" : "no program deployed"
                             monospace: false
                         }
-                        Row2 { key: "Source"; visible: !!(detail.e && detail.e.source); value: detail.e && detail.e.source ? (detail.e.source.repo || "archive on Storage") + (detail.e.source.commit ? " @ " + detail.e.source.commit.slice(0, 12) : "") : ""; monospace: true }
                         Row2 {
                             visible: detail.hasProgram
                             key: "Verified here"
@@ -897,30 +1105,20 @@ Item {
                         }
 
                         // Spending on a sequencer that is not on this machine needs an explicit yes.
-                        Rectangle {
-                            visible: root.remote
-                            Layout.fillWidth: true
-                            implicitHeight: remoteRow.implicitHeight + 12
-                            radius: 6; color: "transparent"; border.color: root.remoteOk ? root.alarm : root.line
-                            RowLayout {
-                                id: remoteRow
-                                anchors.fill: parent; anchors.margins: 6; spacing: 8
-                                Rectangle {
-                                    width: 18; height: 18; radius: 4; border.color: root.ink; color: root.remoteOk ? root.alarm : "transparent"
-                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.remoteOk = !root.remoteOk }
-                                }
-                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13)
-                                       text: "Changes here spend real funds on " + Logic.clean(root.config ? root.config.sequencer : "") }
-                            }
-                        }
+                        Tick { visible: root.remote; Layout.fillWidth: true; alarming: true; checked: root.remoteOk; onToggled: root.remoteOk = !root.remoteOk
+                               label: "Changes here spend real funds on " + Logic.clean(root.config ? root.config.sequencer : "") }
 
                         // Author tools: prepared by the module, signed by your lezreg wallet.
-                        Text { textFormat: Text.PlainText; text: "If your lezreg wallet is this entry's author"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: "If your lezreg wallet is this entry's author"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold; Layout.topMargin: 8 }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Field { id: versionField; Layout.preferredWidth: 120; text: root.editVersion; placeholder: "version" }
+                            Field { id: versionField; Layout.preferredWidth: root.narrow ? 90 : 120; text: root.editVersion; placeholder: "version" }
                             Field { id: descField; Layout.fillWidth: true; text: root.editDescription; placeholder: "description" }
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 8
                             Action {
                                 label: "Update…"
                                 enabledNow: !!detail.e && !detail.e.frozen
@@ -928,6 +1126,7 @@ Item {
                             }
                             Action { label: "Freeze…"; grave: true; enabledNow: !!detail.e && !detail.e.frozen; onPressed: root.prepare("prepare_freeze", {}) }
                         }
+                        NoticeText { at: "detail-author" }
 
                         // The confirm sheet.
                         Rectangle {
@@ -935,14 +1134,21 @@ Item {
                             Layout.fillWidth: true
                             implicitHeight: sheet.implicitHeight + 20
                             radius: 8; color: Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.12); border.color: root.brass
+                            readonly property var g: Logic.changeGroups(root.change)
                             ColumnLayout {
                                 id: sheet
                                 anchors.fill: parent; anchors.margins: 10; spacing: 4
                                 Repeater {
-                                    model: Logic.changeLines(root.change)
+                                    model: parent.parent.g.main
                                     Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13) }
                                 }
-                                RowLayout {
+                                Text { textFormat: Text.PlainText; visible: parent.parent.g.details.length > 0; Layout.fillWidth: true; Layout.topMargin: 4; text: "Technical details (also signed)"; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); font.weight: Font.DemiBold }
+                                Repeater {
+                                    model: parent.parent.g.details
+                                    Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.dim; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(12) }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
                                     spacing: 8
                                     Action { label: "Sign and send"; enabledNow: root.armed; strong: true; grave: !!(root.change && root.change.summary && root.change.summary.irreversible); onPressed: root.submitChange() }
                                     Action { label: "Cancel"; onPressed: root.change = null }
@@ -957,9 +1163,11 @@ Item {
                             wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13)
                         }
                         // The reusable label, as another module would show this program.
-                        RowLayout {
+                        GridLayout {
                             visible: detail.hasProgram
-                            spacing: 8
+                            columns: root.narrow ? 1 : 2
+                            columnSpacing: 8
+                            rowSpacing: 2
                             Layout.topMargin: 8
                             Text { textFormat: Text.PlainText; text: "As other apps show it:"; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                             RegistryLabel {
@@ -985,16 +1193,19 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 14
                     clip: true
+                    contentWidth: width
                     contentHeight: addCol.implicitHeight
+                    flickableDirection: Flickable.VerticalFlick
                     ColumnLayout {
                         id: addCol
                         width: parent.width
                         spacing: 10
 
+                        Action { visible: root.narrow; label: "‹ Back to the list"; onPressed: root.back() }
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: "Add an app or a program"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(22); font.weight: Font.Bold }
-                            Action { label: "Close"; onPressed: { root.adding = false; root.change = null; root.addSheet = false } }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Add an app or a program"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(22); font.weight: Font.Bold }
+                            Action { visible: !root.narrow; label: "Close"; onPressed: root.back() }
                         }
                         Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13)
                                text: "One list: an entry is an app, a program, or both. Fill this in, preview what would be written, then approve once. Your lezreg wallet signs; nothing is sent before you approve." }
@@ -1003,32 +1214,38 @@ Item {
                             label: "Repository"
                             help: "Its public https:// address. The entry links it; the checks compare its metadata.json and release files with the LNS name."
                             Field { id: repoField; Layout.fillWidth: true; monospace: true; text: root.addRepo; placeholder: "https://github.com/owner/repo"
-                                    onAccepted: { root.addRepo = text.trim(); if (root.addModule === "") root.addModule = Logic.suggestModule(root.addRepo) } }
+                                    onAccepted: { root.addRepo = text.trim(); if (root.addModule === "") root.guessModule() } }
                         }
                         Labelled {
                             label: "Module name"
-                            help: "The `name` in the module's metadata.json (for example bosphorus_ui). Guessed from the repository: check it."
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Field { id: moduleField; Layout.fillWidth: true; monospace: true; text: root.addModule; placeholder: "module_name"; onAccepted: root.addModule = text.trim() }
-                                Action { label: "Guess from repository"; onPressed: { root.addRepo = repoField.text.trim(); root.addModule = Logic.suggestModule(root.addRepo); moduleField.text = root.addModule } }
-                            }
+                            help: "The \"name\" in the app's metadata.json (for example bosphorus_ui)."
+                            Field { id: moduleField; Layout.fillWidth: true; monospace: true; text: root.addModule; placeholder: "module_name"; onAccepted: root.addModule = text.trim() }
+                            Action { label: "Guess from repository"; onPressed: root.guessModule() }
+                            Text { textFormat: Text.PlainText; visible: root.guessHint !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: root.guessHint
+                                   color: root.brass; font.family: root.sans; font.pixelSize: root.px(12) }
                         }
                         Labelled {
                             label: "Your account"
                             help: "The account your lezreg wallet signs with: it publishes the entry and pays its fee."
-                            Field { id: accountField; Layout.fillWidth: true; monospace: true; text: root.myAccount; placeholder: "your account id"; onAccepted: root.myAccount = text.trim() }
+                            Field { id: accountField; Layout.fillWidth: true; monospace: true; text: root.myAccount; placeholder: "your account id (Public/…)"; onAccepted: root.myAccount = text.trim() }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: Logic.ACCOUNT_HELP; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Action { label: "How to install lezreg"; onPressed: root.openLink(Logic.INSTALL_URL) }
+                                Action { label: "Wallet commands"; onPressed: root.openLink(Logic.WALLET_URL) }
+                            }
                         }
                         Labelled {
                             label: "LEZ program id (optional)"
-                            help: "Leave it empty for an app with no LEZ program of its own: its entry then sits at the app ID derived from its module name."
+                            help: "Leave it empty for an app with no LEZ program of its own."
                             Field { id: programField; Layout.fillWidth: true; monospace: true; text: root.addProgram; placeholder: "program id, or empty"; onAccepted: root.addProgram = text.trim() }
                             Tick { visible: programField.text.trim() !== ""; Layout.fillWidth: true; checked: root.addDeployer; onToggled: root.addDeployer = !root.addDeployer
                                    label: "My wallet holds this program's header key (a deployer entry). Otherwise it is a community entry, written by you about the program." }
                         }
                         Labelled {
                             label: "Release package (optional)"
-                            help: "A downloaded .lgx (or unpacked package folder) on this machine: its version, files, hashes and platforms go into the entry's descriptor."
+                            help: "A downloaded .lgx (or unpacked package folder) on this machine: its version, files, hashes and platforms go into the entry."
                             Field { id: lgxField; Layout.fillWidth: true; monospace: true; text: root.addLgx; placeholder: "/path/to/module-1.0.0.lgx"; onAccepted: root.addLgx = text.trim() }
                         }
 
@@ -1041,7 +1258,7 @@ Item {
                                 id: nameCol
                                 anchors.fill: parent; anchors.margins: 8; spacing: 6
                                 Tick { Layout.fillWidth: true; checked: root.addUseName; onToggled: root.addUseName = !root.addUseName
-                                       label: "Name it: the project's LNS name (lns://<name>) is its publisher, and the entry's author label says so." }
+                                       label: "Name it: the project's LNS name (lns://<name>) is its publisher, and the entry's author label says so. Unticked, the entry names no publisher." }
                                 RowLayout {
                                     visible: root.addUseName
                                     Layout.fillWidth: true
@@ -1054,10 +1271,11 @@ Item {
                                        text: root.nameState ? root.nameState.text : ""
                                        color: root.nameState && root.nameState.usable ? root.ink : root.brass; font.family: root.sans; font.pixelSize: root.px(13) }
                                 // Not registered: hand the exact name to the Names Wallet.
-                                RowLayout {
+                                Flow {
                                     visible: root.addUseName && !!root.nameState && root.nameState.state === "available"
+                                    Layout.fillWidth: true
                                     spacing: 8
-                                    Action { label: "Copy “" + Logic.lnsNameText(root.addName) + "”"; onPressed: root.copyText(Logic.lnsNameText(root.addName)) }
+                                    Action { label: "Copy “" + Logic.lnsNameText(root.addName) + "”"; onPressed: root.copyText(Logic.lnsNameText(root.addName), "add-name") }
                                     Action { label: "Open the Names Wallet"; strong: true; onPressed: root.openNamesWallet() }
                                 }
                                 Text { textFormat: Text.PlainText; visible: root.addUseName && !!root.nameState && root.nameState.state === "available"; Layout.fillWidth: true; wrapMode: Text.Wrap
@@ -1069,6 +1287,7 @@ Item {
                                     Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData; color: root.ink
                                            font.family: modelData.indexOf("  ") === 0 ? root.mono : root.sans; font.pixelSize: root.px(13) }
                                 }
+                                NoticeText { at: "add-name" }
                             }
                         }
 
@@ -1077,19 +1296,17 @@ Item {
                                label: "This entry spends real funds on " + Logic.clean(root.config ? root.config.sequencer : "") }
 
                         RowLayout {
+                            Layout.fillWidth: true
                             spacing: 8
                             Action {
                                 label: root.planBusy ? "Preparing…" : "Preview"
                                 strong: !root.plan
                                 enabledNow: !root.planBusy
-                                onPressed: {
-                                    root.addRepo = repoField.text.trim(); root.addModule = moduleField.text.trim(); root.myAccount = accountField.text.trim()
-                                    root.addProgram = programField.text.trim(); root.addLgx = lgxField.text.trim(); root.addName = nameField.text.trim()
-                                    root.preparePlan()
-                                }
+                                onPressed: root.previewPressed()
                             }
-                            Text { textFormat: Text.PlainText; text: "Nothing is sent: the module builds the entry, its descriptor and the stub site to show you."; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); Layout.fillWidth: true; wrapMode: Text.Wrap }
+                            Text { textFormat: Text.PlainText; text: "Nothing is sent: the module builds the entry and shows you what it would write and cost."; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); Layout.fillWidth: true; wrapMode: Text.Wrap }
                         }
+                        NoticeText { at: "add-preview" }
 
                         // The plan: what would be written, and the stub site at lns://<name>.
                         Rectangle {
@@ -1097,16 +1314,22 @@ Item {
                             Layout.fillWidth: true
                             implicitHeight: planCol.implicitHeight + 16
                             radius: 6; color: root.slate; border.color: root.line
+                            readonly property var view: Logic.planView(root.plan)
                             ColumnLayout {
                                 id: planCol
                                 anchors.fill: parent; anchors.margins: 8; spacing: 4
-                                Text { textFormat: Text.PlainText; text: "What would be written"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: "What would be written"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold }
                                 Repeater {
-                                    model: Logic.planLines(root.plan)
+                                    model: parent.parent.view.main
                                     Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.WrapAtWordBoundaryOrAnywhere; text: modelData; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13) }
                                 }
+                                Text { textFormat: Text.PlainText; Layout.topMargin: 4; visible: parent.parent.view.details.length > 0; Layout.fillWidth: true; text: "Details"; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); font.weight: Font.DemiBold }
+                                Repeater {
+                                    model: parent.parent.view.details
+                                    Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
+                                }
                                 Text { textFormat: Text.PlainText; Layout.topMargin: 6; visible: !!(root.plan && root.plan.stub_preview); text: "Stub site"; color: root.ink; font.family: root.sans; font.pixelSize: root.px(14); font.weight: Font.DemiBold }
-                                Text { textFormat: Text.PlainText; visible: !!(root.plan && root.plan.stub_preview); Layout.fillWidth: true; wrapMode: Text.Wrap
+                                Text { textFormat: Text.PlainText; visible: !!(root.plan && root.plan.stub_preview); Layout.fillWidth: true; wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                        text: root.plan ? Logic.stubSummary(root.plan.stub_preview) + ". It links back to the entry above." : ""; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13) }
                                 Text { textFormat: Text.PlainText; visible: !!(root.plan && !root.plan.stub_preview); Layout.fillWidth: true; wrapMode: Text.Wrap
                                        text: "No stub site: the entry names no LNS name."; color: root.dim; font.family: root.sans; font.pixelSize: root.px(13) }
@@ -1125,20 +1348,28 @@ Item {
                             Layout.fillWidth: true
                             implicitHeight: addSheetCol.implicitHeight + 20
                             radius: 8; color: Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.12); border.color: root.brass
+                            readonly property var g: Logic.changeGroups(root.addSheet ? root.change : null)
                             ColumnLayout {
                                 id: addSheetCol
                                 anchors.fill: parent; anchors.margins: 10; spacing: 4
                                 Repeater {
-                                    model: Logic.changeLines(root.change)
+                                    model: parent.parent.g.main
                                     Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.ink; wrapMode: Text.WrapAtWordBoundaryOrAnywhere; font.family: root.sans; font.pixelSize: root.px(13) }
                                 }
-                                RowLayout {
+                                Text { textFormat: Text.PlainText; visible: parent.parent.g.details.length > 0; Layout.fillWidth: true; Layout.topMargin: 4; text: "Technical details (also signed)"; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); font.weight: Font.DemiBold }
+                                Repeater {
+                                    model: parent.parent.g.details
+                                    Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.dim; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(12) }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
                                     spacing: 8
                                     Action { label: "Approve and sign"; enabledNow: root.armed; strong: true; onPressed: root.confirmPlan() }
                                     Action { label: "Cancel"; onPressed: { root.change = null; root.addSheet = false } }
                                 }
                             }
                         }
+                        NoticeText { at: "add-sheet" }
                         Text { textFormat: Text.PlainText;
                             visible: !!root.job
                             Layout.fillWidth: true
@@ -1146,13 +1377,13 @@ Item {
                             color: root.job && root.job.state === "failed" ? root.alarm : root.job && root.job.state === "applied" ? root.good : root.dim
                             wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13)
                         }
-                        RowLayout {
+                        ColumnLayout {
                             visible: root.uploadedLine !== ""
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 4
                             Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: root.uploadedLine
                                    color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
-                            Action { label: "Copy"; onPressed: root.copyText(root.uploadedLine) }
+                            Action { label: "Copy"; onPressed: root.copyText(root.uploadedLine, "add-sheet") }
                         }
                     }
                 }
