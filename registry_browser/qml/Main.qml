@@ -380,7 +380,8 @@ Item {
         // Its first start can take up to a minute: said at once, so the press isn't silent (0.3.3).
         if (bridgeReady && logos.request) say("Opening the Names Wallet… (its first start can take up to a minute)", "add-name")
         if (bridgeReady && logos.request) logos.request("basecamp.apps.launch", { app: "names_ui" }, function(r) {
-            if (r && r.ok === false) say("Basecamp didn't open the Names Wallet (" + Logic.clean(String(r.error || "refused")) + "). Open it from Basecamp's apps, register the name there, then press Check name again.", "add-name")
+            if (!(r && r.ok === false)) { unsay("add-name"); return }
+            say("Basecamp didn't open the Names Wallet (" + Logic.clean(String(r.error || "refused")) + "). Open it from Basecamp's apps, register the name there, then press Check name again.", "add-name")
         })
         else say("Open the Names Wallet from Basecamp's apps, register the name there, then press Check name again.", "add-name")
     }
@@ -1300,7 +1301,7 @@ Item {
                                     columns: root.narrow ? 1 : 2
                                     columnSpacing: 8
                                     rowSpacing: 6
-                                    Field { id: nameField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addName; placeholder: "alice"; onAccepted: { root.addName = text.trim(); root.checkName() } }
+                                    Field { id: nameField; onEdited: { root.formEdited(); root.nameCheck = null; root.unsay("add-name") } Layout.fillWidth: true; monospace: true; text: root.addName; placeholder: "alice"; onAccepted: { root.addName = text.trim(); root.checkName() } }
                                     Action { label: root.nameBusy ? "Checking…" : "Check name"; enabledNow: !root.nameBusy
                                              onPressed: { root.addName = nameField.text.trim(); root.addModule = moduleField.text.trim(); root.addRepo = repoField.text.trim(); root.checkName() } }
                                 }
