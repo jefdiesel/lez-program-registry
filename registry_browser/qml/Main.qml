@@ -317,6 +317,8 @@ Item {
         unsay("add-preview")
     }
     onAddUseNameChanged: formEdited()
+    // Withdrawn consent to spend real funds withdraws the plan made with it (0.3.3).
+    onRemoteOkChanged: if (!remoteOk) formEdited()
     onAddDeployerChanged: formEdited()
 
     /// Guess from repository: the repository's name, with a hint saying where the real one is.
@@ -375,6 +377,8 @@ Item {
         say("Copied: " + Logic.clean(text), where)
     }
     function openNamesWallet() {
+        // Its first start can take up to a minute: said at once, so the press isn't silent (0.3.3).
+        if (bridgeReady && logos.request) say("Opening the Names Wallet… (its first start can take up to a minute)", "add-name")
         if (bridgeReady && logos.request) logos.request("basecamp.apps.launch", { app: "names_ui" }, function(r) {
             if (r && r.ok === false) say("Basecamp didn't open the Names Wallet (" + Logic.clean(String(r.error || "refused")) + "). Open it from Basecamp's apps, register the name there, then press Check name again.", "add-name")
         })
@@ -1289,10 +1293,13 @@ Item {
                                 anchors.fill: parent; anchors.margins: 8; spacing: 6
                                 Tick { Layout.fillWidth: true; checked: root.addUseName; onToggled: root.addUseName = !root.addUseName
                                        label: "Name it: the project's LNS name (lns://<name>) is its publisher, and the entry's author label says so. Unticked, the entry names no publisher." }
-                                RowLayout {
+                                // Narrow: Check name under the field, so the name is readable (0.3.3: ~100 px at 390).
+                                GridLayout {
                                     visible: root.addUseName
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    columns: root.narrow ? 1 : 2
+                                    columnSpacing: 8
+                                    rowSpacing: 6
                                     Field { id: nameField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addName; placeholder: "alice"; onAccepted: { root.addName = text.trim(); root.checkName() } }
                                     Action { label: root.nameBusy ? "Checking…" : "Check name"; enabledNow: !root.nameBusy
                                              onPressed: { root.addName = nameField.text.trim(); root.addModule = moduleField.text.trim(); root.addRepo = repoField.text.trim(); root.checkName() } }

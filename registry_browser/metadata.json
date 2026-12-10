@@ -1,7 +1,7 @@
 {
   "name": "registry_browser",
   "display_name": "Program Registry",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "ui_qml",
   "category": "developer",
   "description": "The LEZ Program Registry as one list of apps and programs: filter it, check an app against its LNS name, repository and release files, see who deployed a program and whether it still runs the registered code; add an app or program in one approval; update or freeze your own entries",
