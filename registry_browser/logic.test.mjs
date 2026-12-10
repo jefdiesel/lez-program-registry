@@ -6,7 +6,7 @@ import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
   checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle,
   versionText, groupDigits, isZeroHex, costLine, linkUrl, metadataUrl, changeGroups, planView, planAuthorLabel, planWarningText, trustListing, moduleGuessHint, ACCOUNT_HELP,
-  CLAIM_ISSUE_URL, INSTALL_URL, wantsAllPages, listStatus, emptyText } from "./qml/logic.mjs";
+  CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL, openableUrl, wantsAllPages, listStatus, emptyText } from "./qml/logic.mjs";
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -261,6 +261,8 @@ check("in-trust: none for a verified or untagged entry", [trustListing(Object.as
 // Links: only public https addresses open in the browser.
 check("linkUrl", [linkUrl("https://github.com/yayguru/lez-vesting"), linkUrl("http://github.com/a/b"), linkUrl("javascript:alert(1)"), linkUrl("https://127.0.0.1/x"), linkUrl("")],
   ["https://github.com/yayguru/lez-vesting", "", "", "", ""]);
+check("every page a button opens is openable", [CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL].map(openableUrl), [CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL]);
+check("openableUrl: other text only through linkUrl", [openableUrl("https://github.com/a/b"), openableUrl("https://github.com/a/b#x"), openableUrl("file:///etc/passwd"), openableUrl(null)], ["https://github.com/a/b", "", "", ""]);
 check("metadataUrl", [metadataUrl("https://github.com/jefdiesel/vest"), metadataUrl("https://offlinezcash.com/")], ["https://github.com/jefdiesel/vest/blob/HEAD/metadata.json", ""]);
 check("guess hint names metadata.json's name field", moduleGuessHint("https://github.com/jefdiesel/vest", "vest").includes(`the "name" field of the repository's metadata.json (https://github.com/jefdiesel/vest/blob/HEAD/metadata.json)`), true);
 check("account help says what the wallet is and how to get one", [/lezreg wallet account new public/.test(ACCOUNT_HELP), /Install/.test(ACCOUNT_HELP), INSTALL_URL.endsWith("#install")], [true, true, true]);

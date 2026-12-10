@@ -364,10 +364,12 @@ Item {
         if (bridgeReady && logos.request) logos.request("basecamp.apps.launch", { app: "names_ui" }, function() {})
         else say("Open the Names Wallet from Basecamp's apps, register the name there, then press Check name again.", "add-name")
     }
-    /// Opens a public https address (only what Logic.linkUrl accepts) in the browser.
-    function openLink(url) {
-        var u = Logic.linkUrl(url)
+    /// Opens this app's own pages, or a public https address (what Logic.linkUrl accepts), in the
+    /// browser; anything else is refused with a notice where the button is.
+    function openLink(url, where) {
+        var u = Logic.openableUrl(url)
         if (u) Qt.openUrlExternally(u)
+        else say("This address can't be opened from here (only public https:// addresses): " + Logic.clean(url), where)
     }
     TextEdit { id: clipboard; visible: false }
 
@@ -541,7 +543,7 @@ Item {
         property string key: ""
         property string url: ""
         property string after: ""      // plain words after the link (a commit)
-        property string copyAt: "detail"
+        property string copyAt: "detail-source"
         Layout.fillWidth: true
         columns: root.narrow ? 1 : 2
         columnSpacing: 12
@@ -554,15 +556,16 @@ Item {
                 Layout.fillWidth: true
                 text: Logic.clean(linkRow.url)
                 color: root.brass; font.underline: true; font.family: root.mono; font.pixelSize: root.px(13); wrapMode: Text.WrapAnywhere
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openLink(linkRow.url) }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openLink(linkRow.url, linkRow.copyAt) }
             }
             Text { textFormat: Text.PlainText; visible: linkRow.after !== ""; Layout.fillWidth: true; text: linkRow.after; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12); wrapMode: Text.Wrap }
             Flow {
                 Layout.fillWidth: true
                 spacing: 8
-                Action { label: "Open"; onPressed: root.openLink(linkRow.url) }
+                Action { label: "Open"; onPressed: root.openLink(linkRow.url, linkRow.copyAt) }
                 Action { label: "Copy"; onPressed: root.copyText(linkRow.url, linkRow.copyAt) }
             }
+            NoticeText { at: linkRow.copyAt }
         }
     }
 
@@ -944,7 +947,7 @@ Item {
                                 Flow {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Action { label: "Open the claim form"; strong: true; onPressed: root.openLink(Logic.CLAIM_ISSUE_URL) }
+                                    Action { label: "Open the claim form"; strong: true; onPressed: root.openLink(Logic.CLAIM_ISSUE_URL, "detail-trust") }
                                     Action { label: "Copy its address"; onPressed: root.copyText(Logic.CLAIM_ISSUE_URL, "detail-trust") }
                                 }
                                 NoticeText { at: "detail-trust" }
@@ -1232,9 +1235,10 @@ Item {
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                Action { label: "How to install lezreg"; onPressed: root.openLink(Logic.INSTALL_URL) }
-                                Action { label: "Wallet commands"; onPressed: root.openLink(Logic.WALLET_URL) }
+                                Action { label: "How to install lezreg"; onPressed: root.openLink(Logic.INSTALL_URL, "add-account") }
+                                Action { label: "Wallet commands"; onPressed: root.openLink(Logic.WALLET_URL, "add-account") }
                             }
+                            NoticeText { at: "add-account" }
                         }
                         Labelled {
                             label: "LEZ program id (optional)"

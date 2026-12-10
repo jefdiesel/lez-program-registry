@@ -128,6 +128,14 @@ export function linkUrl(text) {
   return r.ok ? r.url : "";
 }
 
+/** What a button may open in the browser: this app's own pages (fixed here) as they are, and any
+ *  other address only when linkUrl accepts it (chain text is never opened otherwise). */
+export function openableUrl(text) {
+  const t = String(text || "");
+  if (t === CLAIM_ISSUE_URL || t === INSTALL_URL || t === WALLET_URL) return t;
+  return linkUrl(t);
+}
+
 /** The repository's metadata.json on GitHub (where the module name is its "name"), or "". */
 export function metadataUrl(repo) {
   const r = parseRepoUrl(repo);
