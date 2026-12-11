@@ -76,8 +76,16 @@ button:disabled { opacity: .5; cursor: default; }
 .cta h2 { margin: 0 0 10px; font-size: 1.5rem; letter-spacing: -.02em; }
 .cta p { margin: 0 0 16px; }
 .cta a:not(.btn) { color: var(--paper); text-decoration-color: var(--orange); }
-.cta-agent { margin: 20px 0 16px; padding-top: 16px; border-top: 1px solid rgba(244, 242, 236, .18); }
-.cta-agent-h { margin: 0 0 8px !important; font-weight: 600; }
+.cta-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 20px 0 16px; padding-top: 16px; border-top: 1px solid rgba(244, 242, 236, .18); }
+.cta-agent-h { margin: 0 !important; font-weight: 600; }
+.cta-agent pre { flex-basis: 100%; }
+.cta-agent [role="status"] { font-size: .875rem; }
+.icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: transparent; color: inherit; cursor: pointer; }
+.icon-btn:hover { background: color-mix(in srgb, currentColor 12%, transparent); border-color: currentColor; }
+.icon-btn:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+.icon-btn svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn .i-done, .icon-btn.done .i-copy { display: none; }
+.icon-btn.done .i-done { display: block; color: var(--orange); }
 .cta-agent pre { background: rgba(244, 242, 236, .08); border-color: rgba(244, 242, 236, .2); color: var(--paper); margin: 0; font-size: .8125rem; }
 .btn-light { border-color: var(--paper); color: var(--paper); }
 .btn-light:hover { background: rgba(244, 242, 236, .1); }

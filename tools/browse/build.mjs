@@ -175,9 +175,10 @@ ${n("trust") ? `<button type="button" data-chip="trust" aria-pressed="false">Hel
 <p>Register it from your repository. Paste the address, see what your entry will say, then approve it once in Basecamp.</p>
 <p><a class="btn btn-go btn-big" href="register/">Register your app</a></p>
 <div class="cta-agent">
-<p class="cta-agent-h">Or let your coding agent do it. Copy this into it:</p>
-<pre id="agent-prompt" class="mono">Help me register my project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agents.md first and follow it step by step. Never handle my keys, and stop at each dry run so I can send it myself.</pre>
-<p class="agent-btns"><button type="button" id="agent-copy" class="btn btn-light">Copy prompt</button> <span id="agent-result" role="status"></span></p>
+<p class="cta-agent-h">Or let your coding agent do it</p>
+<button type="button" id="agent-copy" class="icon-btn" aria-label="Copy the prompt for your coding agent" title="Copy the prompt for your coding agent"><svg class="i-copy" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg><svg class="i-done" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+<span id="agent-result" role="status"></span>
+<pre id="agent-prompt" class="mono" hidden>Help me register my project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agents.md first and follow it step by step. Never handle my keys, and stop at each dry run so I can send it myself.</pre>
 </div>
 <p class="cta-alt">We listed your app for you? <a href="?show=trust">Find it and claim it</a>.</p>
 </aside>

@@ -50,7 +50,10 @@ if (q && rows.length) {
       try {
         await navigator.clipboard.writeText(text.textContent);
         res.textContent = "Copied. Paste it into your agent.";
+        btn.classList.add("done");
+        setTimeout(() => btn.classList.remove("done"), 2500);
       } catch {
+        text.hidden = false;
         res.textContent = "Couldn't copy: select the text and copy it by hand.";
       } finally {
         btn.disabled = false;
