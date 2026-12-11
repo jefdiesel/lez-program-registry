@@ -48,6 +48,7 @@ if (claim && claim.dataset.owner) {
   const copy = $("claim-copy");
   const check = $("claim-check");
   const out = $("claim-result");
+  const step3 = $("claim-step3");
   const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   const bare = (s) => s.trim().replace(/^Public\//, "");
   const valid = () => B58.test(bare(acct.value));
@@ -57,6 +58,7 @@ if (claim && claim.dataset.owner) {
     const ok = valid();
     line.textContent = ok ? text() : `transfer lns:${name} to <your account>`;
     copy.disabled = check.disabled = !ok;
+    if (step3) step3.classList.remove("step-ready");
     out.textContent = acct.value.trim() && !ok ? "That doesn't look like an account (Public/ followed by about 44 letters and digits)." : "";
     out.className = "res-bad";
   });
@@ -72,11 +74,13 @@ if (claim && claim.dataset.owner) {
     check.disabled = true;
     const label = check.textContent;
     check.textContent = "Checking…";
+    if (step3) step3.classList.remove("step-ready");
     say("", true);
     try {
       const url = `https://raw.githubusercontent.com/${claim.dataset.owner}/${claim.dataset.repo}/HEAD/.well-known/lns-claim.txt`;
       const res = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "error" });
       if (res.status === 404) return say("Not there yet: the repository has no .well-known/lns-claim.txt on its default branch. GitHub can take a minute to show a new commit.", false);
+      if (res.status === 429) return say("GitHub is rate-limiting requests right now. Wait a minute and try again.", false);
       if (!res.ok) return say(`GitHub answered ${res.status}. Try again in a minute.`, false);
       const body = (await res.text()).slice(0, 4096);
       const lines = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
@@ -85,7 +89,8 @@ if (claim && claim.dataset.owner) {
       if (parts.length !== 4 || parts[0].toLowerCase() !== "transfer" || parts[2].toLowerCase() !== "to") return say("The file's line isn't in the form: transfer lns:<name> to <account>.", false);
       if (parts[1].toLowerCase() !== `lns:${name}`) return say(`The file names ${parts[1]}, not lns:${name}.`, false);
       if (bare(parts[3]) !== bare(acct.value)) return say("The file names a different account than the one you typed. The name goes to the account in the file.", false);
-      say(`Found: your repository names ${bare(acct.value).slice(0, 6)}… as this app's developer. We hand the listing over at the next daily run (09:00 US Eastern).`, true);
+      if (step3) step3.classList.add("step-ready");
+      say(`Found ✓ Your repository names ${bare(acct.value).slice(0, 6)}… for lns:${name}. At 09:00 US Eastern we register lns:${name} (if nobody holds it yet) and transfer it to that account for free. Next: step 3 below.`, true);
     } catch {
       say("Couldn't reach GitHub. Check your connection and try again.", false);
     } finally {

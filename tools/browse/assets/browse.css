@@ -76,6 +76,8 @@ button:disabled { opacity: .5; cursor: default; }
 .steps li { margin: 10px 0; }
 .steps input { width: 100%; font-size: .875rem; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); margin-top: 4px; }
 #claim-result { display: block; margin-top: 8px; }
+.claim-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.step-ready { padding: 8px 10px; background: var(--paper); border-left: 3px solid var(--orange); border-radius: 6px; font-weight: 600; }
 .res-ok { font-weight: 600; }
 .res-bad { color: var(--bad); }
 

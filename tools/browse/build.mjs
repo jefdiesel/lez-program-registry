@@ -161,19 +161,22 @@ function claimBox(e) {
   if (!e.inTrust || !e.lns) return "";
   const repo = e.app?.trust?.claimRepo || e.source.repo;
   const gh = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/?$/.exec(repo ?? "");
+  const canonicalRepo = gh ? `https://github.com/${gh[1]}/${gh[2]}` : "";
+  const regHref = canonicalRepo ? `../../register/?repo=${encodeURIComponent(canonicalRepo)}` : "../../register/";
   const how = gh
     ? `<ol class="steps">
-<li><label for="acct">Your account</label> (the one your Names Wallet signs with)<br><input id="acct" class="mono" autocomplete="off" spellcheck="false" placeholder="Public/…"></li>
-<li>Commit one file to <strong>${repoText(repo)}</strong> on its default branch: <code>.well-known/lns-claim.txt</code> with this one line:
+<li><label for="acct">Your account</label> (the one your wallet signs with)<br><input id="acct" class="mono" autocomplete="off" spellcheck="false" placeholder="Public/…"></li>
+<li>Commit one file to <strong>${repoText(canonicalRepo)}</strong> on its default branch: <code>.well-known/lns-claim.txt</code> containing this one line:
 <pre id="claim-line" class="mono">transfer lns:${esc(e.lns)} to &lt;your account&gt;</pre>
-<button type="button" id="claim-copy" disabled>Copy the line</button></li>
-<li><button type="button" id="claim-check" disabled>Check my repository</button> <span id="claim-result" role="status"></span></li>
+<div class="claim-btns"><button type="button" id="claim-copy" disabled>Copy the line</button> <button type="button" id="claim-check" disabled>Check my repository</button></div>
+<span id="claim-result" role="status"></span></li>
+<li id="claim-step3">At the next daily run (09:00 US Eastern), the directory account registers <code>lns:${esc(e.lns)}</code> (only if nobody holds it yet) and transfers it to that account, for free. Then register the app from that same account — in Basecamp (Registry, + Add, Fill from repository, one approval) or using the <a href="${esc(regHref)}">register page</a>. Once your entry exists, the daily run retires this directory listing so yours is the one shown.</li>
 </ol>
-<p class="small">The file proves the account is yours: only someone who can push to that repository can write it. We then hand this listing over to that account. Nobody else can claim it.</p>`
-    : `<p>This listing's repository isn't on GitHub, so it can't be claimed with a file. Use the <a href="${esc(CLAIM_FORM)}">claim form</a>.</p>`;
+<p class="small">The repository file is the only proof needed: only someone who can push there can write it. <code>lns:${esc(e.lns)}</code> is registered and sent only if nobody holds it yet.</p>`
+    : `<p>This listing's repository isn't on GitHub, so it can't be checked here automatically. Use the <a href="${esc(CLAIM_FORM)}">claim form</a>.</p>`;
   return `<section class="claim" id="claim" data-name="${esc(e.lns)}" data-owner="${gh ? esc(gh[1]) : ""}" data-repo="${gh ? esc(gh[2]) : ""}">
 <h2>Is this yours? Claim it</h2>
-<p>We listed this app for its developer, in trust. It's yours to take over, for free.</p>
+<p>The Names Wallet apps directory listed this app for its developer, in trust. Take it over for free in three steps. <code>lns:${esc(e.lns)}</code> is not registered yet; it is registered and sent to you only if nobody holds it yet.</p>
 ${how}
 <p class="small">Want it removed instead? <a href="${esc(CLAIM_FORM)}">Ask here</a>.</p>
 </section>`;

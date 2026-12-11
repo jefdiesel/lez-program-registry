@@ -46,7 +46,8 @@ check("no injected element or attribute", !/<img|<[^>]*\son[a-z]+=/i.test(markup
 check("no javascript: link", !/href="javascript:/i.test(html));
 check("no credentials in a link", !/href="[^"]*user:pw@/.test(html));
 check("bidi override shown as an escape", !html.includes("‮") && html.includes("\\u{202e}"));
-check("the claim box is there", html.includes('id="claim"') && html.includes("github.com/o/r"));
+check("the claim box is there with 3-step flow and register link",
+  html.includes('id="claim"') && html.includes("github.com/o/r") && html.includes('id="claim-step3"') && html.includes("../../register/?repo=https%3A%2F%2Fgithub.com%2Fo%2Fr") && html.includes("09:00 US Eastern") && html.includes("only if nobody holds it yet") && html.includes("Want it removed instead?"));
 check("no inline script or handler anywhere", !/<script>[^<]/.test(html) && !/\son[a-z]+="/i.test(html));
 check("safeUrl refuses odd URLs", [safeUrl("http://a.com"), safeUrl("https://127.0.0.1/x"), safeUrl("https://a.com/x?y"), safeUrl("https://a.com/\"x")].every((x) => x === null) && safeUrl("https://github.com/o/r") === "https://github.com/o/r");
 check("esc escapes the five", esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;");
