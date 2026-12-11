@@ -512,7 +512,7 @@ pub fn build_add_plan(args: &AddArgs, net: Option<&Net>) -> Result<AddPlan> {
 
     let inspect_input = RepoInspectInput {
         repo_url: repo_url.clone(),
-        commit,
+        commit: commit.clone(),
         metadata_json,
         metadata_path,
         module_override,
@@ -643,12 +643,8 @@ pub fn build_add_plan(args: &AddArgs, net: Option<&Net>) -> Result<AddPlan> {
     let source: SourceRef = if is_pure_app {
         draft.entry.source.clone()
     } else if let Some(ref repo) = repo_url {
-        let c = args
-            .commit
-            .as_deref()
-            .map(parse_commit_hex)
-            .transpose()?
-            .unwrap_or_else(|| NO_PROGRAM_COMMIT.to_vec());
+        // `commit`: --commit, else the HEAD it read from GitHub above (what the plan shows).
+        let c = commit.clone().unwrap_or_else(|| NO_PROGRAM_COMMIT.to_vec());
         SourceRef {
             repo: repo.clone(),
             commit: c,
@@ -780,6 +776,10 @@ pub fn plan_sha256(plan: &AddPlan) -> [u8; 32] {
         "descriptor_sha256": hex::encode(sha256(&plan.descriptor_bytes)),
         "stub_sha256": plan.stub.as_ref().map(|s| hex::encode(s.sha256)),
         "trust_record": plan.trust_record.as_ref().and_then(|t| t.to_value().ok()),
+        // Every source and build field as signed (features, env, digests, archive included),
+        // not only the ones the plan JSON names.
+        "source_borsh_sha256": borsh::to_vec(&plan.entry_input.source).ok().map(|b| hex::encode(sha256(&b))),
+        "build_borsh_sha256": borsh::to_vec(&plan.entry_input.build).ok().map(|b| hex::encode(sha256(&b))),
     });
     sha256(v.to_string().as_bytes())
 }
@@ -966,6 +966,32 @@ fn print_plan(out: &Out, plan: &AddPlan, uploaded_stub_cid: Option<&str>) {
             plan.entry_input.source.repo,
             hex::encode(&plan.entry_input.source.commit)
         ));
+    }
+    if let Some(a) = &plan.entry_input.source.archive {
+        out.text(&format!("  archive      {}", cid::to_string(&a.cid)));
+    }
+    let b = &plan.entry_input.build;
+    if !lezreg_sdk::app_descriptor::is_no_program_build(b) {
+        out.text(&format!(
+            "  build        {} {} (risc0 {}, host risc0 {}, image {} @ {})",
+            b.manifest_path,
+            b.binary,
+            b.risc0_build,
+            b.host_risc0_rust,
+            b.image_tag,
+            hex::encode(b.image_digest)
+        ));
+        if !b.features.is_empty() || !b.docker_env.is_empty() {
+            out.text(&format!(
+                "  build extras features [{}]; env [{}]",
+                b.features.join(", "),
+                b.docker_env
+                    .iter()
+                    .map(|e| format!("{}={}", e.key, e.value))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
     }
     out.text(&format!(
         "  image id     {}",

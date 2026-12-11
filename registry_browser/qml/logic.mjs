@@ -49,6 +49,12 @@ export function kindBadge(kind) {
   return { text: "Unverified", proven: false, note: "This record is not where the registry would put it." };
 }
 
+/** On a page that isn't the deployer entry, the status and IDL shown come from the program's
+ * deployer entry (`resolve_program`, `get_idl` answer for the program): say so. */
+export function programSectionNote(kind) {
+  return kind === "deployer" ? "" : "The status and IDL below are the program's deployer entry's, not this entry's own.";
+}
+
 /** Freshness words for a `resolve_program` answer's `freshness`. */
 export function freshnessText(f) {
   const s = f && f.status;
@@ -179,6 +185,18 @@ const VALUE_ORDER = ["name", "version", "description", "tags", "author_label", "
 /** Values a first-time reader needs; the rest (ids, hashes, build) are shown after them as details. */
 const PLAIN_VALUES = ["name", "version", "description", "tags", "author_label", "author", "new_author", "revision"];
 
+/** A waiting request's card: its change's lines, then what approving uploads first. */
+export function requestLines(q) {
+  const lines = changeLines(q && q.change);
+  for (const u of list(q && q.uploads)) {
+    lines.push(`Approving first uploads ${clean(u.what)} ${clean(u.file)} (${Number(u.size) || 0} bytes) to your Storage node, under your name`);
+  }
+  if (list(q && q.uploads).some((u) => u.what === "app descriptor")) {
+    lines.push("The entry then records the descriptor's Storage address and your Storage node's peer id, both public on chain");
+  }
+  return lines;
+}
+
 /** The confirm sheet of a prepared change in two parts: `main` (what it does, its cost, who pays
  * and signs, the plain values) and `details` (ids, hashes and build values). Both are signed and
  * both are shown, from the module's own decoding of it (summary.values), with full ids. */
@@ -202,7 +220,10 @@ export function changeGroups(change) {
   if (s.irreversible) main.push("This can't be undone: a frozen entry never changes again.");
   const cost = costLine(s);
   if (cost) main.push(cost);
-  main.push(s.payer ? `Fee paid by ${clean(s.payer)}` : "Fee paid by the account that signs first");
+  // With no payer set, lezreg pays from the first signer (it refuses unless it holds every
+  // signer's key, and the module never passes Basecamp's LEZREG_PAYER on).
+  const firstSigner = list(change.signers)[0];
+  main.push(s.payer ? `Fee paid by ${clean(s.payer)}` : firstSigner ? `Fee paid by ${clean(firstSigner)}, the first signer` : "Fee paid by the account that signs first");
   main.push(`Signed by ${list(change.signers).map(clean).join(" and ")} with your lezreg wallet`);
   if (s.current) main.push(`Now: ${clean(s.current.name)} ${versionText(s.current.version)} (${clean(s.current.kind)}, revision ${s.current.revision}), author ${clean(s.current.author)}`);
   else if (/^Register/.test(change.what || "")) main.push("Now: no entry (this creates it)");
@@ -617,7 +638,12 @@ export function addInput(f) {
   // the author label (app_autofill: an empty lns_name is "none").
   else { input.lns_name = ""; input.publish_stub = false; }
   const program = accountText(f.program);
-  if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) { delete input.publisher; input.author = accountText(f.publisher); } }
+  if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) {
+    delete input.publisher; input.author = accountText(f.publisher);
+    // The program's header account signs too, and as the first signer it would pay; it usually
+    // holds nothing. The person's own account (the author) pays, as `lezreg publish` does.
+    input.payer = input.author;
+  } }
   if (String(f.lgxPath || "").trim()) input.lgx_paths = [String(f.lgxPath).trim()];
   if (f.allowRemote) input.allow_remote = true;
   return input;

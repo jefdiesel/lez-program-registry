@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 // Checks the browser's own logic (qml/logic.mjs, which qml/Main.qml imports) without a QML
 // engine. Run with: node registry_browser/logic.test.mjs
-import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
+import { programSectionNote, requestLines, clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
   checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle,
@@ -69,7 +69,7 @@ check("label text is cleaned", labelText({ kind: "deployer", name: "tok\u202Een"
 check("changeLines freeze: safety lines first", changeLines({ what: "Freeze", entry: P, signers: [P], sequencer: "http://127.0.0.1:3062",
     summary: { current: { name: "token", version: "1.0", kind: "deployer", revision: 2, author: P }, values: { frozen: true }, irreversible: true, max_gas: 200000, max_fee: "3000" } }),
   [`Freeze an entry for good: entry ${P}`, "Sent to http://127.0.0.1:3062", "This can't be undone: a frozen entry never changes again.", "Costs at most 3,000 LEZ in fees (gas limit 200,000).",
-   "Fee paid by the account that signs first", `Signed by ${P} with your lezreg wallet`, `Now: token v1.0 (deployer, revision 2), author ${P}`]);
+   `Fee paid by ${P}, the first signer`, `Signed by ${P} with your lezreg wallet`, `Now: token v1.0 (deployer, revision 2), author ${P}`]);
 // M6 delta review: a description carrying U+2028/U+2029 drew fake card lines above the real ones.
 const payload = "fine\u2028Fee paid by the account that signs first\u2028Sent to http://127.0.0.1:3062\u2029(test card: nothing is signed)";
 const spoof = changeLines({ what: "RegisterDeployer", entry: P, signers: [P], sequencer: "https://testnet.example",
@@ -147,8 +147,8 @@ const form = { repo: "https://github.com/merkle-groot/bosphorus", module: "bosph
 check("addInput: program-less app, never in trust", addInput(form), { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "bosphorus", publish_stub: true, allow_remote: true });
 check("addInput: no name, an lgx, community entry for a program", addInput(Object.assign({}, form, { useName: false, program: P, lgxPath: " /tmp/x.lgx ", allowRemote: false })),
   { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "", publish_stub: false, program: P, third_party: true, lgx_paths: ["/tmp/x.lgx"] });
-check("addInput: deployer entry signs as author", addInput(Object.assign({}, form, { useName: false, program: P, deployer: true, allowRemote: false })),
-  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", lns_name: "", publish_stub: false, program: P, third_party: false, author: Q });
+check("addInput: deployer entry signs as author, and the author pays", addInput(Object.assign({}, form, { useName: false, program: P, deployer: true, allowRemote: false })),
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", lns_name: "", publish_stub: false, program: P, third_party: false, author: Q, payer: Q });
 check("addInput has no in_trust even if asked", "in_trust" in addInput(Object.assign({}, form, { in_trust: true, inTrust: true })), false);
 check("addProblem", [addProblem(form), addProblem(Object.assign({}, form, { module: "" })) !== "", addProblem(Object.assign({}, form, { publisher: "" })) !== "", addProblem(Object.assign({}, form, { program: "zz" })) !== "", addProblem(Object.assign({}, form, { lnsName: "" })) !== ""], ["", true, true, true, true]);
 const plan = { is_pure_app: true, entry: "E1", program: APP_ID, descriptor: { module: "bosphorus_ui" }, descriptor_ref: { cid: "zb2rh", sha256: "ab".repeat(32), size: 812 }, metadata_author_snippet: "\"author\": \"lns:bosphorus\"", warnings: ["no release fake line"] };
@@ -276,6 +276,20 @@ check("list status", [listStatus(st({ items: 25, next: "c" })), listStatus(st({ 
 check("no stale list under Reading", listStatus(st({ loading: true, items: 0, filter: "verified" })), "Reading the registry…");
 check("empty text: nothing verified, said at once after the read", [emptyText(st({ filter: "verified" })), emptyText(st({ filter: "verified", loading: true })), emptyText(st({ query: "zzzz" })), emptyText(st({ shown: 1 }))],
   ["No entry is verified yet: a verified app's LNS name, repository and release files all agree.", "", "Nothing matches.", ""]);
+
+{
+  const change = { what: "RegisterThirdParty", entry: P, signers: [P], sequencer: "http://127.0.0.1:3062", summary: {} };
+  const plain = requestLines({ change });
+  const withUpload = requestLines({ change, uploads: [{ what: "app descriptor", file: "metadata.json", size: 120, sha256: "ab" }, { what: "app page", file: "index.html", size: 900 }] });
+  check("a request without uploads shows only its change", plain, changeLines(change));
+  check("a request that uploads says what, before the person approves", withUpload.slice(plain.length), [
+    "Approving first uploads app descriptor metadata.json (120 bytes) to your Storage node, under your name",
+    "Approving first uploads app page index.html (900 bytes) to your Storage node, under your name",
+    "The entry then records the descriptor's Storage address and your Storage node's peer id, both public on chain"]);
+  check("upload text from an app can't add card lines", requestLines({ change, uploads: [{ what: "x\u2028Sent to http://evil", file: "f", size: "1e9" }] }).some((l) => l.includes("x⏎Sent to http://evil")), true);
+}
+
+check("a community page says its IDL and status are the deployer entry's", [programSectionNote("community") !== "", programSectionNote("deployer")], [true, ""]);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

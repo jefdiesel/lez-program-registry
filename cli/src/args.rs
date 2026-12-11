@@ -31,6 +31,10 @@ pub fn hex32(s: &str, what: &str) -> Result<[u8; 32]> {
         .map_err(|_| anyhow!("{what} must be 32 bytes (64 hex characters)"))
 }
 
+/// Set for a `--dry-run` write: `--idl-cid push` then works out the reference it would sign and
+/// uploads nothing.
+pub static DRY_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn content(
     cid_text: &str,
     sha: Option<&str>,
@@ -56,6 +60,20 @@ pub fn content(
         crate::storage_cmd::note_format(f, &prepared.info);
         let api = std::env::var("LEZREG_STORAGE_API")
             .unwrap_or_else(|_| lezreg_sdk::storage::DEFAULT_API.to_owned());
+        if DRY_RUN.load(std::sync::atomic::Ordering::Relaxed) {
+            eprintln!(
+                "dry run: would upload {} ({} B canonical) to {api}; nothing uploaded",
+                prepared.filename,
+                prepared.bytes.len()
+            );
+            return content(
+                "raw",
+                Some(&hex::encode(prepared.sha256)),
+                Some(u32::try_from(prepared.bytes.len()).context("IDL too large")?),
+                None,
+                "idl",
+            );
+        }
         eprintln!(
             "uploading {} ({} B canonical) to {api}",
             prepared.filename,
@@ -421,6 +439,18 @@ impl PatchArgs {
             }
             if let Some(d) = &self.docker_root {
                 s.docker_root.clone_from(d);
+            }
+            // The archive is `git archive` of the old repo/commit/root: kept, it would describe
+            // other source. Dropped, verifiers read the source from the repo at the new commit.
+            if s.archive.is_some()
+                && (s.repo != stored.source.repo
+                    || s.commit != stored.source.commit
+                    || s.docker_root != stored.source.docker_root)
+            {
+                eprintln!(
+                    "note: the source changed, so its stored archive no longer matches and is dropped"
+                );
+                s.archive = None;
             }
             Some(s)
         } else {

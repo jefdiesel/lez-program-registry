@@ -778,7 +778,7 @@ Item {
                                 color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(14); font.weight: Font.DemiBold
                             }
                             Repeater {
-                                model: Logic.changeLines(modelData.change)
+                                model: Logic.requestLines(modelData)
                                 Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.dim; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13) }
                             }
                             Flow {
@@ -1065,6 +1065,15 @@ Item {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
                             text: "Its descriptor (title, release files, platforms) could not be read from Logos Storage here: these are the entry's own fields."
                             color: root.dim; font.family: root.sans; font.pixelSize: root.px(12)
+                        }
+
+                        // A community entry's page: what follows is the deployer entry's.
+                        Text { textFormat: Text.PlainText;
+                            readonly property string note: Logic.programSectionNote(detail.kind)
+                            visible: detail.hasProgram && note !== ""
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: note
+                            color: root.brass
                         }
 
                         // Is the entry still about the code that runs?

@@ -205,7 +205,7 @@ pub fn verify(
         let flags = verify::guest_rustc_flags(&src.dir, &t.build.manifest_path);
         let df = verify::dockerfile_offline(&t.build, &flags, &image_ref)?;
         (
-            verify::docker_build_df(&src.dir, &df, &work)?,
+            verify::docker_build_df(&src.dir, &df, &work, &t.build.binary)?,
             true,
         )
     } else {
@@ -274,10 +274,25 @@ pub fn build(
     let work = workdir(work, "build")?;
     let elf = if offline.offline || offline.no_forge {
         let image_ref = verify::docker_load(offline.image_tar.as_ref().expect("validated"))?;
+        // This is the person's own tree: never replace a vendor/ of theirs, and take ours away
+        // again afterwards.
+        let vendor = dir.join("vendor");
+        if offline.vendor_tar.is_some() && vendor.exists() {
+            bail!(
+                "{} exists, and `lezreg build` with a vendor tar unpacks it there: move it away, or build from a clean checkout",
+                vendor.display()
+            );
+        }
         offline.unpack_vendor(dir)?;
-        let flags = verify::guest_rustc_flags(dir, &b.manifest_path);
-        let df = verify::dockerfile_offline(b, &flags, &image_ref)?;
-        verify::docker_build_df(dir, &df, &work)?
+        let built = (|| -> Result<Vec<u8>> {
+            let flags = verify::guest_rustc_flags(dir, &b.manifest_path);
+            let df = verify::dockerfile_offline(b, &flags, &image_ref)?;
+            Ok(verify::docker_build_df(dir, &df, &work, &b.binary)?)
+        })();
+        if offline.vendor_tar.is_some() {
+            let _ = std::fs::remove_dir_all(&vendor);
+        }
+        built?
     } else {
         verify::docker_build(dir, b, true, &work)?
     };

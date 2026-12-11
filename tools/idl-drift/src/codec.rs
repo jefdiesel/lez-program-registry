@@ -159,13 +159,22 @@ impl<'a> Idl<'a> {
     }
 
     pub fn decode(&self, ty: &Value, b: &mut &[u8]) -> R<Value> {
+        self.decode_at(ty, b, 0)
+    }
+
+    /// Like the SDK's codec: types nest at most 64 deep, and a collection never reserves or
+    /// loops past the bytes it has.
+    fn decode_at(&self, ty: &Value, b: &mut &[u8], depth: usize) -> R<Value> {
+        if depth > 64 {
+            return Err("types nest more than 64 deep (a type that contains itself?)".into());
+        }
         if let Some(p) = ty.as_str() {
             return decode_primitive(p, b);
         }
         if let Some(inner) = ty.get("option") {
             return match take(b, 1)?[0] {
                 0 => Ok(Value::Null),
-                1 => self.decode(inner, b),
+                1 => self.decode_at(inner, b, depth + 1),
                 x => Err(format!("bad option tag {x}")),
             };
         }
@@ -176,7 +185,11 @@ impl<'a> Idl<'a> {
             }
             let mut items = Vec::new();
             for _ in 0..n {
-                items.push(self.decode(inner, b)?);
+                let before = b.len();
+                items.push(self.decode_at(inner, b, depth + 1)?);
+                if b.len() == before {
+                    return Err("a collection of items that take no bytes".into());
+                }
             }
             return Ok(Value::Array(items));
         }
@@ -187,7 +200,11 @@ impl<'a> Idl<'a> {
             }
             let mut items = Vec::new();
             for _ in 0..n {
-                items.push(self.decode(inner, b)?);
+                let before = b.len();
+                items.push(self.decode_at(inner, b, depth + 1)?);
+                if b.len() == before {
+                    return Err("a collection of items that take no bytes".into());
+                }
             }
             return Ok(Value::Array(items));
         }
@@ -198,7 +215,7 @@ impl<'a> Idl<'a> {
                     let mut o = Map::new();
                     for f in def["fields"].as_array().map_or(&[][..], Vec::as_slice) {
                         let n = f["name"].as_str().ok_or("field name")?;
-                        o.insert(n.into(), self.decode(&f["type"], b)?);
+                        o.insert(n.into(), self.decode_at(&f["type"], b, depth + 1)?);
                     }
                     return Ok(Value::Object(o));
                 }
@@ -208,7 +225,7 @@ impl<'a> Idl<'a> {
                     let mut o = Map::new();
                     for f in var["fields"].as_array().map_or(&[][..], Vec::as_slice) {
                         let n = f["name"].as_str().ok_or("field name")?;
-                        o.insert(n.into(), self.decode(&f["type"], b)?);
+                        o.insert(n.into(), self.decode_at(&f["type"], b, depth + 1)?);
                     }
                     return Ok(json!({ var["name"].as_str().unwrap_or_default(): o }));
                 }

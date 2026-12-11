@@ -811,6 +811,19 @@ struct DescriptorUpload {
     size: u32,
 }
 
+/// What approving an add request uploads, for its card.
+fn planned_uploads(up: Option<&AddUpload>) -> Value {
+    let Some(up) = up else { return json!([]) };
+    let mut v = Vec::new();
+    if let Some(d) = &up.descriptor {
+        v.push(json!({"what": "app descriptor", "file": d.filename, "size": d.size, "sha256": hex::encode(d.sha256)}));
+    }
+    if let Some(s) = &up.stub {
+        v.push(json!({"what": "app page", "file": "index.html", "size": s.len()}));
+    }
+    json!(v)
+}
+
 static ADD_UPLOADS: std::sync::Mutex<std::collections::BTreeMap<String, AddUpload>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 fn stash_upload(id: &str, up: AddUpload) -> Result<(), writes::Failure> {
@@ -1626,6 +1639,8 @@ impl ProgramRegistryModule for ProgramRegistry {
             Ok(json!(r.iter().filter(|(_, q)| q.outcome.is_none() && now < q.expires).map(|(id, q)| json!({
                 "request": id, "from": q.from, "from_note": "the name this app gave itself: not verified",
                 "at": q.at, "expires_at": q.expires, "change": q.change,
+                // Approving uploads these to the person's Storage node first: the card says so.
+                "uploads": planned_uploads(q.upload.as_ref()),
             })).collect::<Vec<_>>()))
         })())
     }
@@ -1665,6 +1680,16 @@ impl ProgramRegistryModule for ProgramRegistry {
                     }
                 },
             };
+            // The uploads are used up: keep the request's change as it now is (the real Storage
+            // CID), so if signing can't start (no lezreg yet), Approve again signs this one and
+            // never the planned placeholder, and the card shows it.
+            if !uploaded.is_null() {
+                if let Ok(mut r) = REQUESTS.lock() {
+                    if let Some(q) = r.get_mut(request.trim()) {
+                        q.change = change.clone();
+                    }
+                }
+            }
             let mut job = self.start_job(&change, &by)?;
             if !uploaded.is_null() {
                 job["uploaded"] = uploaded;

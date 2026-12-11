@@ -386,14 +386,30 @@ fn rank(i: &Listed, f: Option<&Freshness>) -> u8 {
     }
 }
 
+/// How far down a name's list `show <name>` reads before ranking. Anyone can register under a
+/// name, so the newest entries alone could all be junk that hides the real program.
+const NAME_SCAN: usize = 500;
+
 fn show_name(out: &mut Out, r: &Registry<HttpRpc>, name: &str) -> Result<()> {
     let name = name.to_ascii_lowercase();
-    let items = r.by_name(&name, SHOWN)?;
+    let items = r.by_name(&name, NAME_SCAN)?;
     let total = r.name_count(&name)?;
     let fs = statuses(r, &items)?;
     let mut rows: Vec<_> = items.iter().zip(fs).collect();
+    // Stable: newest first within each rank.
     rows.sort_by_key(|(i, f)| rank(i, f.as_ref()));
-    out.text(&format!("name '{name}': {total} entries{} (deployed programs' deployer entries first; NO-PROGRAM entries last)", more(total, items.len())));
+    rows.truncate(SHOWN);
+    let note = if total > rows.len() as u64 {
+        format!(
+            " ({} shown, ranked from the newest {}; {} not shown)",
+            rows.len(),
+            items.len(),
+            total - rows.len() as u64
+        )
+    } else {
+        String::new()
+    };
+    out.text(&format!("name '{name}': {total} entries{note} (deployed programs' deployer entries first; NO-PROGRAM entries last)"));
     let mut v = Vec::new();
     for (i, f) in &rows {
         out.text(&format!("  {}", line(i, f.as_ref())));

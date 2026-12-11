@@ -367,6 +367,10 @@ enum Command {
         /// Every hash is checked again here; the keys stay on this machine.
         #[arg(long, conflicts_with_all = ["elf", "allow_dirty"])]
         from_release: Option<String>,
+        /// With --from-release from a URL: the plan SHA-256 its dry run printed. The send is
+        /// refused if the release now says anything else.
+        #[arg(long, requires = "from_release")]
+        plan_sha256: Option<String>,
         #[command(flatten)]
         opts: WriteOpts,
     },
@@ -636,6 +640,15 @@ fn check_write_target(rpc: &str, yes: bool, dry_run: bool) -> Result<()> {
     Ok(())
 }
 
+/// Before a write builds its input: refuse a remote sequencer without `--yes` now, so
+/// `--idl-cid push` never uploads for a write that is then refused, and make a dry run upload
+/// nothing.
+fn before_uploads(net: &Net, opts: &WriteOpts) -> Result<()> {
+    check_write_target(&net.rpc()?, opts.yes, opts.dry_run)?;
+    args::DRY_RUN.store(opts.dry_run, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// Holds an exclusive lock on the wallet for the rest of the process, so two lezreg writes
 /// from one wallet never race for the same nonce (the sequencer silently drops the loser).
 fn lock_wallet() -> Result<()> {
@@ -890,6 +903,26 @@ async fn run_wallet(mut args: Vec<String>, net: Result<Net>) -> Result<()> {
     Ok(())
 }
 
+/// Says which entry a write goes to, before anything is signed: a name can match several entries,
+/// and update, transfer and freeze change the one at this address.
+fn announce_target(net: &Net, at: &AccountId) -> Result<()> {
+    let e = reader(net)?
+        .entry(&tid(at))?
+        .ok_or(SdkError::NoEntry(tid(at)))?;
+    let kind = match lezreg_sdk::Kind::check(&net.registry()?, &tid(at), &e) {
+        Some(lezreg_sdk::Kind::Deployer) => "deployer entry".to_owned(),
+        Some(lezreg_sdk::Kind::ThirdParty { publisher }) => {
+            format!("third-party entry by {publisher}")
+        }
+        None => "entry".to_owned(),
+    };
+    eprintln!(
+        "== Target: {kind} {at}\n   {} {} for program {}, author {}",
+        e.name, e.version, e.program, e.author
+    );
+    Ok(())
+}
+
 /// How many entries of a name list a write resolves a name over.
 const NAME_WALK: usize = 10_000;
 
@@ -907,30 +940,9 @@ fn target_address(net: &Net, target: &Target, w: &Writer) -> Result<AccountId> {
             let r = reader(net)?;
             let name = name.to_ascii_lowercase();
             let found = r.by_name(&name, NAME_WALK)?;
-            let deployers: Vec<_> = found
-                .iter()
-                .filter(|i| i.kind == Some(lezreg_sdk::Kind::Deployer))
-                .collect();
-            let mine: Vec<_> = deployers
-                .iter()
-                .copied()
-                .filter(|i| i.entry.as_ref().is_some_and(|e| w.holds(lid(&e.author))))
-                .collect();
-            match (mine.as_slice(), deployers.as_slice()) {
-                ([one], _) | ([], [one]) => lid(&one.entry.as_ref().expect("checked").program),
-                ([], []) if found.len() == 1 => lid(&found[0].link.program),
-                ([], []) => bail!(
-                    "'{name}' names no deployer entry ({} entries in all); give the program id instead",
-                    found.len()
-                ),
-                ([], many) => bail!(
-                    "'{name}' names {} deployer entries and this wallet is the author of none; give the program id instead",
-                    many.len()
-                ),
-                (many, _) => bail!(
-                    "'{name}' names {} deployer entries this wallet is the author of; give the program id instead",
-                    many.len()
-                ),
+            match pick_by_name(&name, &found, |a| w.holds(a), target.publisher.is_some())? {
+                Picked::Entry(e) => return Ok(e),
+                Picked::Program(p) => p,
             }
         }
     };
@@ -941,6 +953,61 @@ fn target_address(net: &Net, target: &Target, w: &Writer) -> Result<AccountId> {
             &tid(&parse_account(p)?),
         )),
         None => program,
+    })
+}
+
+/// What a name picks for update, transfer or freeze: a program (its deployer entry, or with
+/// `--publisher` that publisher's entry for it) or one entry itself.
+#[derive(Debug, PartialEq, Eq)]
+enum Picked {
+    Program(AccountId),
+    Entry(AccountId),
+}
+
+/// Picks the target of a write by name from the entries `found` under it. `holds`: whether the
+/// writing wallet holds an account's key. Never falls through to an entry with another name.
+fn pick_by_name(
+    name: &str,
+    found: &[lezreg_sdk::Listed],
+    holds: impl Fn(AccountId) -> bool,
+    publisher_given: bool,
+) -> Result<Picked> {
+    let deployers: Vec<_> = found
+        .iter()
+        .filter(|i| i.kind == Some(lezreg_sdk::Kind::Deployer))
+        .collect();
+    let mine: Vec<_> = deployers
+        .iter()
+        .copied()
+        .filter(|i| i.entry.as_ref().is_some_and(|e| holds(lid(&e.author))))
+        .collect();
+    Ok(match (mine.as_slice(), deployers.as_slice()) {
+        ([one], _) | ([], [one]) => {
+            Picked::Program(lid(&one.entry.as_ref().expect("checked").program))
+        }
+        // The one entry with this name is a third-party entry: write to that entry itself,
+        // never to its program's deployer entry, which has another name (and may be
+        // the writer's too, so the write would go through).
+        ([], []) if found.len() == 1 && !publisher_given => match found[0].kind {
+            Some(lezreg_sdk::Kind::ThirdParty { .. }) => Picked::Entry(lid(&found[0].address)),
+            _ => bail!(
+                "'{name}' names one entry, {}, which isn't a deployer or third-party entry; give its address with --entry",
+                found[0].address
+            ),
+        },
+        ([], []) if found.len() == 1 => Picked::Program(lid(&found[0].link.program)),
+        ([], []) => bail!(
+            "'{name}' names no deployer entry ({} entries in all); give the program id instead",
+            found.len()
+        ),
+        ([], many) => bail!(
+            "'{name}' names {} deployer entries and this wallet is the author of none; give the program id instead",
+            many.len()
+        ),
+        (many, _) => bail!(
+            "'{name}' names {} deployer entries this wallet is the author of; give the program id instead",
+            many.len()
+        ),
     })
 }
 
@@ -1163,6 +1230,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             author,
             allow_dirty,
             from_release,
+            plan_sha256,
             opts,
         } => {
             let program = program.as_deref().map(parse_account).transpose()?;
@@ -1177,10 +1245,30 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
                     let scratch =
                         std::env::temp_dir().join(format!("lezreg-release-{}", std::process::id()));
                     let (payload, bin, idl) = publish::fetch_release(src, &scratch)?;
+                    let hash = publish::release_plan_sha256(&payload, &bin, &idl)?;
                     eprintln!(
-                        "release payload: {} {} commit {} image {} (sizes, sha256s and image id checked)",
-                        payload.name, payload.version, payload.commit, payload.image_id
+                        "release payload: {} {} commit {} image {} (sizes, sha256s and image id checked)\n{}\n   plan sha256 {hash}",
+                        payload.name,
+                        payload.version,
+                        payload.commit,
+                        payload.image_id,
+                        publish::describe_release(&payload)
                     );
+                    let remote = src.starts_with("https://") || src.starts_with("http://");
+                    if opts.dry_run {
+                        eprintln!("to publish exactly this release: --yes --plan-sha256 {hash}");
+                    } else if remote
+                        && plan_sha256.as_deref().map(str::to_ascii_lowercase) != Some(hash.clone())
+                    {
+                        bail!(
+                            "a release read from {src} is published only as its dry run showed it: run with --dry-run, read it, then pass --plan-sha256 {}",
+                            if plan_sha256.is_some() {
+                                "with the hash it prints now (the release changed)"
+                            } else {
+                                "<the hash it prints>"
+                            }
+                        );
+                    }
                     if let Some(p) = &proj {
                         if p.m.program.name != payload.name {
                             eprintln!(
@@ -1199,6 +1287,15 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
                         plan.program = proj
                             .as_ref()
                             .and_then(project::Project::program)
+                            .map(parse_account)
+                            .transpose()?;
+                    }
+                    // As the dry run says: the release's author, else lezreg.toml's [deploy]
+                    // author, else (in publish) the header key.
+                    if plan.author.is_none() {
+                        plan.author = proj
+                            .as_ref()
+                            .and_then(|p| p.m.deploy.author.as_deref().filter(|a| !a.is_empty()))
                             .map(parse_account)
                             .transpose()?;
                     }
@@ -1365,6 +1462,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         } => {
             let program = parse_account(&program)?;
             let so = send_opts(&opts)?;
+            before_uploads(&net, &opts)?;
             let input = entry.input(None)?;
             note_build_defaults(&entry);
             let mut w = writer(&net, &opts).await?;
@@ -1405,6 +1503,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             // command line.
             let bytes =
                 std::fs::read(&elf).with_context(|| format!("cannot read {}", elf.display()))?;
+            before_uploads(&net, &opts)?;
             let input = if no_register {
                 None
             } else {
@@ -1454,8 +1553,10 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             patch,
             opts,
         } => {
+            before_uploads(&net, &opts)?;
             let mut w = writer(&net, &opts).await?;
             let at = target_address(&net, &target, &w)?;
+            announce_target(&net, &at)?;
             let stored = reader(&net)?
                 .entry(&tid(&at))?
                 .ok_or(SdkError::NoEntry(tid(&at)))?;
@@ -1472,6 +1573,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         } => {
             let mut w = writer(&net, &opts).await?;
             let at = target_address(&net, &target, &w)?;
+            announce_target(&net, &at)?;
             let author = author.as_deref().map(parse_account).transpose()?;
             let receipt = w
                 .transfer(at, author, parse_account(&to)?, &send_opts(&opts)?)
@@ -1485,6 +1587,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         } => {
             let mut w = writer(&net, &opts).await?;
             let at = target_address(&net, &target, &w)?;
+            announce_target(&net, &at)?;
             let author = author.as_deref().map(parse_account).transpose()?;
             let receipt = w.freeze(at, author, &send_opts(&opts)?).await?;
             render::receipt(out, &receipt);
@@ -1598,6 +1701,102 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listed(
+        seed: u8,
+        name: &str,
+        kind: Option<lezreg_sdk::Kind>,
+        program: u8,
+        author: u8,
+    ) -> lezreg_sdk::Listed {
+        use lezreg_types::AccountId as T;
+        lezreg_sdk::Listed {
+            address: T([seed; 32]),
+            link: lezreg_types::Link {
+                schema: 1,
+                seq: u64::from(seed),
+                kind: 1,
+                program: T([program; 32]),
+                name: name.into(),
+                author: T([author; 32]),
+                prev_global: None,
+                prev_name: None,
+                prev_author: None,
+                prev_program: None,
+            },
+            entry: Some(lezreg_types::Entry {
+                schema: 1,
+                kind: 1,
+                flags: 0,
+                program: T([program; 32]),
+                author: T([author; 32]),
+                registrant: T([author; 32]),
+                name: name.into(),
+                version: "1".into(),
+                author_label: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
+                idl: lezreg_types::ContentRef {
+                    cid: Vec::new(),
+                    sha256: [0; 32],
+                    size: 1,
+                    peer_hint: None,
+                },
+                source: lezreg_types::SourceRef::default(),
+                build: lezreg_types::BuildConfig::default(),
+                image_id: [0; 32],
+                registered_at: 1,
+                updated_at: 1,
+                revision: 1,
+            }),
+            kind,
+        }
+    }
+
+    /// The freeze-by-name bug: a name whose only entry is a third-party entry must target that
+    /// entry, never its program's deployer entry (another name, possibly the writer's too).
+    #[test]
+    fn a_name_picks_the_entry_it_names() {
+        use lezreg_sdk::Kind;
+        let tp = Kind::ThirdParty {
+            publisher: lezreg_types::AccountId([7; 32]),
+        };
+        let mine = |a: AccountId| a == lid(&lezreg_types::AccountId([7; 32]));
+        // Only a third-party entry under the name: that entry.
+        let only_tp = [listed(10, "tool", Some(tp), 1, 7)];
+        assert_eq!(
+            pick_by_name("tool", &only_tp, mine, false).unwrap(),
+            Picked::Entry(lid(&lezreg_types::AccountId([10; 32])))
+        );
+        // With --publisher, the program (the caller then derives that publisher's entry).
+        assert_eq!(
+            pick_by_name("tool", &only_tp, mine, true).unwrap(),
+            Picked::Program(lid(&lezreg_types::AccountId([1; 32])))
+        );
+        // One deployer entry: its program.
+        let dep = [listed(11, "tool", Some(Kind::Deployer), 2, 7)];
+        assert_eq!(
+            pick_by_name("tool", &dep, mine, false).unwrap(),
+            Picked::Program(lid(&lezreg_types::AccountId([2; 32])))
+        );
+        // Two deployer entries, one the writer's: that one.
+        let two = [
+            listed(12, "tool", Some(Kind::Deployer), 3, 8),
+            listed(13, "tool", Some(Kind::Deployer), 4, 7),
+        ];
+        assert_eq!(
+            pick_by_name("tool", &two, mine, false).unwrap(),
+            Picked::Program(lid(&lezreg_types::AccountId([4; 32])))
+        );
+        // Unproven entry, or several third-party entries: refused, never guessed.
+        assert!(pick_by_name("tool", &[listed(14, "tool", None, 5, 7)], mine, false).is_err());
+        let tps = [
+            listed(15, "tool", Some(tp), 5, 7),
+            listed(16, "tool", Some(tp), 6, 7),
+        ];
+        assert!(pick_by_name("tool", &tps, mine, false).is_err());
+        assert!(pick_by_name("tool", &[], mine, false).is_err());
+    }
 
     /// Every subcommand's arguments are consistent (no clashing ids such as `--binary` in
     /// both `build` and its flattened build flags).
