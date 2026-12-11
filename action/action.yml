@@ -77,6 +77,8 @@ runs:
       shell: bash
       env:
         GIVEN: ${{ inputs.lezreg-bin }}
+        # rzup calls the GitHub API; unauthenticated calls share the runner IP's rate limit.
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         if [ -n "$GIVEN" ]; then echo "bin=$GIVEN" >> "$GITHUB_OUTPUT"; exit 0; fi
         sudo apt-get update -q && sudo apt-get install -y -q libpcsclite-dev pkg-config
@@ -178,7 +180,7 @@ runs:
         DIR: ${{ steps.prepare.outputs.dir }}
         TAG: ${{ github.ref_name }}
       run: |
-        gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "LEZ Program Registry payload attached: lezreg publish --from-release ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+        gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "LEZ Program Registry payload attached. On your machine: lezreg publish --from-release ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG} --dry-run, then the same with --yes --plan-sha256 <the hash it prints>"
         gh release upload "$TAG" "$DIR/lezreg-release.json" "$DIR/program.bin" "$DIR/idl.json" --clobber
         echo "Publish from your machine (keys stay there):" >> "$GITHUB_STEP_SUMMARY"
         echo "\`lezreg publish --from-release ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG} --dry-run\`, then the same with \`--yes --plan-sha256 <the hash it prints>\`" >> "$GITHUB_STEP_SUMMARY"
