@@ -643,10 +643,14 @@ pub fn build_add_plan(
         input.get("image_id").cloned().unwrap_or(Value::Null)
     };
 
+    let version = opt_str_field(input, "version")?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| draft.entry.version.clone());
+
     let mut tx_input = json!({
         "program": draft.entry.program.to_base58(),
         "name": draft.entry.name,
-        "version": draft.entry.version,
+        "version": version,
         "author_label": draft.entry.author_label,
         "description": draft.entry.description,
         "tags": draft.entry.tags,

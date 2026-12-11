@@ -42,10 +42,10 @@ const MAX_LIMIT: i64 = 200;
 const APP_CHECK_TTL_MS: u64 = 5 * 60 * 1000;
 
 pub trait ProgramRegistryModule: Send + 'static {
-    /// Everything the registry says about a program: `{program, deployer, header, freshness,
-    /// third_party_count}`. `deployer` is the entry only the program's own header key could
-    /// write; `freshness` is `fresh`, `stale` (the program now runs another image) or
-    /// `no-program`.
+    /// Everything the registry says about a program: `{program, deployer_entry, header, freshness,
+    /// third_party_count, repo_link}`. `deployer_entry` is the entry only the program's own header
+    /// key could write; `freshness` is `fresh`, `stale` (the program now runs another image) or
+    /// `no-program`; `repo_link` is `{status, repo, ref, path, named, reason}`.
     fn resolve_program(&mut self, program_id: String) -> String;
 
     /// A one-line label for a wallet prompt: `{text, kind, verified, stale, upgradeable,
@@ -94,15 +94,17 @@ pub trait ProgramRegistryModule: Send + 'static {
     /// can read its apps: nothing lists them.
     fn publisher_apps(&mut self, name: String) -> String;
 
-    /// `{sequencer, registry, storage_api, lns, basecamp_data, cli}`.
+    /// `{sequencer, registry, storage_api, lns, basecamp_data, cli, git}`.
     fn config_get(&mut self) -> String;
 
-    /// Changes any of `storage_api` and `lns` (the LNS program id, for the app checks; empty for
-    /// the network's default) from a JSON object, and remembers them (defaults are never
-    /// written). **Only the registry browser or the host may call it** (`code: "not_allowed"`
-    /// otherwise). `sequencer` (https://, or http:// to this machine), `registry`,
-    /// `basecamp_data`, `cli` (the `lezreg` that signs) and `registry_images` (registry code to
-    /// trust beyond the committed build) are the host's alone, or the settings file's.
+    /// Changes any of `storage_api`, `lns` (the LNS program id, for the app checks; empty for
+    /// the network's default) and `git` (bool, default true: whether the module may read source
+    /// repositories from GitHub, GitLab or Codeberg) from a JSON object, and remembers them
+    /// (defaults are never written). **Only the registry browser or the host may call it**
+    /// (`code: "not_allowed"` otherwise). `sequencer` (https://, or http:// to this machine),
+    /// `registry`, `basecamp_data`, `cli` (the `lezreg` that signs) and `registry_images`
+    /// (registry code to trust beyond the committed build) are the host's alone, or the settings
+    /// file's.
     fn config_set(&mut self, settings_json: String) -> String;
 
     /// A deployer entry for a program (DESIGN §2.4 `RegisterDeployer`), as a change to sign:
@@ -213,6 +215,11 @@ pub trait ProgramRegistryModule: Send + 'static {
     /// Writing to `out_dir` is restricted to trusted callers (`code: "not_allowed"` otherwise).
     fn generate_stub(&mut self, input_json: String) -> String;
 
+    /// Reads a repository's `metadata.json` and `lezreg.toml` (or `lezreg/<module>.toml`) at
+    /// `HEAD` to fill the + Add form. `input_json`: `{repo, module?}`. When `git` is false (or
+    /// `LEZREG_NO_GIT=1`), fetches nothing and returns `{status: "off", ...}`.
+    fn inspect_repo(&mut self, input_json: String) -> String;
+
     /// Called once the module is wired to the host.
     fn on_context_ready(&mut self, _ctx: &RustModuleContext) {}
 }
@@ -241,15 +248,22 @@ pub struct ProgramRegistry {
     cli: Option<PathBuf>,
     /// Registry images trusted beyond [`KNOWN_REGISTRY_IMAGES`] (host-pinned).
     registry_images: Vec<[u8; 32]>,
+    /// Whether the module may read source repositories (GitHub, GitLab, Codeberg).
+    git: bool,
     /// LNS reads, kept with their derived names, for the sequencer and LNS program they read.
     names: Option<(String, AccountId, Names<HttpRpc>)>,
     /// `(module, root)` → (verdict, when), for [`APP_CHECK_TTL_MS`].
     checked: std::collections::HashMap<(String, [u8; 32]), (Value, u64)>,
     /// `check_app` results by [`entry_check_key`] or [`app_check_key`].
     app_checks: std::collections::HashMap<String, AppCheck>,
+    /// `repo_link` results by `(entry_addr, revision, updated_at, git_on)`, for [`APP_CHECK_TTL_MS`].
+    repo_links: std::collections::HashMap<(AccountId, u32, u64, bool), (lezreg_sdk::RepoLink, u64)>,
     /// Set when saved settings pointed at our rc3 test chain and were dropped on load.
     moved_from_rc3: bool,
 }
+
+/// Shown when `git` is turned off in Settings (or `LEZREG_NO_GIT=1`).
+const GIT_OFF_NOTE: &str = "off: repository reads are turned off in Settings";
 
 /// One kept `check_app` result: its answer, its verdict, the descriptor the verdict was bound
 /// with (read from the entry, for a verified stub), when, and how long it is kept.
@@ -270,7 +284,36 @@ impl AppCheck {
 
 impl ProgramRegistry {
     fn with_settings(sequencer: String, registry: Option<AccountId>, storage_api: String, lns: Option<AccountId>, basecamp_data: Option<PathBuf>) -> Self {
-        Self { sequencer, registry, storage_api, lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, checked: std::collections::HashMap::new(), app_checks: std::collections::HashMap::new(), moved_from_rc3: false }
+        Self { sequencer, registry, storage_api, lns, basecamp_data, cli: None, registry_images: Vec::new(), git: true, names: None, checked: std::collections::HashMap::new(), app_checks: std::collections::HashMap::new(), repo_links: std::collections::HashMap::new(), moved_from_rc3: false }
+    }
+
+    fn git_on(&self) -> bool {
+        self.git && !idl::no_git_env()
+    }
+
+    fn entry_repo_link(&mut self, addr: &AccountId, e: &lezreg_sdk::types::Entry) -> lezreg_sdk::RepoLink {
+        let http = lezreg_sdk::git_idl::GitHttp::default();
+        self.entry_repo_link_with(addr, e, &http)
+    }
+
+    fn entry_repo_link_with(&mut self, addr: &AccountId, e: &lezreg_sdk::types::Entry, http: &dyn github::Http) -> lezreg_sdk::RepoLink {
+        let git_on = self.git_on();
+        if !git_on {
+            return lezreg_sdk::RepoLink::Off;
+        }
+        let now = now_ms();
+        let key = (*addr, e.revision, e.updated_at, git_on);
+        if let Some((rl, at)) = self.repo_links.get(&key) {
+            if now.saturating_sub(*at) < APP_CHECK_TTL_MS {
+                return rl.clone();
+            }
+        }
+        let rl = lezreg_sdk::repo_link(e, http, git_on);
+        if self.repo_links.len() > 256 {
+            self.repo_links.retain(|_, (_, at)| now.saturating_sub(*at) < APP_CHECK_TTL_MS);
+        }
+        self.repo_links.insert(key, (rl.clone(), now));
+        rl
     }
 }
 
@@ -631,6 +674,21 @@ fn check_entry_core(
     entry_reader: impl FnMut(&AccountId) -> Result<Option<lezreg_sdk::types::Entry>, String>,
     http: &dyn github::Http,
 ) -> Result<(Value, lezreg_sdk::VerificationResult, bool, Option<lezreg_sdk::AppDescriptor>, bool), writes::Failure> {
+    check_entry_core_with_git(addr, e, fetched_idl, input, author_holds, resolver, entry_reader, http, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_entry_core_with_git(
+    addr: AccountId,
+    e: &lezreg_sdk::types::Entry,
+    fetched_idl: &IdlStatus,
+    input: &mut Value,
+    author_holds: impl FnOnce(&str, &AccountId) -> Option<bool>,
+    resolver: impl FnMut(&str) -> Result<Option<lezreg_sdk::lns::Profile>, String>,
+    entry_reader: impl FnMut(&AccountId) -> Result<Option<lezreg_sdk::types::Entry>, String>,
+    http: &dyn github::Http,
+    git_on: bool,
+) -> Result<(Value, lezreg_sdk::VerificationResult, bool, Option<lezreg_sdk::AppDescriptor>, bool), writes::Failure> {
     let (desc, binding, refused) = match lezreg_sdk::bind_entry(addr, e, fetched_idl) {
         Ok((b, d)) => (d, Some(b), None),
         Err(why) => (None, None, Some(why)),
@@ -656,7 +714,7 @@ fn check_entry_core(
         descriptor: desc.clone(),
         author_holds_name: lns.as_deref().and_then(|n| author_holds(n, &e.author)),
     });
-    let (mut out, mut verdict, complete) = check_app_core(input, resolver, entry_reader, bound, http)?;
+    let (mut out, mut verdict, complete) = check_app_core_with_git(input, resolver, entry_reader, bound, http, git_on)?;
     if let Some((why, mismatch)) = &refused {
         verdict = lezreg_sdk::unbound_entry_verdict(verdict, why, *mismatch);
         let j = app_ops::verification_to_json(&verdict);
@@ -673,10 +731,21 @@ fn check_entry_core(
 /// GitHub through `http`. Also says whether every fetch it tried answered.
 fn check_app_core(
     input: &Value,
+    resolver: impl FnMut(&str) -> Result<Option<lezreg_sdk::lns::Profile>, String>,
+    entry_reader: impl FnMut(&AccountId) -> Result<Option<lezreg_sdk::types::Entry>, String>,
+    bound: Option<Bound>,
+    http: &dyn github::Http,
+) -> Result<(Value, lezreg_sdk::VerificationResult, bool), writes::Failure> {
+    check_app_core_with_git(input, resolver, entry_reader, bound, http, true)
+}
+
+fn check_app_core_with_git(
+    input: &Value,
     mut resolver: impl FnMut(&str) -> Result<Option<lezreg_sdk::lns::Profile>, String>,
     mut entry_reader: impl FnMut(&AccountId) -> Result<Option<lezreg_sdk::types::Entry>, String>,
     bound: Option<Bound>,
     http: &dyn github::Http,
+    git_on: bool,
 ) -> Result<(Value, lezreg_sdk::VerificationResult, bool), writes::Failure> {
     use lezreg_sdk::{LegOutcome, RepoMetadataInput};
     const NOT_YET: &str = "not checked yet";
@@ -720,9 +789,31 @@ fn check_app_core(
     let gh = repo.as_deref().and_then(github::github_repo);
     let mut info = json!({
         "repo": gh.as_ref().map(|(o, r)| format!("{o}/{r}")),
-        "metadata": if explicit_meta { "given" } else { "not fetched" },
-        "release": if explicit_release { "given" } else { "not fetched" },
+        "metadata": if explicit_meta { "given" } else if !git_on { "off" } else { "not fetched" },
+        "release": if explicit_release { "given" } else if !git_on { "off" } else { "not fetched" },
     });
+
+    if !git_on {
+        if !explicit_meta {
+            fetched.metadata = Some(RepoMetadataInput::Unavailable(GIT_OFF_NOTE.into()));
+        }
+        if !explicit_release {
+            fetched.release = Some(github::ReleaseEvidence::Unavailable(GIT_OFF_NOTE.into()));
+        }
+        if held(&out) {
+            fetched.claim_file = Some(lezreg_sdk::ClaimFileInput::Unavailable(GIT_OFF_NOTE.into()));
+            info["claim_file"] = json!("off");
+            if let Some(entry) = out["trust_claim"]["entry"].as_str().and_then(AccountId::from_base58) {
+                fetched.trust_entry = entry_reader(&entry).map_err(|e| writes::Failure::new("transport", e))?;
+            }
+        }
+        let (mut o2, v2) = app_ops::run_claim_check_with(input, &mut resolve, &fetched)?;
+        if !explicit_meta || !explicit_release {
+            info["note"] = json!(GIT_OFF_NOTE);
+        }
+        o2["fetched"] = info;
+        return Ok((o2, v2, false));
+    }
 
     let Some((owner, name)) = gh else {
         let why = if repo.is_none() {
@@ -791,6 +882,126 @@ fn check_app_core(
     }
     out["fetched"] = info;
     Ok((out, v, complete))
+}
+
+/// Reads a repository's `metadata.json` and `lezreg.toml` (or `lezreg/<module>.toml`) at `HEAD`
+/// to fill the + Add form. When `git_on` is false, reads nothing from any forge and reports `"off"`.
+fn inspect_repo_core(input: &Value, http: &dyn github::Http, git_on: bool) -> writes::Res<Value> {
+    if !input.is_object() {
+        return Err(writes::Failure::input("inspect_repo input must be a JSON object"));
+    }
+    let repo = input
+        .get("repo")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| writes::Failure::input("repo is required"))?;
+    let forge = lezreg_sdk::git_idl::forge_of(repo).ok_or_else(|| {
+        writes::Failure::input(format!(
+            "'{}' is not an https repository URL this client reads",
+            clean(repo)
+        ))
+    })?;
+    if !git_on {
+        return Ok(json!({
+            "status": "off",
+            "repo": repo,
+            "reason": GIT_OFF_NOTE,
+            "metadata": null,
+            "project": null,
+        }));
+    }
+    let module = input
+        .get("module")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut metadata_note: Option<String> = None;
+    let meta_url = lezreg_sdk::git_idl::raw_url(&forge, "HEAD", "metadata.json");
+    let metadata = match http.get(&meta_url, github::METADATA_CAP) {
+        Ok((200, body, _)) if body.len() <= github::METADATA_CAP => match std::str::from_utf8(&body) {
+            Ok(text) => match lezreg_sdk::RepoMetadata::parse(text) {
+                Ok(m) => {
+                    let lns_name = m.lns_author_claim().ok().flatten();
+                    json!({
+                        "name": clean(&m.name),
+                        "title": m.title.as_deref().map(clean),
+                        "version": m.version.as_deref().map(clean),
+                        "description": m.description.as_deref().map(clean),
+                        "author": m.author.as_deref().map(clean),
+                        "lns_name": lns_name,
+                    })
+                }
+                Err(e) => {
+                    metadata_note = Some(clean(&e.to_string()));
+                    Value::Null
+                }
+            },
+            Err(_) => {
+                metadata_note = Some("metadata.json is not UTF-8 text".into());
+                Value::Null
+            }
+        },
+        Ok((200, _, _)) => {
+            metadata_note = Some("metadata.json is too large".into());
+            Value::Null
+        }
+        Ok((404, _, _)) => Value::Null,
+        Ok((status @ 300..=399, _, _)) => {
+            metadata_note = Some(format!("HTTP {status} (redirects are not followed)"));
+            Value::Null
+        }
+        Ok((status, _, _)) => {
+            metadata_note = Some(format!("HTTP {status}"));
+            Value::Null
+        }
+        Err(e) => {
+            metadata_note = Some(clean(&e));
+            Value::Null
+        }
+    };
+
+    let mut project_note: Option<String> = None;
+    let project = match lezreg_sdk::repo_link::fetch_project_at_head(repo, module, http, git_on) {
+        lezreg_sdk::ProjectFetch::Found { path, project } => {
+            let author = project
+                .author
+                .as_deref()
+                .and_then(lezreg_sdk::repo_link::parse_project_account)
+                .map(|a| a.to_base58());
+            let program = project
+                .program
+                .as_deref()
+                .and_then(lezreg_sdk::repo_link::parse_project_account)
+                .map(|a| a.to_base58());
+            json!({
+                "path": clean(&path),
+                "name": clean(&project.name),
+                "version": clean(&project.version),
+                "description": clean(&project.description),
+                "program": program,
+                "program_raw": project.program.as_deref().map(clean),
+                "author": author,
+                "author_raw": project.author.as_deref().map(clean),
+            })
+        }
+        lezreg_sdk::ProjectFetch::Missing => Value::Null,
+        lezreg_sdk::ProjectFetch::Off => Value::Null,
+        lezreg_sdk::ProjectFetch::Error(e) => {
+            project_note = Some(clean(&e));
+            Value::Null
+        }
+    };
+
+    Ok(json!({
+        "status": "ok",
+        "repo": repo,
+        "metadata": metadata,
+        "project": project,
+        "metadata_note": metadata_note,
+        "project_note": project_note,
+    }))
 }
 
 /// What `confirm_add` puts on Logos Storage for a planned add, by the plan's `change_id`: the
@@ -947,6 +1158,9 @@ impl ProgramRegistry {
                 .map(|i| hex::decode(i.as_str().unwrap_or_default()).ok().and_then(|b| <[u8; 32]>::try_from(b).ok()).ok_or_else(|| format!("'{i}' is not a 64-hex image id")))
                 .collect::<Result<_, _>>()?;
         }
+        if let Some(g) = v.get("git") {
+            self.git = g.as_bool().ok_or("git must be true or false")?;
+        }
         Ok(())
     }
 
@@ -955,7 +1169,8 @@ impl ProgramRegistry {
         json!({"sequencer": self.sequencer, "registry": self.registry.map(|r| r.to_base58()), "storage_api": self.storage_api,
                "lns": self.lns.map(|l| l.to_base58()), "basecamp_data": self.basecamp_data.as_ref().map(|d| d.display().to_string()),
                "cli": self.cli.as_ref().map(|d| d.display().to_string()),
-               "registry_images": self.registry_images.iter().map(hex::encode).collect::<Vec<_>>()})
+               "registry_images": self.registry_images.iter().map(hex::encode).collect::<Vec<_>>(),
+               "git": self.git})
     }
 
     fn shown(&self) -> Value {
@@ -963,6 +1178,7 @@ impl ProgramRegistry {
                "lns": self.lns.map(|l| l.to_base58()), "basecamp_data": self.basecamp_data.as_ref().map(|d| d.display().to_string()),
                "cli": self.cli.as_ref().map(|d| d.display().to_string()),
                "registry_images": KNOWN_REGISTRY_IMAGES.iter().map(|i| (*i).to_owned()).chain(self.registry_images.iter().map(hex::encode)).collect::<Vec<_>>(),
+               "git": self.git,
                "note": if self.moved_from_rc3 { Value::from(MOVED_NOTE) } else { Value::Null }})
     }
 
@@ -1420,6 +1636,14 @@ impl ProgramRegistryModule for ProgramRegistry {
             let third = reader.third_party(&program, 50).map_err(|e| e.to_string())?.len();
             let mut v = js::resolved(&r);
             v["third_party_count"] = json!(third);
+            let rl = r.deployer.as_ref().map(|e| self.entry_repo_link(&program, e));
+            v["repo_link"] = rl.as_ref().map(js::repo_link).unwrap_or(Value::Null);
+            if let (Some(de), Some(rl)) = (
+                v.get_mut("deployer_entry").and_then(Value::as_object_mut),
+                rl.as_ref(),
+            ) {
+                de.insert("repo_link".into(), js::repo_link(rl));
+            }
             Ok(v)
         })())
     }
@@ -1433,10 +1657,11 @@ impl ProgramRegistryModule for ProgramRegistry {
             let program = program_arg(&program_id)?;
             let r = self.reader()?.resolve(&program).map_err(|e| e.to_string())?;
             let e = r.deployer.ok_or("the program has no deployer entry")?;
+            let git_on = self.git_on();
             // An IDL just found unavailable answers from memory for a minute; each app may start
             // only a few Storage fetches a minute (one holds the module up to ~12 s, and the
             // module answers one call at a time, so a loop on get_idl would starve every label).
-            let key = hex::encode(e.idl.sha256);
+            let key = format!("{}:{git_on}", hex::encode(e.idl.sha256));
             let now = now_ms();
             if let Some((v, at)) = IDL_MISSES.lock().ok().and_then(|m| m.get(&key).cloned()) {
                 if now.saturating_sub(at) < IDL_RETRY_MS {
@@ -1465,16 +1690,20 @@ impl ProgramRegistryModule for ProgramRegistry {
                 storage_api: Some(self.storage_api.clone()),
                 backoff: Vec::new(),
                 timeouts: lezreg_sdk::storage::Timeouts { manifest: s(4), stream: s(6), dial: s(2) },
+                git_fallback: git_on,
                 ..FetchConfig::default()
             };
-            let fetched = idl::fetch_idl(&e.idl, &cfg);
-            let mut v = js::idl_status(&fetched);
+            let fetched = idl::fetch_entry_idl(&e, &cfg);
+            let mut v = js::idl_fetch(&fetched);
+            if !git_on && fetched.source.is_none() {
+                v["git"] = json!("off");
+            }
             // An IDL in a format the SDK does not know is still the IDL: hand it over.
-            v["idl"] = match &fetched {
+            v["idl"] = match &fetched.status {
                 IdlStatus::Ok(i) | IdlStatus::UnknownFormat(i) => i.clone(),
                 IdlStatus::Pending | IdlStatus::Unavailable(_) | IdlStatus::HashMismatch { .. } | IdlStatus::ParseError(_) => Value::Null,
             };
-            if matches!(fetched, IdlStatus::Unavailable(_)) {
+            if matches!(fetched.status, IdlStatus::Unavailable(_)) {
                 if let Ok(mut m) = IDL_MISSES.lock() {
                     m.retain(|_, (_, at)| now.saturating_sub(*at) < IDL_RETRY_MS);
                     m.insert(key, (v.clone(), now));
@@ -1503,7 +1732,16 @@ impl ProgramRegistryModule for ProgramRegistry {
         reply((|| {
             let program = program_arg(&program_id)?;
             let items = self.reader()?.third_party(&program, 50).map_err(|e| e.to_string())?;
-            Ok(json!(items.iter().filter(|i| matches!(i.kind, Some(Kind::ThirdParty { .. }))).map(js::listed).collect::<Vec<_>>()))
+            let mut out = Vec::new();
+            for item in items.iter().filter(|i| matches!(i.kind, Some(Kind::ThirdParty { .. }))) {
+                let mut v = js::listed(item);
+                if let Some(e) = &item.entry {
+                    let rl = self.entry_repo_link(&item.address, e);
+                    v["repo_link"] = js::repo_link(&rl);
+                }
+                out.push(v);
+            }
+            Ok(json!(out))
         })())
     }
 
@@ -1563,8 +1801,14 @@ impl ProgramRegistryModule for ProgramRegistry {
             let mut next = Self::with_settings(self.sequencer.clone(), self.registry, self.storage_api.clone(), self.lns, self.basecamp_data.clone());
             next.cli = self.cli.clone();
             next.registry_images = self.registry_images.clone();
+            next.git = self.git;
             next.apply(&v).map_err(writes::Failure::input)?;
             next.save()?;
+            if next.git == self.git {
+                next.repo_links = self.repo_links.clone();
+            } else if let Ok(mut m) = IDL_MISSES.lock() {
+                m.clear();
+            }
             *self = next;
             Ok(self.shown())
         })())
@@ -1718,15 +1962,18 @@ impl ProgramRegistryModule for ProgramRegistry {
             let resolve_opts = app_ops::parse_resolve_options(&opts);
             let mut fetch_descriptors = opts.get("fetch_descriptors").and_then(Value::as_bool).unwrap_or(true);
             let mut check_lns = opts.get("check_lns").and_then(Value::as_bool).unwrap_or(false);
+            let mut check_repo_link = opts.get("check_repo_link").and_then(Value::as_bool).unwrap_or(true);
+            let git_on = self.git_on();
             let now = now_ms();
             let me = calling().identity();
             let trusted_caller = trusted(&calling());
             // H5: another app gets a few lists a minute that read names or Storage; past that,
             // the list answers from the chain alone until the minute is over.
             let mut throttled = false;
-            if !trusted_caller && (fetch_descriptors || check_lns) && !take_allowance(&LIST_CALLS, &me, LIST_CALLS_PER_MINUTE_UNTRUSTED, now).map_err(|f| f.message)? {
+            if !trusted_caller && (fetch_descriptors || check_lns || check_repo_link) && !take_allowance(&LIST_CALLS, &me, LIST_CALLS_PER_MINUTE_UNTRUSTED, now).map_err(|f| f.message)? {
                 fetch_descriptors = false;
                 check_lns = false;
+                check_repo_link = false;
                 throttled = true;
             }
             let reader = self.reader()?;
@@ -1736,6 +1983,7 @@ impl ProgramRegistryModule for ProgramRegistry {
                 storage_api: Some(storage_api),
                 backoff: Vec::new(),
                 timeouts: lezreg_sdk::storage::Timeouts { manifest: s(2), stream: s(3), dial: s(1) },
+                git_fallback: false,
                 ..FetchConfig::default()
             };
             let checks = self.app_checks.clone();
@@ -1745,99 +1993,134 @@ impl ProgramRegistryModule for ProgramRegistry {
             // missing a minute ago are not fetched again (IDL_MISSES).
             let mut lns_left = if trusted_caller { LIST_LNS_LOOKUPS } else { LIST_LNS_LOOKUPS_UNTRUSTED };
             let mut fetches_left = if trusted_caller { LIST_DESCRIPTOR_FETCHES } else { LIST_DESCRIPTOR_FETCHES_UNTRUSTED };
+            let mut repo_links_left = if trusted_caller { LIST_LNS_LOOKUPS } else { LIST_LNS_LOOKUPS_UNTRUSTED };
             let started = std::time::Instant::now();
-            let mut names = if check_lns { self.names().ok() } else { None };
-            let mut answer = app_ops::assemble_unified_list(
-                &reader,
-                after.as_ref(),
-                limit,
-                &filter,
-                filter_name,
-                &resolve_opts,
-                |entry| {
-                    // A descriptor a kept check already read is the same bytes (its hash is the
-                    // entry's descriptor hash): no Storage read for it.
-                    if let Some(d) = checks
-                        .values()
-                        .filter(|c| c.fresh(now))
-                        .find(|c| c.verdict.binding.as_ref().is_some_and(|b| b.descriptor_sha256 == entry.idl.sha256 && b.module == entry.name) && c.descriptor.is_some())
-                        .and_then(|c| c.descriptor.clone())
-                    {
-                        return Some(d);
-                    }
-                    if !fetch_descriptors || fetches_left == 0 || started.elapsed() >= LIST_BUDGET {
-                        return None;
-                    }
-                    let key = hex::encode(entry.idl.sha256);
-                    if IDL_MISSES.lock().ok().and_then(|m| m.get(&key).map(|(_, at)| now.saturating_sub(*at) < IDL_RETRY_MS)) == Some(true) {
-                        return None;
-                    }
-                    fetches_left -= 1;
-                    let fetched = idl::fetch_idl(&entry.idl, &cfg);
-                    if matches!(fetched, IdlStatus::Unavailable(_)) {
-                        if let Ok(mut m) = IDL_MISSES.lock() {
-                            m.retain(|_, (_, at)| now.saturating_sub(*at) < IDL_RETRY_MS);
-                            m.insert(key, (js::idl_status(&fetched), now));
+            let mut entries_seen: std::collections::HashMap<String, (AccountId, lezreg_sdk::types::Entry)> = std::collections::HashMap::new();
+            let mut answer = {
+                let mut names = if check_lns { self.names().ok() } else { None };
+                app_ops::assemble_unified_list(
+                    &reader,
+                    after.as_ref(),
+                    limit,
+                    &filter,
+                    filter_name,
+                    &resolve_opts,
+                    |entry| {
+                        // A descriptor a kept check already read is the same bytes (its hash is the
+                        // entry's descriptor hash): no Storage read for it.
+                        if let Some(d) = checks
+                            .values()
+                            .filter(|c| c.fresh(now))
+                            .find(|c| c.verdict.binding.as_ref().is_some_and(|b| b.descriptor_sha256 == entry.idl.sha256 && b.module == entry.name) && c.descriptor.is_some())
+                            .and_then(|c| c.descriptor.clone())
+                        {
+                            return Some(d);
                         }
-                    }
-                    fetched
-                        .idl()
-                        .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
-                },
-                |address, entry, desc| {
-                    // A descriptor for another module says nothing about this entry (N12); the
-                    // card still records it as refused.
-                    let desc = desc.filter(|d| d.module == entry.name);
-                    let is_app = lezreg_sdk::is_app_id(&entry.program, &entry.name)
-                        || desc.is_some()
-                        || entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_APP);
-                    if !is_app {
-                        return None;
-                    }
-                    let claimed_name = desc
-                        .and_then(|d| d.lns_name.clone())
-                        .or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label).ok().flatten());
-                    let repo = desc
-                        .and_then(|d| d.repo.clone())
-                        .or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone()));
-                    // This caller's check_app result for exactly this entry as it is now (address
-                    // and descriptor hash), while it is kept; never another entry's.
-                    if let Some(c) = checks.get(&entry_check_key(&me, address, &entry.idl.sha256)).filter(|c| c.fresh(now)) {
-                        return Some(c.verdict.clone());
-                    }
-                    // Without reading the name there is no verdict: an entry's own tags or
-                    // descriptor never make it "held in trust" (or anything else) here.
-                    let names = names.as_deref_mut()?;
-                    let lns_state = match claimed_name.as_deref() {
-                        Some(n) => {
-                            if lns_left == 0 || started.elapsed() >= LIST_BUDGET {
-                                return None;
+                        if !fetch_descriptors || fetches_left == 0 || started.elapsed() >= LIST_BUDGET {
+                            return None;
+                        }
+                        let key = format!("{}:false", hex::encode(entry.idl.sha256));
+                        if IDL_MISSES.lock().ok().and_then(|m| m.get(&key).map(|(_, at)| now.saturating_sub(*at) < IDL_RETRY_MS)) == Some(true) {
+                            return None;
+                        }
+                        fetches_left -= 1;
+                        let fetched = idl::fetch_idl(&entry.idl, &cfg);
+                        if matches!(fetched, IdlStatus::Unavailable(_)) {
+                            if let Ok(mut m) = IDL_MISSES.lock() {
+                                m.retain(|_, (_, at)| now.saturating_sub(*at) < IDL_RETRY_MS);
+                                m.insert(key, (js::idl_status(&fetched), now));
                             }
-                            lns_left -= 1;
-                            let p = names.profile(n, now).ok().flatten();
-                            let fp = match p.as_ref().map(|pr| apps::forward_of(&pr.name, pr)) {
-                                Some(apps::Forward::To(t)) => names.profile(&t, now).ok().flatten(),
-                                _ => None,
-                            };
-                            lezreg_sdk::LnsAppState::from_profiles(Some(n), &entry.name, p.as_ref(), fp.as_ref())
                         }
-                        None => lezreg_sdk::LnsAppState::NoName,
+                        fetched
+                            .idl()
+                            .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
+                    },
+                    |address, entry, desc| {
+                        entries_seen.insert(address.to_base58(), (*address, entry.clone()));
+                        // A descriptor for another module says nothing about this entry (N12); the
+                        // card still records it as refused.
+                        let desc = desc.filter(|d| d.module == entry.name);
+                        let is_app = lezreg_sdk::is_app_id(&entry.program, &entry.name)
+                            || desc.is_some()
+                            || entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_APP);
+                        if !is_app {
+                            return None;
+                        }
+                        let claimed_name = desc
+                            .and_then(|d| d.lns_name.clone())
+                            .or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label).ok().flatten());
+                        let repo = desc
+                            .and_then(|d| d.repo.clone())
+                            .or_else(|| (!entry.source.repo.is_empty()).then(|| entry.source.repo.clone()));
+                        // This caller's check_app result for exactly this entry as it is now (address
+                        // and descriptor hash), while it is kept; never another entry's.
+                        if let Some(c) = checks.get(&entry_check_key(&me, address, &entry.idl.sha256)).filter(|c| c.fresh(now)) {
+                            return Some(c.verdict.clone());
+                        }
+                        // Without reading the name there is no verdict: an entry's own tags or
+                        // descriptor never make it "held in trust" (or anything else) here.
+                        let names = names.as_deref_mut()?;
+                        let lns_state = match claimed_name.as_deref() {
+                            Some(n) => {
+                                if lns_left == 0 || started.elapsed() >= LIST_BUDGET {
+                                    return None;
+                                }
+                                lns_left -= 1;
+                                let p = names.profile(n, now).ok().flatten();
+                                let fp = match p.as_ref().map(|pr| apps::forward_of(&pr.name, pr)) {
+                                    Some(apps::Forward::To(t)) => names.profile(&t, now).ok().flatten(),
+                                    _ => None,
+                                };
+                                lezreg_sdk::LnsAppState::from_profiles(Some(n), &entry.name, p.as_ref(), fp.as_ref())
+                            }
+                            None => lezreg_sdk::LnsAppState::NoName,
+                        };
+                        Some(lezreg_sdk::verify_app_entry(&lezreg_sdk::VerifyAppInput {
+                            module: entry.name.clone(),
+                            repo_url: repo,
+                            lns: lns_state,
+                            // The list reads no repository: an app whose name passes is "not checked
+                            // yet" here (check_app fetches it), never a claim about the repository.
+                            metadata: lezreg_sdk::RepoMetadataInput::Unavailable("not checked yet: open the entry to check its repository and release files".into()),
+                            release: lezreg_sdk::ReleaseCheckInput::NoRelease,
+                            sibling_records: std::collections::BTreeMap::new(),
+                            binding: Some(lezreg_sdk::VerifyBinding::of_entry(*address, entry)),
+                            descriptor: desc.cloned(),
+                            author_holds_name: None,
+                        }))
+                    },
+                )?
+            };
+            if let Some(items) = answer.get_mut("items").and_then(Value::as_array_mut) {
+                for item in items.iter_mut() {
+                    let addr_str = match item.get("address").and_then(Value::as_str) {
+                        Some(a) => a.to_owned(),
+                        None => continue,
                     };
-                    Some(lezreg_sdk::verify_app_entry(&lezreg_sdk::VerifyAppInput {
-                        module: entry.name.clone(),
-                        repo_url: repo,
-                        lns: lns_state,
-                        // The list reads no repository: an app whose name passes is "not checked
-                        // yet" here (check_app fetches it), never a claim about the repository.
-                        metadata: lezreg_sdk::RepoMetadataInput::Unavailable("not checked yet: open the entry to check its repository and release files".into()),
-                        release: lezreg_sdk::ReleaseCheckInput::NoRelease,
-                        sibling_records: std::collections::BTreeMap::new(),
-                        binding: Some(lezreg_sdk::VerifyBinding::of_entry(*address, entry)),
-                        descriptor: desc.cloned(),
-                        author_holds_name: None,
-                    }))
-                },
-            )?;
+                    let (addr, entry) = match entries_seen.get(&addr_str) {
+                        Some(pair) => pair,
+                        None => continue,
+                    };
+                    if !git_on {
+                        item["repo_link"] = js::repo_link(&lezreg_sdk::RepoLink::Off);
+                    } else if entry.program == lezreg_sdk::app_id_unchecked(&entry.name) {
+                        item["repo_link"] = js::repo_link(&lezreg_sdk::RepoLink::App);
+                    } else {
+                        let key = (*addr, entry.revision, entry.updated_at, git_on);
+                        if let Some((rl, at)) = self.repo_links.get(&key) {
+                            if now.saturating_sub(*at) < APP_CHECK_TTL_MS {
+                                item["repo_link"] = js::repo_link(rl);
+                                continue;
+                            }
+                        }
+                        if check_repo_link && repo_links_left > 0 && started.elapsed() < LIST_BUDGET {
+                            repo_links_left -= 1;
+                            let rl = self.entry_repo_link(addr, entry);
+                            item["repo_link"] = js::repo_link(&rl);
+                        }
+                    }
+                }
+            }
             if throttled {
                 answer["throttled"] = json!("this app listed too often in the last minute: descriptors and names were not read");
             }
@@ -1977,7 +2260,7 @@ impl ProgramRegistryModule for ProgramRegistry {
             // found missing a minute ago is not fetched again (IDL_MISSES).
             let mut fetched = None;
             if let Some((_, e)) = &entry {
-                let miss_key = hex::encode(e.idl.sha256);
+                let miss_key = format!("{}:false", hex::encode(e.idl.sha256));
                 let recent_miss = IDL_MISSES.lock().ok().and_then(|m| m.get(&miss_key).map(|(_, at)| now.saturating_sub(*at) < IDL_RETRY_MS)) == Some(true);
                 let fetched_idl = if recent_miss {
                     IdlStatus::Unavailable(lezreg_sdk::Unavailable::NotFound("not found a minute ago; try again shortly".into()))
@@ -1987,6 +2270,7 @@ impl ProgramRegistryModule for ProgramRegistry {
                         storage_api: Some(self.storage_api.clone()),
                         backoff: Vec::new(),
                         timeouts: lezreg_sdk::storage::Timeouts { manifest: s(2), stream: s(3), dial: s(1) },
+                        git_fallback: false,
                         ..FetchConfig::default()
                     };
                     let f = idl::fetch_idl(&e.idl, &cfg);
@@ -2000,33 +2284,41 @@ impl ProgramRegistryModule for ProgramRegistry {
                 };
                 fetched = Some(fetched_idl);
             }
-            let http = github::Https::with_user_agent("lezreg-program-registry-module");
-            let reader = self.reader().ok();
-            let names = std::cell::RefCell::new(self.names().ok());
-            let resolver = |name: &str| match names.borrow_mut().as_mut() {
-                Some(n) => n.profile(name, now).map_err(|e| e.to_string()),
-                None => Err("no LNS program configured".to_owned()),
-            };
-            let entry_reader = |a: &AccountId| match &reader {
-                Some(r) => r.entry(a).map_err(|e| e.to_string()),
-                None => Ok(None),
-            };
-            let (mut out, verdict, complete, checked_descriptor, refused) = match (&entry, fetched) {
-                (Some((addr, e)), Some(f)) => check_entry_core(
-                    *addr,
-                    e,
-                    &f,
-                    &mut input,
-                    |n, a| names.borrow_mut().as_mut().and_then(|names| names.held_by(n, a, now).ok()),
-                    resolver,
-                    entry_reader,
-                    &http,
-                )?,
-                _ => {
-                    let (o, v, c) = check_app_core(&input, resolver, entry_reader, None, &http)?;
-                    (o, v, c, None, false)
+            let git_on = self.git_on();
+            let (mut out, verdict, complete, checked_descriptor, refused) = {
+                let http = github::Https::with_user_agent("lezreg-program-registry-module");
+                let reader = self.reader().ok();
+                let names = std::cell::RefCell::new(self.names().ok());
+                let resolver = |name: &str| match names.borrow_mut().as_mut() {
+                    Some(n) => n.profile(name, now).map_err(|e| e.to_string()),
+                    None => Err("no LNS program configured".to_owned()),
+                };
+                let entry_reader = |a: &AccountId| match &reader {
+                    Some(r) => r.entry(a).map_err(|e| e.to_string()),
+                    None => Ok(None),
+                };
+                match (&entry, fetched) {
+                    (Some((addr, e)), Some(f)) => check_entry_core_with_git(
+                        *addr,
+                        e,
+                        &f,
+                        &mut input,
+                        |n, a| names.borrow_mut().as_mut().and_then(|names| names.held_by(n, a, now).ok()),
+                        resolver,
+                        entry_reader,
+                        &http,
+                        git_on,
+                    )?,
+                    _ => {
+                        let (o, v, c) = check_app_core_with_git(&input, resolver, entry_reader, None, &http, git_on)?;
+                        (o, v, c, None, false)
+                    }
                 }
             };
+            if let Some((addr, e)) = &entry {
+                let rl = self.entry_repo_link(addr, e);
+                out["repo_link"] = js::repo_link(&rl);
+            }
             out["cached"] = json!(false);
             out["checked_at"] = json!(now);
             if !local {
@@ -2079,6 +2371,33 @@ impl ProgramRegistryModule for ProgramRegistry {
                 input["lns_name"] = json!(check.verdict.publisher);
             }
             app_ops::run_stub_generation(&input, self.registry, allow_write)
+        })())
+    }
+
+    fn inspect_repo(&mut self, input_json: String) -> String {
+        reply_coded((|| {
+            let input: Value = serde_json::from_str(&input_json)
+                .map_err(|e| writes::Failure::input(format!("not JSON: {e}")))?;
+            let git_on = self.git_on();
+            if git_on {
+                let caller = calling();
+                let me = caller.identity();
+                let is_trusted = trusted(&caller);
+                let now = now_ms();
+                if !take_allowance(
+                    &APP_CHECKS,
+                    &me,
+                    if is_trusted { APP_CHECKS_PER_MINUTE_TRUSTED } else { APP_CHECKS_PER_MINUTE },
+                    now,
+                )? {
+                    return Err(writes::Failure::new(
+                        "rate_limited",
+                        "this app read too many repositories in the last minute: try again shortly",
+                    ));
+                }
+            }
+            let http = lezreg_sdk::git_idl::GitHttp::default();
+            inspect_repo_core(&input, &http, git_on)
         })())
     }
 }
@@ -3488,6 +3807,120 @@ mod tests {
         .unwrap();
         assert!(plan["uploads"]["descriptor"].is_null() && plan["uploads"]["stub"].is_null());
         assert!(take_upload(&plan["change"]).is_none());
+    }
+
+    #[test]
+    fn git_setting_defaults_true_is_ui_settable_and_disables_all_forge_reads() {
+        let mut m = fresh();
+        assert_eq!(parsed(&m.config_get())["value"]["git"], true);
+        // Untrusted app cannot change git; the registry browser UI can (not host-only).
+        as_caller(app("evil_ui"));
+        assert_eq!(parsed(&m.config_set(json!({"git": false}).to_string()))["code"], "not_allowed");
+        assert!(m.git);
+        as_caller(app("registry_browser"));
+        assert_eq!(parsed(&m.config_set(json!({"git": "nope"}).to_string()))["code"], "bad_input");
+        let off = parsed(&m.config_set(json!({"git": false}).to_string()));
+        assert_eq!(off["success"], true, "{off}");
+        assert_eq!(off["value"]["git"], false);
+        assert_eq!(m.settings()["git"], false);
+
+        // Round-tripping the saved settings JSON keeps git = false.
+        let mut reloaded = fresh();
+        let saved: Value = serde_json::from_str(&m.settings().to_string()).unwrap();
+        reloaded.apply(&saved).unwrap();
+        assert!(!reloaded.git);
+
+        // 1) repo_link reports Off and fetches nothing.
+        let author = AccountId::from_base58("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi").unwrap();
+        let program = AccountId::from_base58("CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8").unwrap();
+        let entry = lezreg_sdk::types::Entry {
+            schema: 1,
+            kind: 0,
+            flags: 0,
+            program,
+            author,
+            registrant: author,
+            name: "toy".into(),
+            version: "1.0.0".into(),
+            author_label: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
+            idl: lezreg_sdk::types::ContentRef::default(),
+            source: lezreg_sdk::types::SourceRef {
+                repo: "https://github.com/o/r".into(),
+                commit: vec![0xcd; 20],
+                docker_root: ".".into(),
+                archive: None,
+            },
+            build: lezreg_sdk::types::BuildConfig::default(),
+            image_id: [0u8; 32],
+            registered_at: 0,
+            updated_at: 0,
+            revision: 1,
+        };
+        let toml = "[program]\nname = \"toy\"\nversion = \"1.0.0\"\ndescription = \"Toy program\"\n[deploy]\nprogram = \"CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8\"\nauthor = \"Public/4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"\n";
+        let commit = "cd".repeat(20);
+        let f_off = github::tests::Fixtures::default()
+            .with(&format!("https://raw.githubusercontent.com/o/r/{commit}/lezreg.toml"), 200, toml)
+            .with("https://raw.githubusercontent.com/o/r/HEAD/lezreg.toml", 200, toml)
+            .with("https://raw.githubusercontent.com/o/r/HEAD/metadata.json", 200, BOS_META);
+        let rl_off = m.entry_repo_link_with(&program, &entry, &f_off);
+        assert_eq!(rl_off.status(), "off");
+        assert!(f_off.asked.borrow().is_empty(), "no forge reads when git is false");
+
+        // 2) inspect_repo reports "off" and fetches nothing.
+        let insp_off = inspect_repo_core(&json!({"repo": "https://github.com/o/r"}), &f_off, false).unwrap();
+        assert_eq!(insp_off["status"], "off");
+        assert!(f_off.asked.borrow().is_empty(), "inspect_repo must fetch nothing when git is false");
+
+        // 3) check_app reports "off" for metadata/release and fetches nothing.
+        let sha = [0x46; 32];
+        let resolver = |_: &str| -> Result<Option<lezreg_sdk::lns::Profile>, String> { Ok(Some(bosphorus_profile(sha))) };
+        let (check_off, v_off, complete_off) = check_app_core_with_git(&bos_input(), resolver, |_| Ok(None), None, &f_off, false).unwrap();
+        assert!(!complete_off);
+        assert!(!v_off.verdict.is_verified());
+        assert_eq!(check_off["fetched"]["metadata"], "off");
+        assert_eq!(check_off["fetched"]["release"], "off");
+        assert_eq!(check_off["fetched"]["note"], GIT_OFF_NOTE);
+        assert!(f_off.asked.borrow().is_empty(), "check_app must fetch nothing when git is false");
+
+        // 4) IDL git fallback fetches nothing when git_fallback is false.
+        let cfg_off = FetchConfig {
+            storage_api: None,
+            cache_dir: None,
+            byo_dirs: Vec::new(),
+            pin_peers: Vec::new(),
+            backoff: Vec::new(),
+            git_fallback: false,
+            ..FetchConfig::default()
+        };
+        let idl_off = idl::fetch_entry_idl_with(&entry, &cfg_off, &f_off);
+        assert_eq!(idl_off.status.label(), "unavailable");
+        assert!(idl_off.source.is_none());
+        assert!(f_off.asked.borrow().is_empty(), "IDL git fallback must fetch nothing when git is false");
+
+        // Turn git back on: repo_link links (and caches) and inspect_repo reads both files.
+        let on = parsed(&m.config_set(json!({"git": true}).to_string()));
+        assert_eq!(on["success"], true);
+        assert_eq!(on["value"]["git"], true);
+        let rl_on = m.entry_repo_link_with(&program, &entry, &f_off);
+        assert_eq!(rl_on.status(), "linked");
+        let after_first = f_off.asked.borrow().len();
+        assert!(after_first > 0);
+        let rl_cached = m.entry_repo_link_with(&program, &entry, &f_off);
+        assert_eq!(rl_cached.status(), "linked");
+        assert_eq!(f_off.asked.borrow().len(), after_first, "cached repo_link makes no new reads");
+
+        let insp_on = inspect_repo_core(&json!({"repo": "https://github.com/o/r"}), &f_off, true).unwrap();
+        assert_eq!(insp_on["status"], "ok");
+        assert_eq!(insp_on["metadata"]["name"], "bosphorus_ui");
+        assert_eq!(insp_on["project"]["name"], "toy");
+        assert_eq!(insp_on["project"]["version"], "1.0.0");
+        assert_eq!(insp_on["project"]["description"], "Toy program");
+        assert_eq!(insp_on["project"]["program"], "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8");
+        assert_eq!(insp_on["project"]["author"], "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi");
+
+        as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
     }
 }
 
