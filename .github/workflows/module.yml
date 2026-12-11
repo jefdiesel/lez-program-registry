@@ -77,6 +77,15 @@ jobs:
           tar xzOf "$RUNNER_TEMP"/lgx-core/*.lgx manifest.json | jq -e '.name == "program_registry"'
           tar xzOf "$RUNNER_TEMP"/lgx-ui/*.lgx manifest.json | jq -e '.name == "registry_browser"'
           tar tzf "$RUNNER_TEMP"/lgx-ui/*.lgx | grep -q 'RegistryLabel.qml'
+      # Kept as the run's Linux x86_64 packages (a release attaches them; Mac ones are built on the Mini).
+      - name: Keep the Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: lgx-linux-x86_64
+          path: |
+            ${{ runner.temp }}/lgx-core/*.lgx
+            ${{ runner.temp }}/lgx-ui/*.lgx
+          retention-days: 30
 
       - name: Module unit tests (write vectors, signing bridge) and the browser's logic
         run: |
