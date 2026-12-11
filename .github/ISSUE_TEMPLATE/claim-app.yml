@@ -1,11 +1,15 @@
-name: Add, claim or remove a Basecamp app
-description: Suggest any Basecamp app from its GitHub repository, list yours, claim a listing made for you, or ask for one to be removed
+name: Claim, suggest or remove a Basecamp app
+description: Claim a listing made for you, suggest an app someone else made, or ask for one to be removed
 title: "App: "
 labels: [app-listing]
 body:
   - type: markdown
     attributes:
       value: |
+        Developers register their own app or program at https://nameswallet.app/registry/submit/
+        (or with `lezreg publish`, or **+ Add** in the Basecamp registry app), so their own account
+        is the author.
+
         The apps directory at https://nameswallet.app/apps/ lists Basecamp apps by their developers'
         repositories. **Claiming** means publishing the app from your own LNS name (docs/APPS.md):
         then your entry shows "vouched for by <your name>" and the listing goes away. Your name can
@@ -16,7 +20,6 @@ body:
       label: What do you want?
       options:
         - Claim my listed app (I published it from my LNS name)
-        - List my app (not published under a name yet)
         - Suggest an app someone else made (it is listed for its developer, who can claim it)
         - Remove my app's listing
     validations: { required: true }
