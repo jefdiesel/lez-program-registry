@@ -50,6 +50,16 @@ check("the claim box is there", html.includes('id="claim"') && html.includes("gi
 check("no inline script or handler anywhere", !/<script>[^<]/.test(html) && !/\son[a-z]+="/i.test(html));
 check("safeUrl refuses odd URLs", [safeUrl("http://a.com"), safeUrl("https://127.0.0.1/x"), safeUrl("https://a.com/x?y"), safeUrl("https://a.com/\"x")].every((x) => x === null) && safeUrl("https://github.com/o/r") === "https://github.com/o/r");
 check("esc escapes the five", esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;");
-check("CSP header has no unsafe-inline", /script-src 'self'/.test(readFileSync(join(out, "_headers"), "utf8")) && !/unsafe/.test(readFileSync(join(out, "_headers"), "utf8")));
+const headers = readFileSync(join(out, "_headers"), "utf8");
+check("CSP header has no unsafe-inline", /script-src 'self'/.test(headers) && !/unsafe/.test(headers));
+check("CSP connect-src allows self, raw GitHub, GitLab, Codeberg",
+  /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/gitlab\.com https:\/\/codeberg\.org/.test(headers));
+const regHtml = readFileSync(join(out, "register", "index.html"), "utf8");
+check("register page builds with register.js and no inline script",
+  regHtml.includes('id="reg-form"') && regHtml.includes('src="../assets/register.js"') && !/<script>/.test(regHtml));
+check("header links Register yours to register/",
+  readFileSync(join(out, "index.html"), "utf8").includes('href="./register/">Register yours</a>'));
+check("sdk/js files copied to assets/",
+  files.some((f) => f.endsWith("/assets/lezreg.js")) && files.some((f) => f.endsWith("/assets/app_registry.js")) && files.some((f) => f.endsWith("/assets/register.js")));
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
 process.exit(failed ? 1 : 0);

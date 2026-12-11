@@ -18,7 +18,6 @@ const opt = (k, d = null) => {
 const IN = opt("--in", "snapshot.json");
 const OUT = opt("--out", "site");
 const LIVE = opt("--live", "https://nameswallet.app/apps/");
-const SUBMIT = opt("--submit", "https://nameswallet.app/registry/submit/");
 const CLAIM_FORM = "https://github.com/jefdiesel/lez-program-registry/issues/new?template=claim-app.yml";
 
 /**
@@ -76,7 +75,7 @@ function filters(e) {
 
 const title = (e) => shown(e.app?.title || e.name);
 
-function page({ title: t, body, depth, canonical = "", description = "" }) {
+function page({ title: t, body, depth, canonical = "", description = "", script = "browse.js" }) {
   const up = depth ? "../".repeat(depth) : "./";
   return `<!doctype html>
 <html lang="en">
@@ -87,10 +86,10 @@ function page({ title: t, body, depth, canonical = "", description = "" }) {
 ${description ? `<meta name="description" content="${description}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}
 <link rel="stylesheet" href="${up}assets/browse.css">
-<script type="module" src="${up}assets/browse.js"></script>
+<script type="module" src="${up}assets/${esc(script)}"></script>
 </head>
 <body>
-<header class="top"><a class="home" href="${up}">LEZ Program Registry</a><nav><a href="${esc(SUBMIT)}">Register yours</a> <a href="${up}about/">About</a></nav></header>
+<header class="top"><a class="home" href="${up}">LEZ Program Registry</a><nav><a href="${up}register/">Register yours</a> <a href="${up}about/">About</a></nav></header>
 <main>
 ${body}
 </main>
@@ -259,6 +258,38 @@ node tools/browse/build.mjs --in snapshot.json --out site/</pre>
   return page({ title: "About · LEZ Program Registry", depth: 1, body });
 }
 
+function registerPage(s) {
+  const body = `<p class="crumb"><a href="../">All entries</a></p>
+<h1>Register your program or app</h1>
+<p class="lede">Paste your repository address to check its project file, author link, IDL and registry status, and get the exact steps to register it.</p>
+<p class="small">Nothing is sent anywhere except your repository host (GitHub, GitLab or Codeberg) and this site's own snapshot. No account, no login, no server.</p>
+<form id="reg-form" class="reg-form">
+<div class="field">
+<label for="reg-repo">Repository URL</label>
+<input id="reg-repo" type="url" class="mono" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo" required>
+<p class="small">GitHub, GitLab or Codeberg https:// address.</p>
+</div>
+<div class="field">
+<label for="reg-name">Program name (optional)</label>
+<input id="reg-name" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="my-program">
+<p class="small">Only needed when one repository holds several programs (reads <code>lezreg/&lt;name&gt;.toml</code>).</p>
+</div>
+<div class="reg-actions">
+<button type="submit" id="reg-check" class="btn-primary">Check repository</button>
+<span id="reg-status" role="status"></span>
+</div>
+</form>
+<div id="reg-out"></div>
+<p class="snap">${snapLine(s)}</p>`;
+  return page({
+    title: "Register yours · LEZ Program Registry",
+    depth: 1,
+    body,
+    description: "Check a GitHub, GitLab or Codeberg repository and get the exact Basecamp or lezreg steps to register it.",
+    script: "register.js",
+  });
+}
+
 function write(rel, text) {
   const p = join(OUT, rel);
   mkdirSync(dirname(p), { recursive: true });
@@ -270,6 +301,7 @@ export function build(s) {
   const entries = s.entries.filter((e) => isB58(e.address) && isName(e.name));
   write("index.html", index({ ...s, entries }));
   write("about/index.html", about(s));
+  write("register/index.html", registerPage(s));
   const byName = new Map();
   for (const e of entries) {
     write(`e/${e.address}/index.html`, entryPage(e, s));
@@ -279,11 +311,22 @@ export function build(s) {
     write(`p/${name}/index.html`, list.length === 1 ? entryPage(list[0], s).replace(`<link rel="stylesheet"`, `<link rel="canonical" href="../../e/${esc(list[0].address)}/">\n<link rel="stylesheet"`) : namePage(name, list, s));
   }
   write("snapshot.json", JSON.stringify(s));
-  write("404.html", page({ title: "Not found · LEZ Program Registry", depth: 0, body: `<h1>Not found</h1><p>No such page. <a href="/">All entries</a>.</p>` }).replaceAll('href="./assets/', 'href="/assets/').replaceAll('src="./assets/', 'src="/assets/'));
+  write(
+    "404.html",
+    page({ title: "Not found · LEZ Program Registry", depth: 0, body: `<h1>Not found</h1><p>No such page. <a href="/">All entries</a>.</p>` })
+      .replaceAll('href="./assets/', 'href="/assets/')
+      .replaceAll('src="./assets/', 'src="/assets/')
+      .replaceAll('href="./register/', 'href="/register/')
+      .replaceAll('href="./about/', 'href="/about/')
+      .replaceAll('href="./"', 'href="/"'),
+  );
   write("robots.txt", "User-agent: *\nAllow: /\n");
-  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n`);
+  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n`);
   mkdirSync(join(OUT, "assets"), { recursive: true });
   for (const f of readdirSync(join(HERE, "assets"))) copyFileSync(join(HERE, "assets", f), join(OUT, "assets", f));
+  const sdkJs = join(HERE, "..", "..", "sdk", "js");
+  copyFileSync(join(sdkJs, "lezreg.js"), join(OUT, "assets", "lezreg.js"));
+  copyFileSync(join(sdkJs, "app_registry.js"), join(OUT, "assets", "app_registry.js"));
   return entries.length;
 }
 
