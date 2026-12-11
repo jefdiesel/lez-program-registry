@@ -7,8 +7,8 @@
 use lezreg_types::AccountId;
 use serde_json::Value;
 
-/// The built-in `testnet` profile: Logos's official LEZ testnet (LEZ v0.4.1). Its
-/// `program_registry` is filled in once the registry is deployed there (deploy/RUNBOOK.md).
+/// The built-in `testnet` profile: Logos's official LEZ testnet (LEZ v0.4.1), where the registry
+/// is deployed as `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` (deploy/RUNBOOK.md).
 pub const BUILTIN_RAW: &str = include_str!("../network-lez-testnet.json");
 /// Our own rc3 test network (LEZ v0.4.0-rc3), the registry's first home. A v0.4.1 build cannot
 /// sign for it (v0.4.1 binds signatures to a zone); use it with `LEZREG_NETWORK_FILE` for reads.

@@ -13,9 +13,9 @@
 # the Docker rebuild with no Docker); it is never counted as a pass.
 #
 # --testnet runs the read-only walk (lookup, enumeration, search, IDL, SDK example, degradation,
-# verify) against a public sequencer and a deployed registry. LEZ 0.4.0 is released, but the
-# public testnet 0.4 upgrade is pending, so it needs --rpc and --registry (or
-# LEZREG_TESTNET_RPC / LEZREG_TESTNET_REGISTRY) and stops at once without them.
+# verify) against a public sequencer and a deployed registry: by default Logos's official LEZ
+# testnet (LEZ v0.4.1, https://testnet.lez.logos.co, registry 6yM4pB…iCP); --rpc and --registry
+# (or LEZREG_TESTNET_RPC / LEZREG_TESTNET_REGISTRY) choose another.
 #
 # Nothing here needs a secret or a machine of ours. The payer is LEZ's own published local-test
 # genesis account (the same one .github/workflows/e2e.yml uses); every account the demo makes is
@@ -44,8 +44,8 @@ VERIFY=auto
 VERIFY_WHY=""
 PREPARE_ONLY=0
 KEEP=0
-T_RPC=${LEZREG_TESTNET_RPC:-}
-T_REG=${LEZREG_TESTNET_REGISTRY:-}
+T_RPC=${LEZREG_TESTNET_RPC:-https://testnet.lez.logos.co}
+T_REG=${LEZREG_TESTNET_REGISTRY:-6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP}
 T_STORAGE=${LEZREG_TESTNET_STORAGE_API:-}
 T_PROGRAM=""
 
@@ -80,8 +80,7 @@ if [ "$MODE" = testnet ] && { [ -z "$T_RPC" ] || [ -z "$T_REG" ]; }; then
 demo.sh --testnet needs the public sequencer and the deployed registry id:
   scripts/demo.sh --testnet --rpc <sequencer RPC URL> --registry <registry program id> [--storage-api <Storage REST API>]
   (or LEZREG_TESTNET_RPC / LEZREG_TESTNET_REGISTRY / LEZREG_TESTNET_STORAGE_API)
-LEZ 0.4.0 is released, but the public testnet 0.4 upgrade is pending, so there is no public
-registry id to default to yet. Run the local demo instead: scripts/demo.sh
+An empty --rpc or --registry was given. Without them --testnet uses Logos's official LEZ testnet.
 EOF
   exit 2
 fi
@@ -555,7 +554,7 @@ sys.exit(not(s["repo"] and len(s["commit"])==40 and b["image_digest"].strip("0")
   fi
 
   criterion "F8  Testnet 0.4" "the registry operates end-to-end against the Logos LEZ zone on testnet 0.4"
-  record F8 SKIP "LEZ 0.4.0 is released, but the public testnet 0.4 upgrade is pending; this run is a local $LEZ_TAG chain. Once upgraded: scripts/demo.sh --testnet --rpc ... --registry ..."
+  record F8 SKIP "this run is a local $LEZ_TAG chain; the registry is live on Logos's official LEZ testnet (v0.4.1): scripts/demo.sh --testnet walks it"
 
   # ------------------------------------------------------------------------------------------
   criterion "U1  Module/SDK" "a module/SDK usable by other Logos modules and third-party apps to register entries, resolve a program ID to its metadata and IDL, and run searches"
