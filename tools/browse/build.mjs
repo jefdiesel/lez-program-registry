@@ -330,7 +330,7 @@ function about(s) {
 <h2>Run your own copy</h2>
 <pre class="mono">node tools/browse/snapshot.mjs --rpc ${esc(s.rpc)} --registry ${esc(s.registry)} --out snapshot.json
 node tools/browse/build.mjs --in snapshot.json --out site/</pre>
-<p>From ${A("https://github.com/jefdiesel/lez-program-registry", "github.com/jefdiesel/lez-program-registry")} (<code>tools/browse/</code>). The raw data is <a href="../snapshot.json">snapshot.json</a>. Repository reads (GitHub, GitLab, Codeberg) are third-party: <code>--no-git</code> turns them off.</p>
+<p>From ${A("https://github.com/jefdiesel/lez-program-registry/tree/registry-web/tools/browse", "github.com/jefdiesel/lez-program-registry")}, branch <code>registry-web</code> (<code>tools/browse/</code>). The raw data is <a href="../snapshot.json">snapshot.json</a>. Repository reads (GitHub, GitLab, Codeberg) are third-party: <code>--no-git</code> turns them off.</p>
 <p class="snap">${snapLine(s)}</p>`;
   return page({ title: "About · LEZ Program Registry", depth: 1, body });
 }
