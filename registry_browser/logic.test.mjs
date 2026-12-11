@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 // Checks the browser's own logic (qml/logic.mjs, which qml/Main.qml imports) without a QML
 // engine. Run with: node registry_browser/logic.test.mjs
-import { requestLines, clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
+import { programSectionNote, requestLines, clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
   checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle,
@@ -147,8 +147,8 @@ const form = { repo: "https://github.com/merkle-groot/bosphorus", module: "bosph
 check("addInput: program-less app, never in trust", addInput(form), { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "bosphorus", publish_stub: true, allow_remote: true });
 check("addInput: no name, an lgx, community entry for a program", addInput(Object.assign({}, form, { useName: false, program: P, lgxPath: " /tmp/x.lgx ", allowRemote: false })),
   { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "", publish_stub: false, program: P, third_party: true, lgx_paths: ["/tmp/x.lgx"] });
-check("addInput: deployer entry signs as author", addInput(Object.assign({}, form, { useName: false, program: P, deployer: true, allowRemote: false })),
-  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", lns_name: "", publish_stub: false, program: P, third_party: false, author: Q });
+check("addInput: deployer entry signs as author, and the author pays", addInput(Object.assign({}, form, { useName: false, program: P, deployer: true, allowRemote: false })),
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", lns_name: "", publish_stub: false, program: P, third_party: false, author: Q, payer: Q });
 check("addInput has no in_trust even if asked", "in_trust" in addInput(Object.assign({}, form, { in_trust: true, inTrust: true })), false);
 check("addProblem", [addProblem(form), addProblem(Object.assign({}, form, { module: "" })) !== "", addProblem(Object.assign({}, form, { publisher: "" })) !== "", addProblem(Object.assign({}, form, { program: "zz" })) !== "", addProblem(Object.assign({}, form, { lnsName: "" })) !== ""], ["", true, true, true, true]);
 const plan = { is_pure_app: true, entry: "E1", program: APP_ID, descriptor: { module: "bosphorus_ui" }, descriptor_ref: { cid: "zb2rh", sha256: "ab".repeat(32), size: 812 }, metadata_author_snippet: "\"author\": \"lns:bosphorus\"", warnings: ["no release fake line"] };
@@ -288,6 +288,8 @@ check("empty text: nothing verified, said at once after the read", [emptyText(st
     "The entry then records the descriptor's Storage address and your Storage node's peer id, both public on chain"]);
   check("upload text from an app can't add card lines", requestLines({ change, uploads: [{ what: "x\u2028Sent to http://evil", file: "f", size: "1e9" }] }).some((l) => l.includes("x⏎Sent to http://evil")), true);
 }
+
+check("a community page says its IDL and status are the deployer entry's", [programSectionNote("community") !== "", programSectionNote("deployer")], [true, ""]);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

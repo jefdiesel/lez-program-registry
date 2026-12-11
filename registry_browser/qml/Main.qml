@@ -1067,6 +1067,15 @@ Item {
                             color: root.dim; font.family: root.sans; font.pixelSize: root.px(12)
                         }
 
+                        // A community entry's page: what follows is the deployer entry's.
+                        Text { textFormat: Text.PlainText;
+                            readonly property string note: Logic.programSectionNote(detail.kind)
+                            visible: detail.hasProgram && note !== ""
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: note
+                            color: root.brass
+                        }
+
                         // Is the entry still about the code that runs?
                         Text { textFormat: Text.PlainText;
                             readonly property var f: Logic.freshnessText(root.resolved ? root.resolved.freshness : null)

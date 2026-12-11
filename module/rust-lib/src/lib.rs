@@ -1680,6 +1680,16 @@ impl ProgramRegistryModule for ProgramRegistry {
                     }
                 },
             };
+            // The uploads are used up: keep the request's change as it now is (the real Storage
+            // CID), so if signing can't start (no lezreg yet), Approve again signs this one and
+            // never the planned placeholder, and the card shows it.
+            if !uploaded.is_null() {
+                if let Ok(mut r) = REQUESTS.lock() {
+                    if let Some(q) = r.get_mut(request.trim()) {
+                        q.change = change.clone();
+                    }
+                }
+            }
             let mut job = self.start_job(&change, &by)?;
             if !uploaded.is_null() {
                 job["uploaded"] = uploaded;

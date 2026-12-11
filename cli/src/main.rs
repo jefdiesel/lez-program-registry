@@ -1290,6 +1290,15 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
                             .map(parse_account)
                             .transpose()?;
                     }
+                    // As the dry run says: the release's author, else lezreg.toml's [deploy]
+                    // author, else (in publish) the header key.
+                    if plan.author.is_none() {
+                        plan.author = proj
+                            .as_ref()
+                            .and_then(|p| p.m.deploy.author.as_deref().filter(|a| !a.is_empty()))
+                            .map(parse_account)
+                            .transpose()?;
+                    }
                     plan
                 }
                 None => {

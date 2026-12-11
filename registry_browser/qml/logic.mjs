@@ -49,6 +49,12 @@ export function kindBadge(kind) {
   return { text: "Unverified", proven: false, note: "This record is not where the registry would put it." };
 }
 
+/** On a page that isn't the deployer entry, the status and IDL shown come from the program's
+ * deployer entry (`resolve_program`, `get_idl` answer for the program): say so. */
+export function programSectionNote(kind) {
+  return kind === "deployer" ? "" : "The status and IDL below are the program's deployer entry's, not this entry's own.";
+}
+
 /** Freshness words for a `resolve_program` answer's `freshness`. */
 export function freshnessText(f) {
   const s = f && f.status;
@@ -632,7 +638,12 @@ export function addInput(f) {
   // the author label (app_autofill: an empty lns_name is "none").
   else { input.lns_name = ""; input.publish_stub = false; }
   const program = accountText(f.program);
-  if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) { delete input.publisher; input.author = accountText(f.publisher); } }
+  if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) {
+    delete input.publisher; input.author = accountText(f.publisher);
+    // The program's header account signs too, and as the first signer it would pay; it usually
+    // holds nothing. The person's own account (the author) pays, as `lezreg publish` does.
+    input.payer = input.author;
+  } }
   if (String(f.lgxPath || "").trim()) input.lgx_paths = [String(f.lgxPath).trim()];
   if (f.allowRemote) input.allow_remote = true;
   return input;

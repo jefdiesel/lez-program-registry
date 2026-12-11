@@ -150,20 +150,26 @@ pub fn dockerfile(
         "ENV CC_riscv32im_risc0_zkvm_elf=\"/root/.risc0/cpp/bin/riscv32-unknown-elf-gcc\"\n",
     );
     f.push_str("ENV CFLAGS_riscv32im_risc0_zkvm_elf=\"-march=rv32im -nostdlib\"\n");
-    for EnvVar { key, value } in &b.docker_env {
-        f.push_str(&format!("ENV {key}={}\n", quoted(value)));
-    }
+    // The entry's own environment (on-chain data) comes after every networked step: a PATH or
+    // CARGO_* value from a repository must never run that repository's code with the network on.
+    let entry_env: String = b
+        .docker_env
+        .iter()
+        .map(|EnvVar { key, value }| format!("ENV {key}={}\n", quoted(value)))
+        .collect();
     if offline_compile {
         // Fetch for every platform: `--target` skips crates only host-side build scripts need,
         // which the network-off compile then cannot download (repro.yml, 2026-11-03).
         // Retries: the all-platform fetch clones large git dependencies, and (no git binary in the image, so not the git CLI)
         // one flaky clone failed a CI run (2026-11-03). Fetching doesn't change the build.
         f.push_str("RUN CARGO_NET_RETRY=10 cargo +risc0 fetch --locked --manifest-path $CARGO_MANIFEST_PATH\n");
+        f.push_str(&entry_env);
         f.push_str(&format!(
             "RUN --network=none cargo +risc0 build --release {common}{features}\n"
         ));
     } else {
         f.push_str(&format!("RUN cargo +risc0 fetch {common}\n"));
+        f.push_str(&entry_env);
         f.push_str(&format!(
             "RUN cargo +risc0 build --release {common}{features}\n"
         ));
@@ -474,6 +480,26 @@ mod tests {
         assert!(d.ends_with("COPY --from=build /src/target/riscv32im-risc0-zkvm-elf/release /\n"));
     }
 
+    /// An entry's docker_env is on-chain data: it must not reach the networked fetch, where a
+    /// PATH pointing into the repository would run its code with the network on.
+    #[test]
+    fn an_entrys_env_comes_after_every_networked_step() {
+        let mut b = config();
+        b.docker_env = vec![EnvVar {
+            key: "PATH".into(),
+            value: "/src/bin:/usr/bin:/bin".into(),
+        }];
+        for offline in [true, false] {
+            let d = dockerfile(&b, &[], offline).unwrap();
+            let (fetch, env, build) = (
+                d.find("cargo +risc0 fetch").unwrap(),
+                d.find("ENV PATH=").unwrap(),
+                d.find("cargo +risc0 build").unwrap(),
+            );
+            assert!(fetch < env && env < build, "{d}");
+        }
+    }
+
     #[test]
     fn the_rustflags_env_line_is_the_one_repro_yml_uses() {
         // repro.yml writes this line with a bash heredoc, and it builds the canonical image.
@@ -610,12 +636,14 @@ pub fn dockerfile_offline(
         "ENV CC_riscv32im_risc0_zkvm_elf=\"/root/.risc0/cpp/bin/riscv32-unknown-elf-gcc\"\n",
     );
     f.push_str("ENV CFLAGS_riscv32im_risc0_zkvm_elf=\"-march=rv32im -nostdlib\"\n");
+    // `vendor/` is placed in the build context by the caller; the source
+    // replacement keeps cargo from reaching crates.io. `.cargo/` may not exist in the tree.
+    f.push_str("RUN --network=none mkdir -p .cargo && printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n[source.vendored-sources]\\ndirectory = \"/src/vendor\"\\n' > .cargo/config.toml\n");
+    // The entry's own environment (on-chain data) last, right before the network-off build.
     for EnvVar { key, value } in &b.docker_env {
         f.push_str(&format!("ENV {key}={}\n", quoted(value)));
     }
-    // `vendor/` is placed in the build context by the caller; the source
-    // replacement keeps cargo from reaching crates.io.
-    f.push_str("RUN printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n[source.vendored-sources]\\ndirectory = \"/src/vendor\"\\n' > .cargo/config.toml\n");
+
     f.push_str(&format!(
         "RUN --network=none cargo +risc0 build --release {common}{features}\n"
     ));
@@ -626,7 +654,13 @@ pub fn dockerfile_offline(
 }
 
 /// Run docker with an explicitly supplied Dockerfile (offline mode).
-pub fn docker_build_df(dir: &Path, dockerfile: &str, out_dir: &Path) -> Result<Vec<u8>> {
+/// `binary`: the guest binary the build config names (empty: read from `dir`'s Cargo.toml).
+pub fn docker_build_df(
+    dir: &Path,
+    dockerfile: &str,
+    out_dir: &Path,
+    binary: &str,
+) -> Result<Vec<u8>> {
     let ctx = out_dir.join("ctx-offline");
     std::fs::create_dir_all(&ctx).map_err(|e| Error::Invalid(e.to_string()))?;
     let df = ctx.join("Dockerfile");
@@ -644,7 +678,12 @@ pub fn docker_build_df(dir: &Path, dockerfile: &str, out_dir: &Path) -> Result<V
             .arg(dir),
         "docker buildx build (offline inputs)",
     )?;
-    let b = guest_binary_name(dir);
+    // The build config's binary: a workspace or sub-crate guest isn't the root package.
+    let b = if binary.is_empty() {
+        guest_binary_name(dir)
+    } else {
+        binary.to_owned()
+    };
     std::fs::read(export.join(b))
         .map_err(|e| Error::Invalid(format!("the offline build produced no ELF: {e}")))
 }
@@ -703,5 +742,16 @@ mod offline_tests {
         assert!(!d.contains("risczero/risc0-guest-builder"));
         assert!(d.contains("vendored-sources"));
         assert!(d.contains("RUN --network=none cargo +risc0 build --release"));
+        assert!(
+            d.contains("mkdir -p .cargo &&"),
+            "a tree with no .cargo/ still builds"
+        );
+        let mut b = config();
+        b.docker_env = vec![EnvVar {
+            key: "PATH".into(),
+            value: "/src/bin".into(),
+        }];
+        let d = dockerfile_offline(&b, &[], "local-risc0-builder:test").unwrap();
+        assert!(d.find("> .cargo/config.toml").unwrap() < d.find("ENV PATH=").unwrap());
     }
 }
