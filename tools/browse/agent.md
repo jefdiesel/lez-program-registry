@@ -24,13 +24,30 @@ the developer's repository. Explain each step in plain words, and ask before you
 | Browse, and check a repository | https://registry.nameswallet.app/ and https://registry.nameswallet.app/register/?repo=REPO_URL |
 | Everything registered, as JSON | https://registry.nameswallet.app/snapshot.json (refreshed every 15 minutes) |
 | CLI source and docs | https://github.com/jefdiesel/lez-program-registry |
-| Free test LEZ | the faucet at https://nameswallet.app/lns/ (10,000,000 test LEZ, once per wallet) |
+| Free test LEZ | 10,000,000 from our faucet, once per account (see "Test LEZ" below) |
 
 Install the CLI (no sudo; it puts `lezreg` in `~/.lezreg/bin` and prints the `PATH` line):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/jefdiesel/lez-program-registry/releases/latest/download/install.sh | sh -s -- --with-r0vm --with-storage
 ```
+
+## Test LEZ
+
+A new account gets 10,000,000 test LEZ from our faucet with one call. The developer runs
+`lezreg wallet account new public` themselves; it prints `Public/<account id>` and the account's
+initial key (66 hex digits). Both are public. Then:
+
+```sh
+curl -s -m 400 https://lez.nameswallet.app/official -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"bridge_faucet","params":["<initial key>","<account id>","<account id>"]}'
+```
+
+Use the account id without `Public/`. The answer can take a few minutes (it waits for the
+block): `{"ok": true, ...}`. If the call times out, don't ask again: check the balance first
+(`{"jsonrpc":"2.0","id":1,"method":"getAccountBalance","params":["<account id>"]}` to the same
+address). Once per account, ever, with a daily limit; "faucet busy" means a grant is being
+sent, so wait a minute and check the balance before asking again.
 
 ## 1. What is this repository?
 
@@ -54,8 +71,8 @@ Fetch `snapshot.json` and look for entries whose `source.repo` is this repositor
 ## 3. Register a program
 
 1. Ask the developer for their account, the `Public/<id>` their wallet signs with. If they have
-   none, they run `lezreg wallet account new public` themselves and get test LEZ from the
-   faucet. Registering a deployed program needs about 2.6M on hand; deploying needs more (the
+   none, they run `lezreg wallet account new public` themselves and get test LEZ (see "Test
+   LEZ"). Registering a deployed program needs about 2.6M on hand; deploying needs more (the
    dry run says how much).
 2. Write the project file:
    ```sh
@@ -74,21 +91,24 @@ Fetch `snapshot.json` and look for entries whose `source.repo` is this repositor
    ```
 5. Hand over: show the dry-run output and give them the same command with `--yes` in place of
    `--dry-run` to run themselves.
-6. Check: `lezreg show <PROGRAM_ID> --network testnet` prints a `repository` line that starts
-   with `linked`.
+6. Check: `lezreg show <PROGRAM_ID> --network testnet` reads the entry from the chain at once.
+   Within 15 minutes its page on https://registry.nameswallet.app/ shows "Repo linked".
 
 ## 4. Register a Basecamp app
 
 1. Ask for their account, as in step 3.
-2. Dry run, from the repository's address (it fills in the details from `metadata.json` and the
-   release files and prints everything that would be signed):
+2. Preview, from the repository's address. `lezreg add` only previews unless given `--yes`: it
+   fills in the details from `metadata.json` and the release files and prints everything that
+   would be signed.
    ```sh
-   lezreg add https://github.com/<owner>/<repo> --network testnet --publisher Public/<their account> --dry-run
+   lezreg add https://github.com/<owner>/<repo> --network testnet --publisher Public/<their account>
    ```
    Add `--program <PROGRAM_ID>` if the app calls its own program, and `--name <lns name>` if the
    developer holds an LNS name for it.
-3. Hand over with `--yes`, as in step 3. In Basecamp they can do the same with the Registry app
-   and its **+ Add** button.
+3. Hand over: the developer runs the same command with `--yes`. Sending uploads the app's
+   description to a Logos Storage node (`--storage-api`, default `http://127.0.0.1:8080`; the
+   installer's `--with-storage` sets one up). In Basecamp they can instead use the Registry app's
+   **+ Add** button.
 
 ## 5. Claim a listing held in trust
 

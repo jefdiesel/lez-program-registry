@@ -39,6 +39,26 @@ if (q && rows.length) {
   if (start) start.click(); else apply();
 }
 
+// ── Copy the prompt for a coding agent ─────────────────────────────────────────────────────
+{
+  const btn = $("agent-copy");
+  const text = $("agent-prompt");
+  const res = $("agent-result");
+  if (btn && text && res) {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await navigator.clipboard.writeText(text.textContent);
+        res.textContent = "Copied. Paste it into your agent.";
+      } catch {
+        res.textContent = "Couldn't copy: select the text and copy it by hand.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+}
+
 // ── Claim a held-in-trust name ─────────────────────────────────────────────────────────────
 // The same rule as the daily claim run: every line is `transfer lns:<name> to <account>` (blank
 // lines and # comments aside), one per name, so one repository can hold the claims of several apps.

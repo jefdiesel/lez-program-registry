@@ -76,6 +76,13 @@ button:disabled { opacity: .5; cursor: default; }
 .cta h2 { margin: 0 0 10px; font-size: 1.5rem; letter-spacing: -.02em; }
 .cta p { margin: 0 0 16px; }
 .cta a:not(.btn) { color: var(--paper); text-decoration-color: var(--orange); }
+.cta-agent { margin: 20px 0 16px; padding-top: 16px; border-top: 1px solid rgba(244, 242, 236, .18); }
+.cta-agent-h { margin: 0 0 8px !important; font-weight: 600; }
+.cta-agent pre { background: rgba(244, 242, 236, .08); border-color: rgba(244, 242, 236, .2); color: var(--paper); margin: 0; font-size: .8125rem; }
+.btn-light { border-color: var(--paper); color: var(--paper); }
+.btn-light:hover { background: rgba(244, 242, 236, .1); }
+.cta .agent-btns { margin: 10px 0 0 !important; }
+.retired { padding: 10px 14px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
 .cta-alt { font-size: .9375rem; opacity: .85; margin-bottom: 0 !important; }
 
 /* Sections. */

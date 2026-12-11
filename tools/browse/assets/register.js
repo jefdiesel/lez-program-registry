@@ -407,7 +407,7 @@ export function buildChecks(r) {
 export function agentPrompt(repoUrl = "") {
   const forge = gitForge(String(repoUrl ?? "").trim());
   const repo = forge ? canonicalRepoUrl(forge) : "";
-  return `Help me register this project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agent.md first and follow it step by step. My repository: ${repo || "this repository"}. Never handle my keys, and stop at each dry run so I can send it myself.`;
+  return `Help me register this project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agents.md first and follow it step by step. My repository: ${repo || "this repository"}. Never handle my keys, and stop at each dry run so I can send it myself.`;
 }
 
 /** Plain Basecamp and command-line instructions for registering this repository. */

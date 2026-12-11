@@ -143,7 +143,7 @@ function tile(e) {
 }
 
 function index(s) {
-  const entries = [...s.entries].sort((a, b) => b.registeredAt - a.registeredAt);
+  const entries = s.entries.filter((e) => !e.tags.includes("delisted")).sort((a, b) => b.registeredAt - a.registeredAt);
   const apps = entries.filter((e) => e.isApp).sort((a, b) => Number(a.tags.includes("unreleased")) - Number(b.tags.includes("unreleased")));
   const programs = entries.filter((e) => !e.isApp);
   const n = (f) => entries.filter((e) => filters(e).split(" ").includes(f)).length;
@@ -172,7 +172,12 @@ ${n("trust") ? `<button type="button" data-chip="trust" aria-pressed="false">Hel
 <h2 id="cta-h">Built something on LEZ?</h2>
 <p>Register it from your repository. Paste the address, see what your entry will say, then approve it once in Basecamp.</p>
 <p><a class="btn btn-go btn-big" href="register/">Register your app</a></p>
-<p class="cta-alt">Using a coding agent? Point it at <a href="agent.md">agent.md</a>.<br>We listed your app for you? <a href="?show=trust">Find it and claim it</a>.</p>
+<div class="cta-agent">
+<p class="cta-agent-h">Or let your coding agent do it. Copy this into it:</p>
+<pre id="agent-prompt" class="mono">Help me register my project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agents.md first and follow it step by step. Never handle my keys, and stop at each dry run so I can send it myself.</pre>
+<p class="agent-btns"><button type="button" id="agent-copy" class="btn btn-light">Copy prompt</button> <span id="agent-result" role="status"></span></p>
+</div>
+<p class="cta-alt">We listed your app for you? <a href="?show=trust">Find it and claim it</a>.</p>
 </aside>
 </section>
 <section class="list-sec" id="apps" data-sec>
@@ -225,7 +230,7 @@ function claimBox(e) {
 <pre id="claim-line" class="mono">transfer lns:${esc(e.lns)} to &lt;your account&gt;</pre>
 <div class="claim-btns"><button type="button" id="claim-copy" disabled>Copy the line</button> <button type="button" id="claim-check" disabled>Check my repository</button></div>
 <span id="claim-result" role="status"></span></li>
-<li id="claim-step3">At the next daily run (09:00 US Eastern), the directory registers <code>lns:${esc(e.lns)}</code> for one year, paid by us, and sends it to that account. If someone already holds the name, you still take over the listing. Then register the app from that same account — in Basecamp (the Registry app, + Add, one approval) or using the <a href="${esc(regHref)}">register page</a>. Once your entry exists, the daily run retires this directory listing so yours is the one shown.</li>
+<li id="claim-step3">At the next daily run (09:00 US Eastern), the directory sends <code>lns:${esc(e.lns)}</code> to that account. If nobody holds the name yet, it registers it first, for one year, paid by us. If someone else holds it, you still take over the listing. Then register the app from that same account — in Basecamp (the Registry app, + Add, one approval) or using the <a href="${esc(regHref)}">register page</a>. Once your entry exists, the daily run retires this directory listing so yours is the one shown.</li>
 </ol>
 <p class="small">The repository file is the only proof needed: only someone who can push there can write it. One repository can hold the lines for several apps, one line each.</p>`
     : `<p>This listing's repository isn't on GitHub, so it can't be checked here automatically. Use the <a href="${esc(CLAIM_FORM)}">claim form</a>.</p>`;
@@ -260,6 +265,7 @@ ${glyph(e.address, 96)}
 </section>
 <div class="cols">
 <div class="col-main">
+${e.tags.includes("delisted") ? `<p class="retired">Retired by its author: this listing is no longer shown in the registry's lists.</p>` : ""}
 ${e.description ? `<p class="lede">${shown(e.description)}</p>` : ""}
 ${claimBox(e)}
 ${idlCalls}
@@ -354,8 +360,8 @@ function registerPage(s) {
 <div id="reg-out"></div>
 <section class="agent" aria-labelledby="agent-h">
 <h2 id="agent-h">Using an AI coding agent?</h2>
-<p>Paste this into the agent working in your repository. It reads our <a href="../agent.md">agent guide</a>, prepares everything, and stops before anything is sent: you approve.</p>
-<pre id="agent-prompt" class="mono">Help me register this project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agent.md first and follow it step by step. My repository: this repository. Never handle my keys, and stop at each dry run so I can send it myself.</pre>
+<p>Paste this into the agent working in your repository. It reads our <a href="../agents.md">agent guide</a>, prepares everything, and stops before anything is sent: you approve.</p>
+<pre id="agent-prompt" class="mono">Help me register this project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agents.md first and follow it step by step. My repository: this repository. Never handle my keys, and stop at each dry run so I can send it myself.</pre>
 <p class="agent-btns"><button type="button" id="agent-copy" class="btn btn-go">Copy prompt for your agent</button> <span id="agent-result" role="status"></span></p>
 </section>
 </div>
@@ -414,11 +420,13 @@ export function build(s) {
       .replaceAll('src="./assets/', 'src="/assets/')
       .replaceAll('href="./register/', 'href="/register/')
       .replaceAll('href="./about/', 'href="/about/')
-      .replaceAll('href="./"', 'href="/"'),
+      .replaceAll('href="./"', 'href="/"')
+      .replaceAll('href="./#', 'href="/#'),
   );
   write("robots.txt", "User-agent: *\nAllow: /\n");
+  copyFileSync(join(HERE, "agent.md"), join(OUT, "agents.md"));
   copyFileSync(join(HERE, "agent.md"), join(OUT, "agent.md"));
-  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n/agent.md\n  Content-Type: text/markdown; charset=utf-8\n`);
+  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n/agents.md\n  Content-Type: text/markdown; charset=utf-8\n/agent.md\n  Content-Type: text/markdown; charset=utf-8\n`);
   mkdirSync(join(OUT, "assets"), { recursive: true });
   for (const f of readdirSync(join(HERE, "assets"))) copyFileSync(join(HERE, "assets", f), join(OUT, "assets", f));
   const sdkJs = join(HERE, "..", "..", "sdk", "js");
