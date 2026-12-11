@@ -85,7 +85,7 @@ if (claim && claim.dataset.owner) {
       if (parts.length !== 4 || parts[0].toLowerCase() !== "transfer" || parts[2].toLowerCase() !== "to") return say("The file's line isn't in the form: transfer lns:<name> to <account>.", false);
       if (parts[1].toLowerCase() !== `lns:${name}`) return say(`The file names ${parts[1]}, not lns:${name}.`, false);
       if (bare(parts[3]) !== bare(acct.value)) return say("The file names a different account than the one you typed. The name goes to the account in the file.", false);
-      say(`Found. lns:${name} moves to ${bare(acct.value).slice(0, 6)}… at the next daily run (09:00 US Eastern).`, true);
+      say(`Found: your repository names ${bare(acct.value).slice(0, 6)}… as this app's developer. We hand the listing over at the next daily run (09:00 US Eastern).`, true);
     } catch {
       say("Couldn't reach GitHub. Check your connection and try again.", false);
     } finally {

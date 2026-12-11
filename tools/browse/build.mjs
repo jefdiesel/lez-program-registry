@@ -170,11 +170,11 @@ function claimBox(e) {
 <button type="button" id="claim-copy" disabled>Copy the line</button></li>
 <li><button type="button" id="claim-check" disabled>Check my repository</button> <span id="claim-result" role="status"></span></li>
 </ol>
-<p class="small">Once the file is there, the name moves to that account at the next daily run (09:00, US Eastern), and this listing is marked claimed. Only someone who can push to that repository can write the file, so nobody else can claim it.</p>`
+<p class="small">The file proves the account is yours: only someone who can push to that repository can write it. We then hand this listing over to that account. Nobody else can claim it.</p>`
     : `<p>This listing's repository isn't on GitHub, so it can't be claimed with a file. Use the <a href="${esc(CLAIM_FORM)}">claim form</a>.</p>`;
   return `<section class="claim" id="claim" data-name="${esc(e.lns)}" data-owner="${gh ? esc(gh[1]) : ""}" data-repo="${gh ? esc(gh[2]) : ""}">
 <h2>Is this yours? Claim it</h2>
-<p>We listed this app for its developer and hold <strong>lns:${esc(e.lns)}</strong> in trust. It's yours for free.</p>
+<p>We listed this app for its developer, in trust. It's yours to take over, for free.</p>
 ${how}
 <p class="small">Want it removed instead? <a href="${esc(CLAIM_FORM)}">Ask here</a>.</p>
 </section>`;
