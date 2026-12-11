@@ -219,18 +219,19 @@ their developers, tagged `in-trust`, with `author_label` set to `lns:<name>` and
 descriptor's `trust.claim_repo` pointing to the app's repository. Those LNS names are **not
 registered yet**, and the directory's listing vouches for no release files.
 
-A developer takes over their listing for free in three steps:
+A developer takes over their listing in three steps, at no cost to them:
 
 1. **Commit the claim file.** Add `.well-known/lns-claim.txt` to the claim repository's
-   default branch containing exactly one line (blank lines and `#` comments aside):
-   `transfer lns:<name> to <their account>` (the format `parse_claim_proof` accepts, bare
-   base58 or `Public/<base58>`). Both the browse site and the Basecamp Registry app check
+   default branch with the line `transfer lns:<name> to <their account>` (bare base58 or
+   `Public/<base58>`; blank lines and `#` comments aside). A repository with several apps has
+   one such line per app. The daily run and the browse site accept that; `parse_claim_proof`
+   and so the Basecamp app's check still accept exactly one line. Both the browse site and the Basecamp Registry app check
    that file at `HEAD` (`check_claim_file`).
 2. **Wait for the daily run (09:00 US Eastern).** The directory account reads
-   `.well-known/lns-claim.txt` from the repository's default branch. If nobody holds
-   `lns:<name>` yet, it registers `lns:<name>` and transfers it to that account, for free.
-   (If someone already holds the name, the directory cannot and does not register or
-   transfer it.)
+   `.well-known/lns-claim.txt` from the repository's default branch. If the directory
+   holds `lns:<name>`, it transfers it to that account. If nobody holds it yet, it first
+   registers it for one year, at the directory's cost. (If someone else holds the name, the
+   directory cannot and does not transfer it; the listing still moves to the developer.)
 3. **Register your own entry.** From that same account, add the app to the registry — in
    Basecamp (**Registry**, **+ Add**, **Fill from repository**, one approval), or using
    `lezreg` / the browse site's `/register/` page. Once your entry exists on chain, the next

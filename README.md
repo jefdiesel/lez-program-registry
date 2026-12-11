@@ -624,7 +624,8 @@ listings), and Names Wallet shows it on every approval
 prompt: "forumer ✓ verified publisher", or a warning that the app may be a copy. For apps
 listed in trust by the Names Wallet apps directory, developers claim them in three steps:
 commit `.well-known/lns-claim.txt` (`transfer lns:<name> to <account>`), let the daily run at
-09:00 US Eastern register and transfer the name for free (only if nobody holds it yet), then
+09:00 US Eastern send them the name (registering it for one year at the directory's cost if
+nobody holds it yet), then
 register their own entry from that account so the daily run retires the directory's listing
 ([`docs/APPS.md`](docs/APPS.md#claiming-a-held-in-trust-listing)).
 

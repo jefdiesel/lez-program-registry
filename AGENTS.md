@@ -129,8 +129,8 @@ of program (`docs/CYCLES.md`).
   program. A forwarded LNS name is never verified. Held-in-trust listings follow the three-step
   claim flow (`docs/APPS.md`): the developer commits `.well-known/lns-claim.txt`
   (`transfer lns:<name> to <account>`) on the claim repository's default branch; at the next
-  daily run (09:00 US Eastern) the directory account registers `lns:<name>` (only if nobody holds
-  it yet) and transfers it for free; once the developer registers their own entry from that
+  daily run (09:00 US Eastern) the directory account sends `lns:<name>` to that account (if nobody
+  holds it yet, it first registers it for one year, at its own cost); once the developer registers their own entry from that
   account, the daily run retires the directory's listing (`delisted`).
 - Static browse site (`tools/browse/`): `snapshot.mjs` + `build.mjs` generate the index, entry
   pages (`/e/<addr>/`, `/p/<name>/`), `/register/` (checks `lezreg.toml`, IDL, `metadata.json`,

@@ -30,8 +30,8 @@ node tools/browse/register.test.mjs    # register page checks against mocked for
   2. Commit `.well-known/lns-claim.txt` (`transfer lns:<name> to <account>`) to the claim
      repository's default branch, then press **Check my repository** (reads from
      `raw.githubusercontent.com`).
-  3. At the next daily run (09:00 US Eastern), the directory registers `lns:<name>` (only if
-     nobody holds it yet) and transfers it to that account for free; then register your own entry
+  3. At the next daily run (09:00 US Eastern), the directory sends `lns:<name>` to that account
+     (if nobody holds it yet, it first registers it for one year, at its own cost); then register your own entry
      (via Basecamp or the linked `/register/?repo=<repo>` page) so the daily run retires the
      directory's listing.
 - IDLs come from the cache, your Logos Storage node, an optional `--idl-mirror`, then the entry's
