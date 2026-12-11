@@ -67,24 +67,30 @@ async function fetchForgeFile(get, url, cap) {
 }
 
 /** Look up an entry in snapshot.json by program id or entry name (case-insensitive). */
-export function findInSnapshot(snapshot, { programId = "", name = "" } = {}) {
+const sameRepo = (a, b) => {
+  const norm = (u) => String(u ?? "").trim().toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
+  return Boolean(norm(a)) && norm(a) === norm(b);
+};
+
+export function findInSnapshot(snapshot, { programId = "", name = "", repo = "" } = {}) {
   if (!snapshot || !Array.isArray(snapshot.entries)) return [];
   const wantProg = B58.test(programId) ? programId : "";
   const wantName = name ? name.toLowerCase() : "";
-  if (!wantProg && !wantName) return [];
+  if (!wantProg && !wantName && !repo) return [];
   const matches = [];
   for (const e of snapshot.entries) {
     if (!e || !B58.test(String(e.address ?? ""))) continue;
     const byProg = Boolean(wantProg && e.program === wantProg);
     const byName = Boolean(wantName && String(e.name ?? "").toLowerCase() === wantName);
-    if (!byProg && !byName) continue;
+    const byRepo = Boolean(repo && sameRepo(e.source?.repo, repo));
+    if (!byProg && !byName && !byRepo) continue;
     const kind = e.kind === "deployer" ? "deployer entry" : e.inTrust ? "held in trust" : "community entry";
     matches.push({
       address: String(e.address),
       name: cleanText(e.name),
       version: cleanText(e.version),
       kind,
-      matchedBy: byProg ? "program" : "name",
+      matchedBy: byProg ? "program" : byName ? "name" : "repository",
       href: `../e/${String(e.address)}/`,
     });
   }
@@ -233,7 +239,7 @@ export async function inspectRepository({ repoUrl, programName = "", snapshot = 
   };
 
   const snapshotLoaded = Boolean(snapshot && Array.isArray(snapshot.entries));
-  const matches = snapshotLoaded ? findInSnapshot(snapshot, { programId: entry.programId, name: entry.name }) : [];
+  const matches = snapshotLoaded ? findInSnapshot(snapshot, { programId: entry.programId, name: entry.name, repo }) : [];
 
   const result = {
     ok: true,

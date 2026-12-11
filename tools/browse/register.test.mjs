@@ -211,6 +211,8 @@ const SAMPLE_IDL = JSON.stringify({
 {
   const m = findInSnapshot({ entries: [...SNAPSHOT.entries, { address: "../../../etc", name: "vest", program: PROGRAM }] }, { name: "VEST" });
   check("findInSnapshot matches by name and ignores invalid addresses", m.length === 1 && m[0].address === ENTRY_ADDR);
+  const r = findInSnapshot({ entries: [{ address: ENTRY_ADDR, name: "other", program: PROGRAM, source: { repo: "https://github.com/Jef/Vest" } }] }, { repo: "https://github.com/jef/vest.git/" });
+  check("findInSnapshot matches by repository address", r.length === 1 && r[0].matchedBy === "repository");
 }
 
 rmSync(out, { recursive: true, force: true });
