@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
-  checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle,
+  checkInput, fetchedLine, uploadedText, withVerdict, withRepoLink, repoSlug, repoLinkRow, repoFillResult, repoLinkNote, shownStatus, hasConfusableTitle,
   versionText, groupDigits, isZeroHex, costLine, linkUrl, metadataUrl, changeGroups, planView, planAuthorLabel, planWarningText, trustListing, moduleGuessHint, ACCOUNT_HELP,
   CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL, openableUrl, wantsAllPages, listStatus, emptyText } from "./qml/logic.mjs";
 
@@ -276,6 +276,48 @@ check("list status", [listStatus(st({ items: 25, next: "c" })), listStatus(st({ 
 check("no stale list under Reading", listStatus(st({ loading: true, items: 0, filter: "verified" })), "Reading the registry…");
 check("empty text: nothing verified, said at once after the read", [emptyText(st({ filter: "verified" })), emptyText(st({ filter: "verified", loading: true })), emptyText(st({ query: "zzzz" })), emptyText(st({ shown: 1 }))],
   ["No entry is verified yet: a verified app's LNS name, repository and release files all agree.", "", "Nothing matches.", ""]);
+
+// ── Repository linked (detail row, list pill, + Add fill and author note) ──
+const rlLinked = { status: "linked", repo: "https://github.com/o/r", ref: "cd".repeat(20), path: "lezreg.toml", named: null };
+check("repoSlug strips https, trailing slash and .git, and cleans", [repoSlug("https://github.com/o/r.git/"), repoSlug("https://codeberg.org/a/b\u202e")], ["github.com/o/r", "codeberg.org/a/b"]);
+check("repoLinkRow linked", repoLinkRow(rlLinked), { show: true, text: "Linked ✓ github.com/o/r (lezreg.toml at cdcdcdcdcdcd)", tone: "good" });
+check("repoLinkRow off", repoLinkRow({ status: "off" }), { show: true, text: "Off (repository reads are turned off in Settings)", tone: "dim" });
+check("repoLinkRow other-author is not an error", repoLinkRow({ status: "other-author", repo: "https://github.com/o/r", ref: "HEAD", path: "lezreg.toml", named: Q }),
+  { show: true, text: `Community entry: the repository names another author (github.com/o/r: ${shortId(Q)})`, tone: "dim" });
+check("repoLinkRow other-program", repoLinkRow({ status: "other-program", repo: "https://github.com/o/r", ref: "HEAD", path: "lezreg.toml", named: P }),
+  { show: true, text: `Not linked: github.com/o/r's lezreg.toml names another program (${shortId(P)})`, tone: "warn" });
+check("repoLinkRow no-author", repoLinkRow({ status: "no-author", repo: "https://github.com/o/r", ref: "HEAD", path: "lezreg.toml" }),
+  { show: true, text: "Not linked: github.com/o/r's lezreg.toml has no [deploy] author", tone: "warn" });
+check("repoLinkRow no-file", repoLinkRow({ status: "no-file" }), { show: true, text: "Not linked: no lezreg.toml in the repository", tone: "warn" });
+check("repoLinkRow unchecked cleans reason", repoLinkRow({ status: "unchecked", reason: "HTTP\u2028500" }), { show: true, text: "Not linked: HTTP⏎500", tone: "dim" });
+check("repoLinkRow hides app and null", [repoLinkRow({ status: "app" }).show, repoLinkRow(null).show], [false, false]);
+check("rowPills shows Repo linked pill only when linked", [
+  rowPills(withRepoLink(up, rlLinked)).some((p) => p.text === "Repo linked" && p.tone === "good"),
+  rowPills(withRepoLink(up, { status: "no-author" })).some((p) => p.text === "Repo linked"),
+  rowPills(withRepoLink(up, { status: "off" })).some((p) => p.text === "Repo linked"),
+], [true, false, false]);
+check("unified carries repo_link", unified(Object.assign({}, uProg, { repo_link: rlLinked })).repoLink.status, "linked");
+check("addInput passes optional version and description", addInput(Object.assign({}, form, { version: " 1.2.3 ", description: " Vesting program " })),
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "bosphorus", publish_stub: true, version: "1.2.3", description: "Vesting program", allow_remote: true });
+check("repoFillResult off", repoFillResult({ status: "off" }).off, true);
+const filled = repoFillResult({
+  status: "ok",
+  metadata: { name: "vest_ui", lns_name: "vest" },
+  project: { path: "lezreg.toml", name: "vest", version: "0.2.0", description: "Token vesting", program: P, author: null, author_raw: null },
+});
+check("repoFillResult reads lezreg.toml fields", [filled.module, filled.version, filled.description, filled.program, filled.lnsName, filled.projectFound],
+  ["vest", "0.2.0", "Token vesting", P, "vest", true]);
+const missingAuthorNote = repoLinkNote(filled, "Public/" + Q, P);
+check("repoLinkNote missing author gives exact line to commit", [missingAuthorNote.show, missingAuthorNote.linked, missingAuthorNote.copyText, missingAuthorNote.text.includes("Not linked")],
+  [true, false, `author = "Public/${Q}"`, true]);
+const linkedFill = Object.assign({}, filled, { projectAuthor: Q });
+check("repoLinkNote matching author shows linked without copy", [repoLinkNote(linkedFill, Q, P).linked, repoLinkNote(linkedFill, Q, P).copyText], [true, ""]);
+const otherAuthorFill = Object.assign({}, filled, { projectAuthor: P });
+check("repoLinkNote other author names fix", [repoLinkNote(otherAuthorFill, Q, P).linked, repoLinkNote(otherAuthorFill, Q, P).copyText], [false, `author = "Public/${Q}"`]);
+check("repoLinkNote hidden when off or pure app without lezreg.toml", [
+  repoLinkNote({ off: true }, Q, P).show,
+  repoLinkNote({ off: false, projectFound: false }, Q, "").show,
+], [false, false]);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

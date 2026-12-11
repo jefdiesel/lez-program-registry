@@ -307,6 +307,7 @@ export function unified(item) {
     frozen: !!(e && e.frozen),
     descriptor: desc,
     verdict: it.verdict || null,
+    repoLink: it.repo_link || (e && e.repo_link) || null,
     alternatives: list(it.alternatives),
     // Who wrote this entry, and how many other cards use the same module name: a look-alike
     // or copy is its own card, never folded into another (a program_registry newer than 0.4.0).
@@ -441,6 +442,7 @@ export function rowPills(u) {
     else if (u.programStatus === "stale") out.push({ text: "Stale", tone: "warn" });
     else if (u.programStatus === "no-program") out.push({ text: "No program", tone: "warn" });
   }
+  if (u.repoLink && u.repoLink.status === "linked") out.push({ text: "Repo linked", tone: "good" });
   if (u.frozen) out.push({ text: "frozen", tone: "dim" });
   if (u.alternatives.length) out.push({ text: `+${u.alternatives.length} listing${u.alternatives.length === 1 ? "" : "s"}`, tone: "dim" });
   if (u.sameModule > 0) out.push({ text: `${u.sameModule} other listing${u.sameModule === 1 ? "" : "s"} of ${clean(u.module)}`, tone: "warn" });
@@ -618,6 +620,8 @@ export function addInput(f) {
   else { input.lns_name = ""; input.publish_stub = false; }
   const program = accountText(f.program);
   if (program) { input.program = program; input.third_party = !f.deployer; if (f.deployer) { delete input.publisher; input.author = accountText(f.publisher); } }
+  if (String(f.version || "").trim()) input.version = String(f.version).trim();
+  if (String(f.description || "").trim()) input.description = String(f.description).trim();
   if (String(f.lgxPath || "").trim()) input.lgx_paths = [String(f.lgxPath).trim()];
   if (f.allowRemote) input.allow_remote = true;
   return input;
@@ -770,5 +774,116 @@ export function withVerdict(u, v) {
   // Verified only when the verdict is about exactly this entry, its module and the descriptor
   // the card shows (C1): an entry updated since the list was read is not the one checked.
   const out = Object.assign({}, u, { verdict: v, isVerified: verdictBoundTo(v, u) });
+  if (v.repo_link) out.repoLink = v.repo_link;
   return out;
+}
+
+/** The list item `u` with a fresh repository-link result, so its row shows the pill too. */
+export function withRepoLink(u, rl) {
+  if (!u || !rl) return u;
+  return Object.assign({}, u, { repoLink: rl });
+}
+
+/** "github.com/owner/repo" from an https repository URL, cleaned for display. */
+export function repoSlug(url) {
+  const s = String(url === undefined || url === null ? "" : url).trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "").replace(/\.git$/i, "");
+  return clean(s);
+}
+
+/** The "Repository" row in the detail pane for a `repo_link` result: `{show, text, tone}`. */
+export function repoLinkRow(rl) {
+  if (!rl || !rl.status || rl.status === "app") return { show: false, text: "", tone: "dim" };
+  const slug = rl.repo ? repoSlug(rl.repo) : "";
+  const rawRef = rl.ref ? String(rl.ref) : "";
+  const ref = rawRef ? clean(rawRef.length > 12 ? rawRef.slice(0, 12) : rawRef) : "";
+  const path = rl.path ? clean(rl.path) : "lezreg.toml";
+  if (rl.status === "linked") {
+    return { show: true, text: `Linked ✓ ${slug} (${path} at ${ref})`, tone: "good" };
+  }
+  if (rl.status === "off") {
+    return { show: true, text: "Off (repository reads are turned off in Settings)", tone: "dim" };
+  }
+  if (rl.status === "other-author") {
+    const where = slug ? ` (${slug}${rl.named ? ": " + shortId(clean(rl.named)) : ""})` : "";
+    return { show: true, text: `Community entry: the repository names another author${where}`, tone: "dim" };
+  }
+  if (rl.status === "other-program") {
+    const where = slug ? `${slug}'s ${path}` : `the repository's ${path}`;
+    return { show: true, text: `Not linked: ${where} names another program${rl.named ? " (" + shortId(clean(rl.named)) + ")" : ""}`, tone: "warn" };
+  }
+  if (rl.status === "no-author") {
+    const where = slug ? `${slug}'s ${path}` : `the repository's ${path}`;
+    return { show: true, text: `Not linked: ${where} has no [deploy] author`, tone: "warn" };
+  }
+  if (rl.status === "no-file") {
+    return { show: true, text: "Not linked: no lezreg.toml in the repository", tone: "warn" };
+  }
+  return { show: true, text: `Not linked: ${rl.reason ? clean(rl.reason) : "could not check the repository"}`, tone: "dim" };
+}
+
+/** Turns an `inspect_repo` reply into fields and a plain status line for the + Add form. */
+export function repoFillResult(resp) {
+  if (!resp || resp.status === "off") {
+    return { off: true, statusText: "Off: repository reads are turned off in Settings.", module: "", version: "", description: "", program: "", lnsName: "", projectFound: false, projectPath: "", projectAuthor: "" };
+  }
+  const m = resp.metadata || null;
+  const p = resp.project || null;
+  const found = [];
+  if (p) found.push(clean(p.path || "lezreg.toml"));
+  if (m) found.push("metadata.json");
+  let statusText = found.length ? `Filled from ${found.join(" and ")}.` : "No lezreg.toml or metadata.json found on the default branch.";
+  const notes = [];
+  if (resp.project_note) notes.push(`lezreg.toml: ${clean(resp.project_note)}`);
+  if (resp.metadata_note) notes.push(`metadata.json: ${clean(resp.metadata_note)}`);
+  if (notes.length) statusText += ` (${notes.join("; ")})`;
+  return {
+    off: false,
+    statusText: statusText,
+    module: clean((p && p.name) || (m && m.name) || ""),
+    version: clean((p && p.version) || (m && m.version) || ""),
+    description: clean((p && p.description) || (m && m.description) || ""),
+    program: clean((p && p.program) || ""),
+    lnsName: clean((m && m.lns_name) || ""),
+    projectFound: !!p,
+    projectPath: p ? clean(p.path || "lezreg.toml") : "",
+    projectAuthor: p && p.author ? accountText(p.author) : "",
+    projectAuthorRaw: p && p.author_raw ? clean(p.author_raw) : "",
+  };
+}
+
+/** Note under the + Add form telling the author what to commit in `lezreg.toml` so their
+ *  program entry shows as Linked instead of Not linked. */
+export function repoLinkNote(fill, myAccount, programId) {
+  if (!fill || fill.off) return { show: false, linked: false, text: "", copyText: "" };
+  const hasProgram = !!accountText(programId) || fill.projectFound;
+  if (!hasProgram) return { show: false, linked: false, text: "", copyText: "" };
+  const acct = accountText(myAccount);
+  const line = acct ? `author = "Public/${acct}"` : 'author = "Public/<your account>"';
+  const file = fill.projectPath || "lezreg.toml";
+  if (fill.projectFound) {
+    if (acct && fill.projectAuthor === acct) {
+      return { show: true, linked: true, text: `Linked: ${file} names your account under [deploy] author.`, copyText: "" };
+    }
+    if (!fill.projectAuthor && !fill.projectAuthorRaw) {
+      return {
+        show: true,
+        linked: false,
+        text: `This repository's ${file} has no [deploy] author, so the entry will show Not linked. Add ${line} under [deploy] and commit it.`,
+        copyText: line,
+      };
+    }
+    const other = fill.projectAuthor ? shortId(fill.projectAuthor) : clean(fill.projectAuthorRaw);
+    return {
+      show: true,
+      linked: false,
+      text: `This repository's ${file} names another author (${other}), so the entry will show Not linked. To link it to your account, put ${line} under [deploy] and commit it.`,
+      copyText: line,
+    };
+  }
+  return {
+    show: true,
+    linked: false,
+    text: `This repository has no lezreg.toml, so the entry will show Not linked. Add a lezreg.toml with ${line} under [deploy] and commit it.`,
+    copyText: line,
+  };
 }

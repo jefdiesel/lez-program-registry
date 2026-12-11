@@ -47,11 +47,15 @@ Item {
     property bool adding: false
     property string addRepo: ""
     property string addModule: ""
+    property string addVersion: ""
+    property string addDescription: ""
     property string addProgram: ""
     property bool addDeployer: false
     property string addLgx: ""
     property bool addUseName: true
     property string addName: ""
+    property bool repoBusy: false
+    property var repoFill: null        // inspect_repo result for + Add
     property var nameCheck: null       // check_claim for the project's LNS name
     property bool nameBusy: false
     property var plan: null            // plan_add's answer
@@ -63,6 +67,7 @@ Item {
     property var label: null           // program_label (the local verify mark)
     property var community: []         // third_party_entries
     property bool settingsOpen: false
+    property bool gitSaving: false
     property string editVersion: ""
     property string editDescription: ""
     property var change: null          // a prepared change on the confirm sheet
@@ -127,6 +132,34 @@ Item {
             if (v.registry) loadList(false)
             else { settingsOpen = true; problem = "No registry is set: see Settings." }
         }, function(e) { problem = e })
+    }
+
+    function setGit(enabled) {
+        gitSaving = true
+        unsay("settings")
+        ask("config_set", [JSON.stringify({ git: !!enabled })], function(v) {
+            config = v
+            gitSaving = false
+            say(v.git === false ? "Repository reads are off." : "Repository reads are on.", "settings")
+            if (v.registry) loadList(false)
+            if (selected && !adding) open(selected)
+        }, function(e, code) {
+            gitSaving = false
+            say("Could not save setting: " + e + (code ? " (" + code + ")" : ""), "settings")
+        })
+    }
+
+    function updateItemRepoLink(u, rl) {
+        if (!u || !rl) return
+        var i = items.indexOf(u)
+        if (i >= 0) {
+            var next = items.slice()
+            next[i] = Logic.withRepoLink(u, rl)
+            items = next
+            if (selected === u) selected = next[i]
+        } else if (selected === u) {
+            selected = Logic.withRepoLink(u, rl)
+        }
     }
 
 
@@ -216,9 +249,26 @@ Item {
         editVersion = u.entry ? u.entry.version : ""
         editDescription = u.entry ? u.entry.description : ""
         if (u.hasProgram && u.program) {
-            ask("resolve_program", [u.program], function(v) { resolved = v }, function(e) { say(e, "detail") })
+            ask("resolve_program", [u.program], function(v) {
+                if (root.selected && root.selected.address === u.address) {
+                    resolved = v
+                    if (u.kind === "deployer" && v && v.repo_link) root.updateItemRepoLink(root.selected, v.repo_link)
+                }
+            }, function(e) { say(e, "detail") })
             ask("program_label", [u.program], function(v) { label = v }, function(e) {})
-            ask("third_party_entries", [u.program], function(v) { community = v }, function(e) {})
+            ask("third_party_entries", [u.program], function(v) {
+                if (root.selected && root.selected.address === u.address) {
+                    community = v
+                    if (u.kind === "community" && Array.isArray(v)) {
+                        for (var k = 0; k < v.length; k++) {
+                            if (v[k] && v[k].address === u.address && v[k].repo_link) {
+                                root.updateItemRepoLink(root.selected, v[k].repo_link)
+                                break
+                            }
+                        }
+                    }
+                }
+            }, function(e) {})
             ask("get_idl", [u.program], function(v) { idl = v }, function(e) { idl = { status: "unavailable: " + e, idl: null } }, 30000)
         }
         // An app's verdict, checked again now against its LNS name (the list's may be older).
@@ -250,12 +300,16 @@ Item {
     }
 
     // ── + Add ───────────────────────────────────────────────────────────
-    readonly property var addForm: ({ repo: addRepo, module: addModule, publisher: myAccount, program: addProgram, deployer: addDeployer,
+    readonly property var addForm: ({ repo: addRepo, module: addModule, version: addVersion, description: addDescription, publisher: myAccount, program: addProgram, deployer: addDeployer,
                                       lgxPath: addLgx, useName: addUseName, lnsName: addName, allowRemote: remote && remoteOk })
 
     function startAdd() {
         addFollow = false
         guessHint = ""
+        repoFill = null
+        repoBusy = false
+        addVersion = ""
+        addDescription = ""
         if (noticeWhere !== "top") notice = ""
         selected = null
         change = null
@@ -304,9 +358,46 @@ Item {
 
     /// Preview: takes what is typed in the form, then asks for a plan.
     function previewPressed() {
-        addRepo = repoField.text.trim(); addModule = moduleField.text.trim(); myAccount = accountField.text.trim()
+        addRepo = repoField.text.trim(); addModule = moduleField.text.trim(); addVersion = addVersionField.text.trim(); addDescription = addDescField.text.trim(); myAccount = accountField.text.trim()
         addProgram = programField.text.trim(); addLgx = lgxField.text.trim(); addName = nameField.text.trim()
         preparePlan()
+    }
+
+    /// Reads `metadata.json` and `lezreg.toml` from the repository at HEAD to fill the form.
+    function fillFromRepo() {
+        unsay("add-repo")
+        addRepo = repoField.text.trim()
+        var parsed = Logic.parseRepoUrl(addRepo)
+        if (!parsed.ok) { say(parsed.error, "add-repo"); return }
+        repoBusy = true
+        repoFill = null
+        var payload = { repo: parsed.url }
+        var curMod = moduleField.text.trim()
+        if (Logic.isModuleName(curMod)) payload.module = curMod
+        ask("inspect_repo", [JSON.stringify(payload)], function(v) {
+            repoBusy = false
+            var fill = Logic.repoFillResult(v)
+            repoFill = fill
+            if (fill.off) {
+                say(fill.statusText, "add-repo")
+                return
+            }
+            if (fill.module) { addModule = fill.module; moduleField.text = fill.module; guessHint = "" }
+            if (fill.version) { addVersion = fill.version; addVersionField.text = fill.version }
+            if (fill.description) { addDescription = fill.description; addDescField.text = fill.description }
+            if (fill.program) { addProgram = fill.program; programField.text = fill.program }
+            if (fill.lnsName && nameField.text.trim() === "") { addName = fill.lnsName; nameField.text = fill.lnsName }
+            formEdited()
+            say(fill.statusText, "add-repo")
+        }, function(e, code) {
+            repoBusy = false
+            if (code === "no_module" || /unknown method|no such method|method .*not found|not a method/i.test(e)) {
+                guessModule()
+                say("This program_registry module is older than repository fill: guessed the name from the URL instead.", "add-repo")
+                return
+            }
+            say("Could not read the repository: " + e + (code ? " (" + code + ")" : ""), "add-repo")
+        }, 30000)
     }
 
     /// Anything typed or ticked in the form after a preview makes that preview stale: it goes,
@@ -710,6 +801,15 @@ Item {
                        text: "Sequencer: " + Logic.clean(root.config ? root.config.sequencer : "") + "\nRegistry: " + Logic.clean(root.config && root.config.registry ? root.config.registry : "(none)") }
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12)
                        text: "The sequencer and the registry decide what every app is told and where changes are signed, so only the host sets them: logosctl call program_registry config_set, or ~/.config/lez-registry/module.json." }
+                Tick {
+                    Layout.fillWidth: true
+                    checked: !root.config || root.config.git !== false
+                    label: root.gitSaving ? "Saving…" : "Read source repositories (GitHub, GitLab, Codeberg)"
+                    onToggled: if (!root.gitSaving) root.setGit(!(!root.config || root.config.git !== false))
+                }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12)
+                       text: "Off: nothing is fetched from them. IDLs then come from Logos Storage only, and the repository checks show as off." }
+                NoticeText { at: "settings" }
             }
         }
 
@@ -916,6 +1016,8 @@ Item {
                         readonly property bool hasProgram: !!(u && u.hasProgram)
                         // The live check when it has run, else the list's verdict.
                         readonly property var verdict: root.claim ? root.claim : u ? u.verdict : null
+                        readonly property var repoLink: root.resolved && detail.kind === "deployer" && root.resolved.repo_link ? root.resolved.repo_link : root.claim && root.claim.repo_link ? root.claim.repo_link : u ? u.repoLink : null
+                        readonly property var repoRow: Logic.repoLinkRow(detail.repoLink)
                         readonly property var trust: Logic.trustListing(u, verdict)
 
                         Action { visible: root.narrow; label: "‹ Back to the list"; onPressed: root.back() }
@@ -1086,6 +1188,12 @@ Item {
                         }
                         Row2 { key: "Source"; visible: !!(detail.e && detail.e.source) && Logic.linkUrl(detail.e.source.repo) === ""
                                value: detail.e && detail.e.source ? (detail.e.source.repo || "archive on Storage") + (detail.e.source.commit && !Logic.isZeroHex(detail.e.source.commit) ? " @ " + detail.e.source.commit.slice(0, 12) : "") : ""; monospace: true }
+                        Row2 {
+                            visible: detail.repoRow.show
+                            key: "Repository"
+                            value: detail.repoRow.text
+                            tone: root.toneColor(detail.repoRow.tone)
+                        }
                         Row2 { key: detail.u && detail.u.isPureApp ? "Derived app ID" : "Program"; value: detail.e ? detail.e.program : detail.u ? detail.u.program : ""; monospace: true }
                         Row2 { key: "Entry"; value: root.selected ? root.selected.address : ""; monospace: true }
                         Row2 { key: "Author (proven)"; value: detail.e ? detail.e.author : ""; monospace: true }
@@ -1246,22 +1354,38 @@ Item {
 
                         Labelled {
                             label: "Repository"
-                            help: "Its public https:// address. The entry links it; the checks compare its metadata.json and release files with the LNS name."
-                            Field { id: repoField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addRepo; placeholder: "https://github.com/owner/repo"
-                                    onAccepted: { root.addRepo = text.trim(); if (root.addModule === "") root.guessModule() } }
+                            help: "Its public https:// address. Fill from repository reads metadata.json and lezreg.toml on the default branch."
+                            Field { id: repoField; onEdited: { root.formEdited(); root.repoFill = null; root.unsay("add-repo") } Layout.fillWidth: true; monospace: true; text: root.addRepo; placeholder: "https://github.com/owner/repo"
+                                    onAccepted: { root.addRepo = text.trim(); root.fillFromRepo() } }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Action { label: root.repoBusy ? "Checking…" : "Fill from repository"; enabledNow: !root.repoBusy; onPressed: root.fillFromRepo() }
+                                Action { label: "Guess name from URL"; onPressed: root.guessModule() }
+                            }
+                            NoticeText { at: "add-repo" }
                         }
                         Labelled {
-                            label: "Module name"
-                            help: "The \"name\" in the app's metadata.json (for example bosphorus_ui)."
+                            label: "Module or program name"
+                            help: "The \"name\" in metadata.json or lezreg.toml (for example bosphorus_ui or vest)."
                             Field { id: moduleField; onEdited: { root.formEdited(); if (text.trim() !== root.guessedModule) root.guessHint = "" } Layout.fillWidth: true; monospace: true; text: root.addModule; placeholder: "module_name"; onAccepted: root.addModule = text.trim() }
-                            Action { label: "Guess from repository"; onPressed: root.guessModule() }
                             Text { textFormat: Text.PlainText; visible: root.guessHint !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: root.guessHint
                                    color: root.brass; font.family: root.sans; font.pixelSize: root.px(12) }
                         }
                         Labelled {
+                            label: "Version (optional)"
+                            help: "Filled from lezreg.toml or metadata.json when present."
+                            Field { id: addVersionField; onEdited: { root.addVersion = text.trim(); root.formEdited() } Layout.fillWidth: true; monospace: true; text: root.addVersion; placeholder: "1.0.0"; onAccepted: root.addVersion = text.trim() }
+                        }
+                        Labelled {
+                            label: "Description (optional)"
+                            help: "Filled from lezreg.toml or metadata.json when present."
+                            Field { id: addDescField; onEdited: { root.addDescription = text.trim(); root.formEdited() } Layout.fillWidth: true; text: root.addDescription; placeholder: "Short description of the app or program"; onAccepted: root.addDescription = text.trim() }
+                        }
+                        Labelled {
                             label: "Your account"
                             help: "The account your lezreg wallet signs with: it publishes the entry and pays its fee."
-                            Field { id: accountField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.myAccount; placeholder: "your account id (Public/…)"; onAccepted: root.myAccount = text.trim() }
+                            Field { id: accountField; onEdited: { root.myAccount = text.trim(); root.formEdited() } Layout.fillWidth: true; monospace: true; text: root.myAccount; placeholder: "your account id (Public/…)"; onAccepted: root.myAccount = text.trim() }
                             Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: Logic.ACCOUNT_HELP; color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                             Flow {
                                 Layout.fillWidth: true
@@ -1273,10 +1397,27 @@ Item {
                         }
                         Labelled {
                             label: "LEZ program id (optional)"
-                            help: "Leave it empty for an app with no LEZ program of its own."
-                            Field { id: programField; onEdited: root.formEdited(); Layout.fillWidth: true; monospace: true; text: root.addProgram; placeholder: "program id, or empty"; onAccepted: root.addProgram = text.trim() }
+                            help: "Leave it empty for an app with no LEZ program of its own. Filled from [deploy] program in lezreg.toml when present."
+                            Field { id: programField; onEdited: { root.addProgram = text.trim(); root.formEdited() } Layout.fillWidth: true; monospace: true; text: root.addProgram; placeholder: "program id, or empty"; onAccepted: root.addProgram = text.trim() }
                             Tick { visible: programField.text.trim() !== ""; Layout.fillWidth: true; checked: root.addDeployer; onToggled: root.addDeployer = !root.addDeployer
                                    label: "My wallet holds this program's header key (a deployer entry). Otherwise it is a community entry, written by you about the program." }
+                        }
+                        // Repository link note for program entries: exact line to commit under [deploy].
+                        Rectangle {
+                            readonly property var note: Logic.repoLinkNote(root.repoFill, root.myAccount, root.addProgram)
+                            visible: note.show
+                            Layout.fillWidth: true
+                            implicitHeight: linkNoteCol.implicitHeight + 16
+                            radius: 6
+                            color: note.linked ? Qt.rgba(root.good.r, root.good.g, root.good.b, 0.10) : Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.10)
+                            border.color: note.linked ? root.good : root.brass
+                            ColumnLayout {
+                                id: linkNoteCol
+                                anchors.fill: parent; anchors.margins: 8; spacing: 6
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: parent.parent.note.text; color: root.ink; font.family: root.sans; font.pixelSize: root.px(13) }
+                                Action { visible: parent.parent.note.copyText !== ""; label: "Copy author line"; onPressed: root.copyText(parent.parent.note.copyText, "add-link") }
+                                NoticeText { at: "add-link" }
+                            }
                         }
                         Labelled {
                             label: "Release package (optional)"
