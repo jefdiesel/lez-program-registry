@@ -10,6 +10,7 @@ use crate::{
     idl::{IdlFetch, IdlSource, IdlStatus},
     idl_format::{IdlCall, IdlInfo},
     read::{Freshness, Header, Kind, Listed, Located, Resolved},
+    repo_link::RepoLink,
 };
 
 #[must_use]
@@ -216,4 +217,18 @@ pub fn idl_fetch(f: &IdlFetch) -> Value {
     v["source"] = idl_source(f.source.as_ref());
     v["git"] = json!(f.git_note);
     v
+}
+
+/// Repository-link check result: `{"status", "repo", "ref", "path", "named", "reason"}`.
+#[must_use]
+pub fn repo_link(r: &RepoLink) -> Value {
+    let loc = r.location();
+    json!({
+        "status": r.status(),
+        "repo": loc.map(|l| l.repo.as_str()),
+        "ref": loc.map(|l| l.git_ref.as_str()),
+        "path": loc.map(|l| l.path.as_str()),
+        "named": r.named(),
+        "reason": r.reason(),
+    })
 }

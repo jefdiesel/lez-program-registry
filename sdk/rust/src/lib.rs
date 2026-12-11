@@ -45,6 +45,7 @@ pub mod lgx;
 pub mod lns;
 pub mod network_file;
 pub mod read;
+pub mod repo_link;
 pub mod rpc;
 pub mod storage;
 pub mod text;
@@ -77,6 +78,7 @@ pub use lezreg_types as types;
 pub use read::{
     Found, Freshness, Header, Kind, LOADER, LinkCache, Listed, Located, Page, Registry, Resolved,
 };
+pub use repo_link::{ProjectDeploy, ProjectFetch, RepoLink, RepoLinkAt, repo_link};
 pub use rpc::{AccountStates, HttpRpc, MockRpc, Rpc};
 pub use storage::StorageClient;
 pub use unified::{

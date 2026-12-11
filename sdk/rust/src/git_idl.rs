@@ -112,7 +112,7 @@ fn segment_ok(s: &str) -> bool {
 }
 
 /// A ref this client asks for: `HEAD`, or a 40- or 64-character lowercase hex object id.
-fn ref_ok(r: &str) -> bool {
+pub(crate) fn ref_ok(r: &str) -> bool {
     r == "HEAD" || (matches!(r.len(), 40 | 64) && r.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
@@ -234,7 +234,7 @@ pub fn project_idl(text: &[u8]) -> Result<(String, String), String> {
 }
 
 /// A file's body: `Ok(Some)` on 200, `Ok(None)` on 404, `Err` for anything else.
-fn get(http: &dyn Http, url: &str, cap: usize) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn get(http: &dyn Http, url: &str, cap: usize) -> Result<Option<Vec<u8>>, String> {
     match http.get(url, cap)? {
         (200, body, _) if body.len() <= cap => Ok(Some(body)),
         (200, _, _) => Err(format!("larger than {cap} bytes")),
