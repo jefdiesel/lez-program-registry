@@ -512,7 +512,7 @@ pub fn build_add_plan(args: &AddArgs, net: Option<&Net>) -> Result<AddPlan> {
 
     let inspect_input = RepoInspectInput {
         repo_url: repo_url.clone(),
-        commit,
+        commit: commit.clone(),
         metadata_json,
         metadata_path,
         module_override,
