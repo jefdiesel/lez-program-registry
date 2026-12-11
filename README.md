@@ -374,11 +374,12 @@ the wallet derives for itself, with paths like `/0/0/0`; you can ignore them.
 "Spends" is the fee at base fees 8/8 measured on LEZ v0.4.1 (docs/CYCLES.md, "Every operation"
 and "Deploys, by program size"). "Must hold" was last measured on a local rc3 sequencer
 (docs/CYCLES.md, "On chain"), except for (a), which the local v0.4.1 deploy rehearsal measured
-(`deploy/rehearsal-results.txt`: about 2.52M held for the registry's self-entry).
+(`deploy/rehearsal-results.txt`: about 2.52M held for the registry's self-entry) and the Vest
+registration on the official testnet (about 2.6M, AGENTS.md).
 
 | | Must hold | Spends |
 |---|---:|---:|
-| (a) register a program that is already deployed | ~2.5M | ~1.5–1.7M |
+| (a) register a program that is already deployed | ~2.5–2.6M | ~1.5–1.7M |
 | (b) deploy and register a ~430 KB program | ~17.4M (rc3) | ~11.2M |
 | (b) deploy and register a ~1 MB program | ~37.4M (rc3) | ~25.4M |
 | (c) update an entry | ~1.3M (rc3) | ~0.6–0.85M |

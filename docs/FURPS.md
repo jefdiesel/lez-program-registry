@@ -172,8 +172,12 @@ signatures from both parties."
 
 **5.** "**IDL publishing**: the IDL is stored on **Logos Storage**."
 
-- **Status: met on a local v0.4.1 sequencer with local Logos Storage v0.5.3 nodes.** The
-  official testnet's entries carry Storage CIDs; no fetch of them is recorded here.
+- **Status: met on a local v0.4.1 sequencer with local Logos Storage v0.5.3 nodes.** No
+  successful IDL fetch from the official testnet is recorded. There, 26 of the 27 entries carry
+  `zDvZ…` Storage CIDs; the registry's own self-entry carries a raw-codec CID
+  (`0x01551220<sha256>`, the form `--idl-cid raw` records), and on 2026-12-11 `lezreg --network
+  testnet show 6yM4pB…` reported its IDL unavailable (Storage 404, no `lezreg.toml` for the git
+  fallback).
 - **Evidence:**
   - Upload: `lezreg idl push`, and `--idl-cid push` on register, update and deploy.
   - Fetch: `lezreg idl get`, with the fetch ladder of cache, then node, then retries, and a
@@ -243,8 +247,8 @@ testnet 0.4."
     `search`. `lezreg`'s `testnet` network reads the embedded network file
     `sdk/rust/network-lez-testnet.json`; `lezreg --network testnet network show --check-chain`
     (0.2.0) compared its chain id with the sequencer's `getChannelId` on 2026-12-11: ok.
-  - Not run there yet: an update, transfer or freeze; an IDL fetch from Storage; the read-only
-    walk `scripts/demo.sh --testnet --rpc https://testnet.lez.logos.co --registry 6yM4pB…`. That
+  - Not shown there yet: an update, transfer or freeze; a successful IDL fetch (criterion 5:
+    `show` reported the self-entry's IDL unavailable on 2026-12-11); the read-only walk `scripts/demo.sh --testnet --rpc https://testnet.lez.logos.co --registry 6yM4pB…`. That
     walk has been exercised once, against a local rc3 chain standing in for the testnet
     (`docs/demo-testnet-mode.log`: 9 PASS, verify skipped for lack of Docker).
   - Demo `X.i` checks that the wallet refuses an unknown network rather than falling back to a
@@ -571,7 +575,8 @@ The facts, without a conclusion:
 
 - **Testnet 0.4:** deployed on 2026-12-02 and the id is in the README. Still open:
   - run `scripts/demo.sh --testnet --rpc https://testnet.lez.logos.co --registry 6yM4pB…`;
-  - an update, transfer and freeze on the official chain, and an IDL fetch from its entries;
+  - an update, transfer and freeze on the official chain, and a successful IDL fetch from its
+    entries (the self-entry records only a raw-codec CID);
   - add a scheduled read-only testnet job (DESIGN §8.3 `testnet.yml`, which does not exist).
 - **LEZ version:** done. The repo is on `v0.4.1` (`3478211`), with the canonical `repro.yml`
   build in `artifacts/` (`b234bacf…850f`), cycles re-measured in `docs/CYCLES.md`, and CI green.
