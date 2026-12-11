@@ -471,8 +471,13 @@ function namedList(items, each) {
 const fieldsOk = (o, k) => !has(o, k) || namedList(o[k], (a) => has(a, "type"));
 const args = (list) => (list ?? []).map((a) => ({ name: a.name, type: has(a, "type") ? a.type : null, label: typeLabel(has(a, "type") ? a.type : null) }));
 
-/** A short display form of an IDL type, identical to the Rust SDK's `type_label`. */
-export function typeLabel(t) {
+/**
+ * A short display form of an IDL type, identical to the Rust SDK's `type_label`. A registrant
+ * writes the IDL, so nesting deeper than serde_json would even parse (128) shows as "…" instead
+ * of overflowing the stack of whatever is rendering it.
+ */
+export function typeLabel(t, depth = 0) {
+  if (depth > 128) return "…";
   if (typeof t === "string") return t;
   if (isObj(t)) {
     const keys = Object.keys(t);
@@ -481,8 +486,8 @@ export function typeLabel(t) {
       const inner = t[k];
       if (k === "defined" && typeof inner === "string") return inner;
       if (k === "defined" && isObj(inner) && typeof inner.name === "string") return inner.name;
-      if (k === "array" && Array.isArray(inner) && inner.length === 2 && isU64(inner[1])) return `[${typeLabel(inner[0])}; ${inner[1]}]`;
-      return `${k}<${typeLabel(inner)}>`;
+      if (k === "array" && Array.isArray(inner) && inner.length === 2 && isU64(inner[1])) return `[${typeLabel(inner[0], depth + 1)}; ${inner[1]}]`;
+      return `${k}<${typeLabel(inner, depth + 1)}>`;
     }
   }
   return "?";

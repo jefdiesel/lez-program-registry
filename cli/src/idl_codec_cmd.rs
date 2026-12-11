@@ -89,10 +89,17 @@ pub fn decode(
                 .into_iter()
                 .find(|(e, _, _)| *e == n)
                 .ok_or_else(|| anyhow!("the IDL has no event {n}"))?;
-            if !data.starts_with(selector) {
-                bail!("the data does not start with event {n}'s selector {selector}");
-            }
-            (n.to_owned(), e(doc.decode_named(ty, &bytes[8..]))?)
+            // The selector comes from the IDL, so check its shape before slicing by it.
+            let sel = hex::decode(selector)
+                .ok()
+                .filter(|s| s.len() == 8)
+                .ok_or_else(|| {
+                    anyhow!("event {n}'s selector in the IDL is not 8 bytes of hex: {selector}")
+                })?;
+            let body = bytes.strip_prefix(sel.as_slice()).ok_or_else(|| {
+                anyhow!("the data does not start with event {n}'s selector {selector}")
+            })?;
+            (n.to_owned(), e(doc.decode_named(ty, body))?)
         }
         other => bail!("--kind must be message, state or event, not {other}"),
     };

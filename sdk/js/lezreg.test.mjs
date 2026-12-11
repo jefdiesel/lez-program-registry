@@ -2,6 +2,7 @@
 // by sdk/rust/tests/js_vectors.rs), plus a mocked sequencer and Storage node.
 import { readFileSync } from "node:fs";
 import {
+  typeLabel,
   LOADER, Registry, addr, accountId, decodeEntry, decodeHead, decodeLink, decodeRelease, fetchIdl,
   fromBase58, fromHex, hex, idlFormat, parseIdl, sha256, toBase58,
 } from "./lezreg.js";
@@ -218,6 +219,15 @@ check("third-party search is on the registry", typeof registry.thirdParty, "func
   check("projectAccount accepts Public/ and bare base58, rejects Private/",
     [projectAccount("Public/4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"), projectAccount("4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"), projectAccount("Private/4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"), projectAccount("bad")],
     ["4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", "4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", null, null]);
+}
+
+// A registrant writes the IDL: deep nesting shows "…" instead of overflowing the stack.
+{
+  let deep = "u8";
+  for (let i = 0; i < 200000; i++) deep = { vec: deep };
+  const label = typeLabel(deep);
+  check("typeLabel: 200,000 levels deep ends in …", [label.startsWith("vec<vec<"), label.includes("…"), label.length < 1000], [true, true, true]);
+  check("typeLabel: ordinary types unchanged", [typeLabel({ option: { array: ["u8", 32] } }), typeLabel({ defined: "ContentRef" })], ["option<[u8; 32]>", "ContentRef"]);
 }
 
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
