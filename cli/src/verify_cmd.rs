@@ -227,6 +227,14 @@ pub fn verify(
     };
     let rebuilt = verify::image_id_of_elf(&elf)?;
     let v = Verdict::of(rebuilt, t.claimed, live);
+    let mut check_entry = entry.clone();
+    check_entry.source = t.source.clone();
+    let git_on = !use_local_source && !lezreg_sdk::idl::no_git_env();
+    let link = lezreg_sdk::repo_link(
+        &check_entry,
+        &lezreg_sdk::git_idl::GitHttp::default(),
+        git_on,
+    );
     let h = |x: &[u8; 32]| hex::encode(x);
     out.text(&format!(
         "{}{}\n  rebuilt  {}\n  claimed  {}  (revision {})\n  live     {}\n  source   {} @ {}  (git archive sha256 {})\n  elf      sha256 {}",
@@ -241,7 +249,10 @@ pub fn verify(
         h(&src.archive_sha256),
         h(&lezreg_types::pda::sha256(&elf))
     ));
-    out.json(json!({"verdict": v.label(), "rebuilt": h(&rebuilt), "claimed": h(&t.claimed), "live": live.map(|l| h(&l)), "revision": t.revision, "network_denied": network_denied, "archive_sha256": h(&src.archive_sha256), "offline": use_local_source, "services": SERVICES}));
+    if let Some(line) = crate::render::repo_link_text(&link, &entry.author) {
+        out.text(&format!("  repository  {line}"));
+    }
+    out.json(json!({"verdict": v.label(), "rebuilt": h(&rebuilt), "claimed": h(&t.claimed), "live": live.map(|l| h(&l)), "revision": t.revision, "network_denied": network_denied, "archive_sha256": h(&src.archive_sha256), "offline": use_local_source, "repo_link": lezreg_sdk::json::repo_link(&link), "services": SERVICES}));
     if mark && v == Verdict::Match {
         let key = mark_key(network, target, &rebuilt, &t.build, &src.archive_sha256);
         let at = std::time::SystemTime::now()

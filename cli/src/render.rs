@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use lezreg_sdk::{
     FetchConfig, Found, Freshness, Header, HttpRpc, IdlFetch, IdlSource, IdlStatus, Kind, Listed,
-    Page, Registry, cid, idl::fetch_entry_idl, json as j, text::shown, tx::Receipt,
+    Page, Registry, RepoLink, cid, git_idl::GitHttp, idl::fetch_entry_idl, json as j, repo_link,
+    text::shown, tx::Receipt,
 };
 use lezreg_types::{AccountId, Entry};
 use serde_json::json;
@@ -79,6 +80,42 @@ fn idl_fetch_text(f: &IdlFetch) -> String {
     }
 }
 
+/// One plain line describing an entry's repository link (`None` for app entries, which use
+/// their own three checks).
+pub fn repo_link_text(r: &RepoLink, author: &AccountId) -> Option<String> {
+    match r {
+        RepoLink::App => None,
+        RepoLink::Linked(at) => Some(format!(
+            "linked: {} names this author in {} (at {})",
+            at.repo_slug(),
+            shown(&at.path),
+            at.short_ref()
+        )),
+        RepoLink::NoAuthor(at) => Some(format!(
+            "not linked: the repository's {} has no [deploy] author (add author = \"Public/{author}\" under [deploy] and commit it)",
+            shown(&at.path)
+        )),
+        RepoLink::OtherAuthor { at, named } => Some(format!(
+            "not linked: {} ({}) names another author ({})",
+            at.repo_slug(),
+            shown(&at.path),
+            shown(named)
+        )),
+        RepoLink::OtherProgram { at, named } => Some(format!(
+            "not linked: {} ({}) names this author for another program ({})",
+            at.repo_slug(),
+            shown(&at.path),
+            shown(named)
+        )),
+        RepoLink::NoFile => Some(format!(
+            "not linked: no lezreg.toml in the repository (add author = \"Public/{author}\" under [deploy] and commit it)"
+        )),
+        RepoLink::Unchecked { reason } => Some(format!("not linked: {}", shown(reason))),
+        RepoLink::Off => Some("off (git reads are turned off)".to_owned()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn entry_text(
     out: &Out,
     title: &str,
@@ -88,6 +125,7 @@ fn entry_text(
     header: Option<&Header>,
     f: &Freshness,
     idl: &IdlFetch,
+    link: &RepoLink,
 ) {
     out.text(&format!(
         "{title}  {} v{}  (revision {})",
@@ -154,6 +192,9 @@ fn entry_text(
             e.source.docker_root
         ));
     }
+    if let Some(line) = repo_link_text(link, &e.author) {
+        out.text(&format!("  repository   {line}"));
+    }
     if let Some(a) = &e.source.archive {
         out.text(&format!(
             "  archive      {}  sha256 {}  {} B",
@@ -207,6 +248,7 @@ pub fn show(
         let (at, _) = r.third_party_entry(&program, &publisher)?;
         let loc = r.locate(&at)?.ok_or(lezreg_sdk::Error::NoEntry(at))?;
         let idl = idl_status_of(&loc.entry, idl_cfg);
+        let link = repo_link(&loc.entry, &GitHttp::default(), idl_cfg.git_fallback);
         entry_text(
             out,
             "third-party entry",
@@ -216,9 +258,11 @@ pub fn show(
             loc.header.as_ref(),
             &loc.freshness,
             &idl,
+            &link,
         );
         let mut v = j::located(&loc);
         v["idl_status"] = j::idl_fetch(&idl);
+        v["repo_link"] = j::repo_link(&link);
         release(out, r, &at, revision, &mut v)?;
         out.json(v);
         return Ok(());
@@ -245,6 +289,7 @@ pub fn show(
         Some(e) => {
             out.text("");
             let idl = idl_status_of(e, idl_cfg);
+            let link = repo_link(e, &GitHttp::default(), idl_cfg.git_fallback);
             entry_text(
                 out,
                 "deployer entry",
@@ -254,8 +299,10 @@ pub fn show(
                 resolved.header.as_ref(),
                 &resolved.freshness().expect("entry"),
                 &idl,
+                &link,
             );
             v["deployer_entry"]["idl_status"] = j::idl_fetch(&idl);
+            v["deployer_entry"]["repo_link"] = j::repo_link(&link);
             release(out, r, &program, revision, &mut v)?;
         }
         None => out.text("\nno deployer entry: the program's header key has not registered it"),
@@ -581,5 +628,28 @@ mod idl_status_tests {
         assert!(idl_fetch_text(&failed).ends_with("; git: at HEAD: no lezreg.toml"));
         assert_eq!(j::idl_fetch(&failed)["status"], json!("unavailable"));
         assert_eq!(j::idl_fetch(&failed)["source"], json!(null));
+    }
+
+    #[test]
+    fn repo_link_renders_plain_text_for_every_status() {
+        let author = AccountId::from_base58("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi").unwrap();
+        let at = lezreg_sdk::RepoLinkAt {
+            repo: "https://github.com/o/r".into(),
+            git_ref: "cd".repeat(20),
+            path: "lezreg.toml".into(),
+        };
+        assert_eq!(
+            repo_link_text(&RepoLink::Linked(at.clone()), &author).as_deref(),
+            Some("linked: github.com/o/r names this author in lezreg.toml (at cdcdcdcdcdcd)")
+        );
+        let no_author = repo_link_text(&RepoLink::NoAuthor(at.clone()), &author).unwrap();
+        assert!(no_author.contains("has no [deploy] author"));
+        assert!(no_author.contains("author = \"Public/4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\""));
+        assert!(repo_link_text(&RepoLink::OtherAuthor { at: at.clone(), named: "B".into() }, &author).unwrap().contains("names another author (B)"));
+        assert!(repo_link_text(&RepoLink::OtherProgram { at, named: "Q".into() }, &author).unwrap().contains("another program (Q)"));
+        assert!(repo_link_text(&RepoLink::NoFile, &author).unwrap().contains("no lezreg.toml"));
+        assert!(repo_link_text(&RepoLink::Unchecked { reason: "HTTP 500".into() }, &author).unwrap().contains("HTTP 500"));
+        assert_eq!(repo_link_text(&RepoLink::Off, &author).as_deref(), Some("off (git reads are turned off)"));
+        assert_eq!(repo_link_text(&RepoLink::App, &author), None);
     }
 }
