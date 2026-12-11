@@ -150,19 +150,36 @@ one whole file, no merging, no fetch.
 recorded source with the recorded build configuration and marks the program verified on this
 machine if the bytes match. The module's `program_label` reports that mark (section 3).
 
+**Repository link.** `lezreg_sdk::repo_link` checks whether the entry's repository (`lezreg.toml`
+or `lezreg/<name>.toml`, at the recorded commit then `HEAD`) names the entry's proven author under
+`[deploy] author`. Pass `git_on = false` (or set `LEZREG_NO_GIT=1`) to turn forge reads off:
+
+```rust
+use lezreg_sdk::{RepoLink, git_idl::GitHttp, repo_link};
+
+let link = repo_link(&entry, &GitHttp::default(), true);
+match link {
+    RepoLink::Linked(at) => println!("linked: {} ({} at {})", at.repo_slug(), at.path, at.short_ref()),
+    RepoLink::Off => println!("repository reads are off"),
+    other => println!("not linked ({})", other.status()),
+}
+```
+
 ## 2. JavaScript
 
 [`sdk/js/lezreg.js`](../sdk/js/lezreg.js) has no dependencies and runs in browsers and Node 19+.
 It decodes the same records, checked against the Rust SDK by shared vectors
-(`sdk/js/vectors.json`).
+(`sdk/js/vectors.json` and `sdk/js/repo-link-vectors.json`).
 
 ```js
-import { Registry, fetchIdl } from "./lezreg.js";
+import { Registry, fetchIdl, repoLink } from "./lezreg.js";
 
 const reg = new Registry({ rpc: "http://127.0.0.1:3062", registry: "<registry id>" });
 const { deployer, freshness } = await reg.resolve("<program id>");
 if (deployer) {
   console.log(deployer.name, deployer.version, freshness);           // "fresh", "stale" or "no-program"
+  const link = await repoLink(deployer);                             // { status: "linked" | "other-author" | "other-program" | "no-author" | "no-file" | "unchecked" | "app" | "off", ... }
+  // Pass { git: false } to skip forge reads (returns { status: "off" }).
   const { kind, status, format, calls } = await fetchIdl(deployer, { storageApi: "http://127.0.0.1:8080/api/storage/v1" });
   // kind: "ok" | "unknown-format" | "unavailable" | "hash-mismatch" | "unparseable"
   if (kind === "ok") console.log(format, calls.map((c) => c.name));      // "spel-v2", ["Transfer", …]

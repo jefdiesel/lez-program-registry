@@ -502,6 +502,41 @@ are counted (others are listed as not counted), with distinct programs, proven a
 the label) and images, stale entries flagged, per month of registration and per author.
 `--exclude-keys` drops entries whose author or registrant is listed (one account per line).
 
+### Link your repository
+
+To prove a program entry belongs to its source repository without any login or server, name your
+LEZ author account under `[deploy]` in the repository's `lezreg.toml` (or `lezreg/<name>.toml`
+when one repository holds several programs) and commit it:
+
+```toml
+[program]
+name = "my-program"
+version = "0.1.0"
+idl = "idl/my_program.json"
+
+[deploy]
+author = "Public/<your account id>"
+program = "<program id>" # optional
+```
+
+`lezreg init --author Public/<your account id>` writes this for you.
+
+- **Why it is safe:** only someone who can push to that repository can write `lezreg.toml`, and
+  only the author's key can sign the registry entry, so a match links the two. Readers fetch the
+  file straight from the forge over HTTPS (GitHub, GitLab, or Codeberg) with no redirects, no
+  credentials, and a 64 KB size cap. Readers always show the exact `owner/repo`, because a fork
+  is a different repository.
+- **What readers show:** `lezreg show` and `lezreg verify` print a `repository` line
+  (`linked: github.com/o/r names this author in lezreg.toml (at …)`, or `not linked` with the
+  exact line to add). The Basecamp registry app shows a **Repository** row in the entry detail
+  and a `Repo linked` pill in the list; when the repository names another author, it shows
+  `Community entry: the repository names another author`.
+- **Turn it off:** set `LEZREG_NO_GIT=1` (or pass `--no-git` to `lezreg show`), set
+  `{"git": false}` via the `program_registry` module's `config_set`, or untick **Read source
+  repositories (GitHub, GitLab, Codeberg)** in the Basecamp app's Settings. With repository
+  reads off, nothing is fetched from any forge; chain reads, writes, and IDLs from Logos Storage
+  keep working.
+
 ### From CI: the GitHub Action
 
 ```yaml

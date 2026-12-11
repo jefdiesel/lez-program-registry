@@ -57,7 +57,10 @@ No prebuilt build for your machine (Intel Mac, musl)? Build it: `git clone` this
 `target/release/lezreg`.
 
 `show` prints the deployer entry (written with the program's own key), whether the program
-still runs the code the entry describes (`FRESH` or `STALE`), and any community entries.
+still runs the code the entry describes (`FRESH` or `STALE`), the repository link (`repository`:
+whether the repository's `lezreg.toml` names this author under `[deploy] author`; `verify` prints
+the same line, and `--no-git` / `LEZREG_NO_GIT=1` turns forge reads off for both the IDL fallback
+and the repository link check), and any community entries.
 This address refuses grouped requests, so `list` and `search` read one call at a time there:
 correct, just slower.
 
@@ -112,6 +115,12 @@ of program (`docs/CYCLES.md`).
   verified, and the entry's author must hold the LNS name it claims (owner tag, as the site
   checks). A "verified" stub needs this caller's passing check of the entry as it is now, with
   that descriptor and name (`lezreg_sdk::verified_stub_allowed`, shared with `lezreg stub`).
+  Entry details and `list_unified` include `repo_link: {status, repo, ref, path, named, reason}`,
+  and `inspect_repo` reads `metadata.json` and `lezreg.toml` at `HEAD` for the + Add form.
+  Module setting `git` (bool, default `true`, UI-settable via `config_set {"git": …}` or the
+  Settings checkbox in `registry_browser`, and also disabled by `LEZREG_NO_GIT=1`): when `false`,
+  no forge is contacted and the IDL git fallback, app repo/release checks, `repo_link`, and
+  `inspect_repo` all report `"off"`.
 - App listing rules (SDK `unified.rs` / `app_registry.js`): no entry hides or replaces another;
   the only merge is a program's Deployer entry carrying the third-party entries for that same
   program. A forwarded LNS name is never verified. A held-in-trust name goes only to the account

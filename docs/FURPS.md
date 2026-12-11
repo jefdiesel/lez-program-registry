@@ -348,6 +348,21 @@ remains fully functional with it disabled. Any analytics must be strictly opt-in
   - There is no analytics code.
   - Reads refuse HTTP redirects (`max_redirects(0)`) and ignore `HTTP(S)_PROXY` unless
     `LEZREG_USE_PROXY=1` (`sdk/rust/src/rpc.rs`, `sdk/rust/src/storage.rs`).
+  - Optional git-forge reads (GitHub, GitLab, Codeberg over HTTPS, no redirects, no credentials,
+    size-capped) are used for three conveniences, all disclosed in the docs, CLI output, and
+    Basecamp Settings:
+    1. **IDL git fallback** (`lezreg.toml` and the IDL it names, kept only if it hashes to the
+       on-chain reference);
+    2. **App verification checks** (`metadata.json`, release digests, and
+       `.well-known/lns-claim.txt`);
+    3. **Repository link checks** (`[deploy] author` in `lezreg.toml`) and the Basecamp + Add
+       form's fill-from-repository (`inspect_repo`).
+  - Every forge read can be turned off: `LEZREG_NO_GIT=1` (and `--no-git` on `lezreg` reads),
+    the `program_registry` module setting `config_set({"git": false})` (UI-settable), the
+    **Read source repositories (GitHub, GitLab, Codeberg)** checkbox in `registry_browser`'s
+    Settings, and `{ git: false }` in the JS SDK. With them off, nothing is fetched from any
+    forge, the checks report `off`, and everything else (chain reads, writes, search, listing,
+    and IDLs from Logos Storage, cache or local directories) works as usual.
   - The README records a network-isolation check (2026-11-02, macOS `sandbox-exec`): reads and
     writes worked with outbound traffic limited to loopback.
   - `verify` and `build` now disclose their services in `--help`, on stderr at every run, and in
