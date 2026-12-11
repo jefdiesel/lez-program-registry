@@ -7,6 +7,7 @@
 //   node tools/browse/build.mjs --in snapshot.json --out site/ [--live https://nameswallet.app/apps/]
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -75,6 +76,21 @@ function filters(e) {
 
 const title = (e) => shown(e.app?.title || e.name);
 
+/**
+ * The entry's fingerprint: a 5x5 mirrored pattern drawn from the sha256 of its on-chain address,
+ * in one of six warm colours (CSS classes g0-g5). The same entry always looks the same, and two
+ * entries with the same name but different addresses (different signers) look different.
+ */
+export function glyph(seed, size = 48) {
+  const h = createHash("sha256").update(String(seed)).digest();
+  const on = (x, y) => (h[1 + y * 3 + x] & 1) !== 0;
+  const cells = [];
+  for (let y = 0; y < 5; y++)
+    for (let x = 0; x < 3; x++)
+      if (on(x, y) || (x === 2 && y === 2)) for (const cx of x === 2 ? [2] : [x, 4 - x]) cells.push(`<rect x="${4 + cx * 8}" y="${4 + y * 8}" width="8" height="8" rx="1.5"/>`);
+  return `<svg class="glyph g${h[0] % 6}" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect class="glyph-bg" width="48" height="48" rx="12"/>${cells.join("")}</svg>`;
+}
+
 function page({ title: t, body, depth, canonical = "", description = "", script = "browse.js" }) {
   const up = depth ? "../".repeat(depth) : "./";
   return `<!doctype html>
@@ -89,8 +105,8 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}
 <script type="module" src="${up}assets/${esc(script)}"></script>
 </head>
 <body>
-<header class="top"><a class="home" href="${up}">LEZ Program Registry</a><nav><a href="${up}register/">Register yours</a> <a href="${up}about/">About</a></nav></header>
-<main>
+<header class="top"><div class="wrap top-in"><a class="home" href="${up}"><span class="home-mark" aria-hidden="true"></span>LEZ Program Registry</a><nav><a href="${up}#apps">Apps</a> <a href="${up}#programs">Programs</a> <a href="${up}about/">About</a> <a class="btn btn-go" href="${up}register/">Register your app</a></nav></div></header>
+<main class="wrap">
 ${body}
 </main>
 </body>
@@ -102,39 +118,78 @@ function snapLine(s) {
   return `Copied from the chain at ${esc(time(Date.parse(s.takenAt)))} (block ${esc(s.lastBlock)}), re-checked every 15 minutes. The chain is the source: Basecamp and <code>lezreg</code> read it live.`;
 }
 
+const dataAttrs = (e) =>
+  `data-f="${esc(filters(e))}" data-q="${esc([e.name, e.app?.title, e.description, e.authorLabel, e.lns, e.tags.join(" "), e.program, e.author, e.source.repo].join(" ").toLowerCase())}"`;
+
+/** A program (or any entry) as a list row: fingerprint, name, checks, one-line description. */
 function row(e) {
-  return `<li class="row" data-f="${esc(filters(e))}" data-q="${esc([e.name, e.app?.title, e.description, e.authorLabel, e.lns, e.tags.join(" "), e.program, e.author, e.source.repo].join(" ").toLowerCase())}">
-<a class="row-name" href="e/${esc(e.address)}/">${title(e)}</a> <span class="ver">${shown(e.version)}</span>
-<div class="row-badges">${badges(e)}</div>
+  return `<li class="row prow" ${dataAttrs(e)}>
+${glyph(e.address, 40)}
+<div class="prow-main">
+<p class="prow-head"><a class="row-name stretch" href="e/${esc(e.address)}/">${title(e)}</a> <span class="ver">${shown(e.version)}</span></p>
 <p class="row-desc">${shown(e.description || e.app?.note || "")}</p>
-<p class="row-meta">${e.source.repo ? repoText(e.source.repo) + " · " : ""}registered ${esc(day(e.registeredAt))}</p>
+</div>
+<div class="prow-side"><div class="row-badges">${badges(e)}</div><p class="row-meta">${e.source.repo ? repoText(e.source.repo) : ""}</p></div>
+</li>`;
+}
+
+/** An app as a tile: the whole tile opens its page. */
+function tile(e) {
+  return `<li class="row tile" ${dataAttrs(e)}>
+<div class="tile-top">${glyph(e.address, 52)}<p class="tile-head"><a class="row-name stretch" href="e/${esc(e.address)}/">${title(e)}</a><span class="ver">${shown(e.version)}</span></p></div>
+<p class="tile-desc">${shown(e.description || e.app?.note || "")}</p>
+<div class="tile-foot"><div class="row-badges">${badges(e)}</div>${e.app?.developer ? `<p class="row-meta">by ${shown(e.app.developer)}</p>` : ""}</div>
 </li>`;
 }
 
 function index(s) {
   const entries = [...s.entries].sort((a, b) => b.registeredAt - a.registeredAt);
+  const apps = entries.filter((e) => e.isApp).sort((a, b) => Number(a.tags.includes("unreleased")) - Number(b.tags.includes("unreleased")));
+  const programs = entries.filter((e) => !e.isApp);
   const n = (f) => entries.filter((e) => filters(e).split(" ").includes(f)).length;
+  const authors = new Set(entries.map((e) => e.author)).size;
   return page({
     title: "LEZ Program Registry",
     depth: 0,
     description: "Every program and app registered on Logos's LEZ testnet, with its interface, source and checks.",
-    body: `<h1>Programs and apps on the LEZ testnet</h1>
-<p class="lede">Every entry in the LEZ Program Registry on Logos's official testnet: what it is, who signed it, its interface, and where its source lives. ${entries.length} entries.</p>
-<p class="snap">${snapLine(s)}</p>
+    body: `<section class="hero">
+<div class="hero-main">
+<h1>Programs and apps on the LEZ testnet</h1>
+<p class="lede">Everything registered in the LEZ Program Registry: what it does, who signed it, and where its source lives. ${entries.length} entries from ${authors} ${authors === 1 ? "author" : "authors"}.</p>
 <form class="search" role="search" action="./">
-<label for="q">Search</label> <input id="q" type="search" placeholder="name, description, tag, account or repository" autocomplete="off">
+<label class="sr" for="q">Search the registry</label><input id="q" type="search" placeholder="Search by name, description, account or repository" autocomplete="off">
 <div class="chips" role="group" aria-label="Show">
 <button type="button" data-chip="" aria-pressed="true">All ${entries.length}</button>
-<button type="button" data-chip="program" aria-pressed="false">Programs ${n("program")}</button>
 <button type="button" data-chip="app" aria-pressed="false">Apps ${n("app")}</button>
-<button type="button" data-chip="linked" aria-pressed="false">Repo linked ${n("linked")}</button>
-<button type="button" data-chip="trust" aria-pressed="false">Held in trust ${n("trust")}</button>
+<button type="button" data-chip="program" aria-pressed="false">Programs ${n("program")}</button>
+${n("linked") ? `<button type="button" data-chip="linked" aria-pressed="false">Repo linked ${n("linked")}</button>` : ""}
+${n("trust") ? `<button type="button" data-chip="trust" aria-pressed="false">Held in trust ${n("trust")}</button>` : ""}
 </div>
 <p id="count" class="count" aria-live="polite"></p>
 </form>
-<ul class="rows" id="rows">
-${entries.map(row).join("\n")}
-</ul>`,
+</div>
+<aside class="cta" aria-labelledby="cta-h">
+<h2 id="cta-h">Built something on LEZ?</h2>
+<p>Register it from your repository. Paste the address, see what your entry will say, then approve it once in Basecamp.</p>
+<p><a class="btn btn-go btn-big" href="register/">Register your app</a></p>
+<p class="cta-alt">We listed your app for you? <a href="?show=trust">Find it and claim it</a>.</p>
+</aside>
+</section>
+<section class="list-sec" id="apps" data-sec>
+<h2 class="sec-h">Apps <span class="sec-n">${apps.length}</span></h2>
+<p class="sec-sub">Basecamp apps. Install them from the Registry app in Basecamp.</p>
+<ul class="rows tiles" id="rows">
+${apps.map(tile).join("\n")}
+</ul>
+</section>
+<section class="list-sec" id="programs" data-sec>
+<h2 class="sec-h">Programs <span class="sec-n">${programs.length}</span></h2>
+<p class="sec-sub">Programs deployed on the LEZ testnet, each with its interface and source.</p>
+<ul class="rows plist">
+${programs.map(row).join("\n")}
+</ul>
+</section>
+<p class="snap">${snapLine(s)}</p>`,
   });
 }
 
@@ -170,13 +225,13 @@ function claimBox(e) {
 <pre id="claim-line" class="mono">transfer lns:${esc(e.lns)} to &lt;your account&gt;</pre>
 <div class="claim-btns"><button type="button" id="claim-copy" disabled>Copy the line</button> <button type="button" id="claim-check" disabled>Check my repository</button></div>
 <span id="claim-result" role="status"></span></li>
-<li id="claim-step3">At the next daily run (09:00 US Eastern), the directory account registers <code>lns:${esc(e.lns)}</code> (only if nobody holds it yet) and transfers it to that account, for free. Then register the app from that same account — in Basecamp (Registry, + Add, Fill from repository, one approval) or using the <a href="${esc(regHref)}">register page</a>. Once your entry exists, the daily run retires this directory listing so yours is the one shown.</li>
+<li id="claim-step3">At the next daily run (09:00 US Eastern), the directory registers <code>lns:${esc(e.lns)}</code> for one year, paid by us, and sends it to that account. If someone already holds the name, you still take over the listing. Then register the app from that same account — in Basecamp (Registry, + Add, Fill from repository, one approval) or using the <a href="${esc(regHref)}">register page</a>. Once your entry exists, the daily run retires this directory listing so yours is the one shown.</li>
 </ol>
-<p class="small">The repository file is the only proof needed: only someone who can push there can write it. <code>lns:${esc(e.lns)}</code> is registered and sent only if nobody holds it yet.</p>`
+<p class="small">The repository file is the only proof needed: only someone who can push there can write it. One repository can hold the lines for several apps, one line each.</p>`
     : `<p>This listing's repository isn't on GitHub, so it can't be checked here automatically. Use the <a href="${esc(CLAIM_FORM)}">claim form</a>.</p>`;
   return `<section class="claim" id="claim" data-name="${esc(e.lns)}" data-owner="${gh ? esc(gh[1]) : ""}" data-repo="${gh ? esc(gh[2]) : ""}">
 <h2>Is this yours? Claim it</h2>
-<p>The Names Wallet apps directory listed this app for its developer, in trust. Take it over for free in three steps. <code>lns:${esc(e.lns)}</code> is not registered yet; it is registered and sent to you only if nobody holds it yet.</p>
+<p>The Names Wallet apps directory listed this app for its developer, in trust. Take it over in three steps, and get <code>lns:${esc(e.lns)}</code> with it. It costs you nothing.</p>
 ${how}
 <p class="small">Want it removed instead? <a href="${esc(CLAIM_FORM)}">Ask here</a>.</p>
 </section>`;
@@ -193,12 +248,32 @@ function entryPage(e, s) {
 <table class="files"><thead><tr><th>File</th><th>SHA-256</th></tr></thead><tbody>${app.release.files.map((f) => `<tr><td>${shown(f.file)}</td><td class="mono">${esc(f.sha256)}</td></tr>`).join("")}</tbody></table>`
     : "";
   const live = `lezreg show ${e.isApp ? `--entry ${e.address}` : e.program} --network testnet`;
+  const src = safeUrl(e.source.repo);
   const body = `<p class="crumb"><a href="../../">All entries</a></p>
+<section class="ehead">
+${glyph(e.address, 96)}
+<div class="ehead-main">
 <h1>${title(e)} <span class="ver">${shown(e.version)}</span></h1>
 <div class="row-badges">${badges(e)}</div>
+<p class="ehead-actions">${e.inTrust && e.lns ? `<a class="btn btn-go" href="#claim">Claim this app</a> ` : ""}${src ? `<a class="btn" href="${esc(src)}" rel="nofollow noopener">View source</a> ` : ""}${app?.release?.page && safeUrl(app.release.page) ? `<a class="btn" href="${esc(safeUrl(app.release.page))}" rel="nofollow noopener">Release ${shown(app.release.version)}</a>` : ""}</p>
+</div>
+</section>
+<div class="cols">
+<div class="col-main">
 ${e.description ? `<p class="lede">${shown(e.description)}</p>` : ""}
 ${claimBox(e)}
-<h2>Facts</h2>
+${idlCalls}
+${!e.idl.calls?.length && !app ? `<h2>Interface</h2><p>The IDL is not readable right now (${shown(e.idl.status)}). Its hash is on chain; Basecamp and <code>lezreg</code> fetch it from Logos Storage.</p>` : ""}
+${release}
+${app?.note ? `<h2>Note</h2><p>${shown(app.note)}</p>` : ""}
+<h2>Check it yourself</h2>
+<p>This page is a copy. Read the entry live from the chain:</p>
+<pre class="mono">${esc(live)}</pre>
+${!e.isApp && e.source.repo ? `<p>Rebuild it from source and compare the bytecode: <code>lezreg verify ${esc(e.program)} --network testnet</code></p>` : ""}
+<p>Or open the Registry app in Basecamp, or the <a href="${esc(LIVE)}">live directory</a>.</p>
+</div>
+<aside class="col-side">
+<h2>Details</h2>
 ${facts([
     ["Name", `<code>${shown(e.name)}</code>`],
     app?.developer ? ["Developer", shown(app.developer)] : null,
@@ -219,15 +294,8 @@ ${facts([
     e.revision > 1 ? ["Updated", `${esc(time(e.updatedAt))} (revision ${esc(e.revision)})`] : null,
     ["Entry address", `<code class="mono">${esc(e.address)}</code>`],
   ])}
-${idlCalls}
-${!e.idl.calls?.length && !app ? `<h2>Interface</h2><p>The IDL is not readable right now (${shown(e.idl.status)}). Its hash is on chain; Basecamp and <code>lezreg</code> fetch it from Logos Storage.</p>` : ""}
-${release}
-${app?.note ? `<h2>Note</h2><p>${shown(app.note)}</p>` : ""}
-<h2>Check it yourself</h2>
-<p>This page is a copy. Read the entry live from the chain:</p>
-<pre class="mono">${esc(live)}</pre>
-${!e.isApp && e.source.repo ? `<p>Rebuild it from source and compare the bytecode: <code>lezreg verify ${esc(e.program)} --network testnet</code></p>` : ""}
-<p>Or open the Registry app in Basecamp, or the <a href="${esc(LIVE)}">live directory</a>.</p>
+</aside>
+</div>
 <p class="snap">${snapLine(s)}</p>`;
   return page({ title: `${title(e)} · LEZ Program Registry`, depth: 2, body, description: shown((e.description || "").slice(0, 160)) });
 }
@@ -263,29 +331,48 @@ node tools/browse/build.mjs --in snapshot.json --out site/</pre>
 
 function registerPage(s) {
   const body = `<p class="crumb"><a href="../">All entries</a></p>
-<h1>Register your program or app</h1>
-<p class="lede">Paste your repository address to check its project file, author link, IDL and registry status, and get the exact steps to register it.</p>
-<p class="small">Nothing is sent anywhere except your repository host (GitHub, GitLab or Codeberg) and this site's own snapshot. No account, no login, no server.</p>
+<div class="cols reg-cols">
+<div class="col-main">
+<h1>Register your app or program</h1>
+<p class="lede">Paste your repository. This page reads your project file and shows what your registry entry will say, what's missing, and the exact steps to publish it.</p>
 <form id="reg-form" class="reg-form">
-<div class="field">
-<label for="reg-repo">Repository URL</label>
+<label class="reg-label" for="reg-repo">Your repository</label>
+<div class="reg-row">
 <input id="reg-repo" type="url" class="mono" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo" required>
-<p class="small">GitHub, GitLab or Codeberg https:// address.</p>
+<button type="submit" id="reg-check" class="btn btn-go btn-big">Check repository</button>
 </div>
+<p class="small">GitHub, GitLab or Codeberg. Only your repository host and this site are contacted: no account, no login.</p>
+<details class="reg-more"><summary>Several programs in one repository?</summary>
 <div class="field">
-<label for="reg-name">Program name (optional)</label>
+<label for="reg-name">Program name</label>
 <input id="reg-name" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="my-program">
-<p class="small">Only needed when one repository holds several programs (reads <code>lezreg/&lt;name&gt;.toml</code>).</p>
+<p class="small">Reads <code>lezreg/&lt;name&gt;.toml</code> instead of <code>lezreg.toml</code>.</p>
 </div>
-<div class="reg-actions">
-<button type="submit" id="reg-check" class="btn-primary">Check repository</button>
-<span id="reg-status" role="status"></span>
-</div>
+</details>
+<p class="reg-actions"><span id="reg-status" role="status"></span></p>
 </form>
 <div id="reg-out"></div>
+</div>
+<aside class="col-side how">
+<h2>How it works</h2>
+<ol class="how-steps">
+<li><strong>Add a project file.</strong> A <code>lezreg.toml</code> at the top of your repository names your program and its interface. <code>lezreg init --detect</code> writes one.</li>
+<li><strong>Name yourself as the author.</strong> Put your account under <code>[deploy] author</code>. It links your repository to your entry, so people can see the entry really is yours.</li>
+<li><strong>Approve it once.</strong> In Basecamp: Registry, + Add, Fill from repository. Or run <code>lezreg</code>. Your account signs, and the entry is live on the chain.</li>
+</ol>
+<pre class="mono">[program]
+name = "my-program"
+version = "0.1.0"
+idl = "idl/my-program.json"
+
+[deploy]
+author = "Public/&lt;your account&gt;"</pre>
+<p class="small">Anyone can register, and nobody approves entries. Already listed by the Names Wallet apps directory? <a href="../?show=trust">Claim your app</a> instead.</p>
+</aside>
+</div>
 <p class="snap">${snapLine(s)}</p>`;
   return page({
-    title: "Register yours · LEZ Program Registry",
+    title: "Register your app · LEZ Program Registry",
     depth: 1,
     body,
     description: "Check a GitHub, GitLab or Codeberg repository and get the exact Basecamp or lezreg steps to register it.",

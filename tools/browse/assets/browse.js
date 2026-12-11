@@ -4,7 +4,8 @@ const $ = (id) => document.getElementById(id);
 
 // ── Search and filters ─────────────────────────────────────────────────────────────────────
 const q = $("q");
-const rows = [...document.querySelectorAll("#rows .row")];
+const rows = [...document.querySelectorAll("[data-sec] .row")];
+const secs = [...document.querySelectorAll("[data-sec]")];
 if (q && rows.length) {
   let chip = "";
   const chips = [...document.querySelectorAll("[data-chip]")];
@@ -16,7 +17,8 @@ if (q && rows.length) {
       r.hidden = !ok;
       if (ok) shown++;
     }
-    $("count").textContent = shown === rows.length ? "" : `Showing ${shown} of ${rows.length}.`;
+    for (const sec of secs) sec.hidden = !sec.querySelector(".row:not([hidden])");
+    $("count").textContent = shown === rows.length ? "" : shown ? `Showing ${shown} of ${rows.length}.` : "Nothing matches. Try fewer words, or show All.";
     const u = new URL(location.href);
     if (q.value) u.searchParams.set("q", q.value); else u.searchParams.delete("q");
     if (chip) u.searchParams.set("show", chip); else u.searchParams.delete("show");
@@ -38,8 +40,8 @@ if (q && rows.length) {
 }
 
 // ── Claim a held-in-trust name ─────────────────────────────────────────────────────────────
-// The same rule as the Rust SDK's parse_claim_proof: exactly one line
-// `transfer lns:<name> to <account>` (blank lines and # comments aside).
+// The same rule as the daily claim run: every line is `transfer lns:<name> to <account>` (blank
+// lines and # comments aside), one per name, so one repository can hold the claims of several apps.
 const claim = $("claim");
 if (claim && claim.dataset.owner) {
   const name = claim.dataset.name;
@@ -84,13 +86,18 @@ if (claim && claim.dataset.owner) {
       if (!res.ok) return say(`GitHub answered ${res.status}. Try again in a minute.`, false);
       const body = (await res.text()).slice(0, 4096);
       const lines = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
-      if (lines.length !== 1) return say("The file must hold exactly one line: the transfer line above.", false);
-      const parts = lines[0].split(/\s+/);
-      if (parts.length !== 4 || parts[0].toLowerCase() !== "transfer" || parts[2].toLowerCase() !== "to") return say("The file's line isn't in the form: transfer lns:<name> to <account>.", false);
-      if (parts[1].toLowerCase() !== `lns:${name}`) return say(`The file names ${parts[1]}, not lns:${name}.`, false);
-      if (bare(parts[3]) !== bare(acct.value)) return say("The file names a different account than the one you typed. The name goes to the account in the file.", false);
+      const accounts = new Set();
+      for (const l of lines) {
+        const parts = l.split(/\s+/);
+        if (parts.length !== 4 || parts[0].toLowerCase() !== "transfer" || parts[2].toLowerCase() !== "to" || !parts[1].toLowerCase().startsWith("lns:"))
+          return say("A line in the file isn't in the form: transfer lns:<name> to <account>. Every line must be.", false);
+        if (parts[1].toLowerCase() === `lns:${name}`) accounts.add(bare(parts[3]));
+      }
+      if (!accounts.size) return say(`The file has no line for lns:${name}. Add the line above (one line per app).`, false);
+      if (accounts.size > 1) return say(`The file names two different accounts for lns:${name}. Keep one line for it.`, false);
+      if (![...accounts][0] || [...accounts][0] !== bare(acct.value)) return say("The file names a different account than the one you typed. The name goes to the account in the file.", false);
       if (step3) step3.classList.add("step-ready");
-      say(`Found ✓ Your repository names ${bare(acct.value).slice(0, 6)}… for lns:${name}. At 09:00 US Eastern we register lns:${name} (if nobody holds it yet) and transfer it to that account for free. Next: step 3 below.`, true);
+      say(`Found ✓ Your repository names ${bare(acct.value).slice(0, 6)}… for lns:${name}. At the next daily run (09:00 US Eastern) we register lns:${name} for a year and send it to that account, if nobody holds the name yet. Next: step 3 below.`, true);
     } catch {
       say("Couldn't reach GitHub. Check your connection and try again.", false);
     } finally {

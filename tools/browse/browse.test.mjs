@@ -47,7 +47,7 @@ check("no javascript: link", !/href="javascript:/i.test(html));
 check("no credentials in a link", !/href="[^"]*user:pw@/.test(html));
 check("bidi override shown as an escape", !html.includes("‮") && html.includes("\\u{202e}"));
 check("the claim box is there with 3-step flow and register link",
-  html.includes('id="claim"') && html.includes("github.com/o/r") && html.includes('id="claim-step3"') && html.includes("../../register/?repo=https%3A%2F%2Fgithub.com%2Fo%2Fr") && html.includes("09:00 US Eastern") && html.includes("only if nobody holds it yet") && html.includes("Want it removed instead?"));
+  html.includes('id="claim"') && html.includes("github.com/o/r") && html.includes('id="claim-step3"') && html.includes("../../register/?repo=https%3A%2F%2Fgithub.com%2Fo%2Fr") && html.includes("09:00 US Eastern") && html.includes("for one year, paid by us") && html.includes("Want it removed instead?"));
 check("no inline script or handler anywhere", !/<script>[^<]/.test(html) && !/\son[a-z]+="/i.test(html));
 check("safeUrl refuses odd URLs", [safeUrl("http://a.com"), safeUrl("https://127.0.0.1/x"), safeUrl("https://a.com/x?y"), safeUrl("https://a.com/\"x")].every((x) => x === null) && safeUrl("https://github.com/o/r") === "https://github.com/o/r");
 check("esc escapes the five", esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;");
@@ -58,8 +58,10 @@ check("CSP connect-src allows self, raw GitHub, GitLab, Codeberg",
 const regHtml = readFileSync(join(out, "register", "index.html"), "utf8");
 check("register page builds with register.js and no inline script",
   regHtml.includes('id="reg-form"') && regHtml.includes('src="../assets/register.js"') && !/<script>/.test(regHtml));
-check("header links Register yours to register/",
-  readFileSync(join(out, "index.html"), "utf8").includes('href="./register/">Register yours</a>'));
+check("header has a Register your app button to register/",
+  readFileSync(join(out, "index.html"), "utf8").includes('<a class="btn btn-go" href="./register/">Register your app</a>'));
+check("every entry has a fingerprint with no inline style",
+  /<svg class="glyph g[0-5]"/.test(readFileSync(join(out, "index.html"), "utf8")) && !/ style=/.test(readFileSync(join(out, "index.html"), "utf8")));
 check("sdk/js files copied to assets/",
   files.some((f) => f.endsWith("/assets/lezreg.js")) && files.some((f) => f.endsWith("/assets/app_registry.js")) && files.some((f) => f.endsWith("/assets/register.js")));
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
