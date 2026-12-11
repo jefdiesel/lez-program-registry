@@ -1,0 +1,55 @@
+// node tools/browse/browse.test.mjs: builds the site from a hostile snapshot and checks that nothing
+// from the chain reaches a page unescaped (entries are written by anyone).
+import { readFileSync, readdirSync, statSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+const out = mkdtempSync(join(tmpdir(), "lezreg-browse-"));
+process.argv.push("--out", out);
+const { build, safeUrl, esc } = await import("./build.mjs");
+
+let failed = 0;
+const check = (what, ok) => {
+  if (!ok) failed++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+};
+
+const evil = `<script>alert(1)</script>"><img src=x onerror=alert(2)>‮gnp.exe`;
+const A = "4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry";
+const base = {
+  seq: 1, kind: "community", program: A, author: A, registrant: A, version: "1.0.0", authorLabel: evil, lns: "evil",
+  tags: ["in-trust", "app"], inTrust: true, frozen: false, revision: 1, registeredAt: 1796837561963, updatedAt: 1796837561963,
+  imageId: "00", build: { binary: evil }, idlRef: { sha256: "00", size: 1 }, isApp: false, header: null, freshness: "no-program",
+  idl: { kind: "ok", status: "ok", format: evil, from: "git", calls: [{ name: evil, args: [{ name: evil, label: evil }] }] },
+  repoLink: { status: "no-author", repo: "javascript:alert(3)", ref: "HEAD", path: evil },
+};
+const snap = {
+  format: "lezreg-browse/1", takenAt: "2026-12-11T17:00:00Z", rpc: "https://testnet.lez.logos.co", registry: A, lastBlock: 1, total: 3, git: true,
+  entries: [
+    { ...base, address: A, name: "evil", description: evil, source: { repo: "javascript:alert(3)", commit: "ab", dockerRoot: "." },
+      app: { title: evil, developer: evil, repo: null, catalog: "https://user:pw@evil.example/x", needs: [evil], release: { version: evil, page: "https://evil.example/\"onmouseover=alert(4)", files: [{ file: evil, sha256: evil }] }, note: evil, trust: { holder: evil, claimRepo: "https://github.com/o/r" } } },
+    { ...base, address: "../../../etc", name: "x" },
+    { ...base, address: "5bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", name: "../x" },
+  ],
+};
+
+const n = build(snap);
+check("entries with a bad address or name get no page", n === 1);
+const files = [];
+const walk = (d) => readdirSync(d).forEach((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : files.push(join(d, f))));
+walk(out);
+const html = files.filter((f) => f.endsWith(".html")).map((f) => readFileSync(f, "utf8")).join("\n");
+check("no injected script tag", !/<script>alert/i.test(html) && (html.match(/<script /g) ?? []).every(Boolean) && !html.includes("<script>"));
+// Attribute values are escaped (no raw quote inside), so blanking them leaves only real markup.
+const markup = html.replace(/="[^"]*"/g, '=""');
+check("no injected element or attribute", !/<img|<[^>]*\son[a-z]+=/i.test(markup));
+check("no javascript: link", !/href="javascript:/i.test(html));
+check("no credentials in a link", !/href="[^"]*user:pw@/.test(html));
+check("bidi override shown as an escape", !html.includes("‮") && html.includes("\\u{202e}"));
+check("the claim box is there", html.includes('id="claim"') && html.includes("github.com/o/r"));
+check("no inline script or handler anywhere", !/<script>[^<]/.test(html) && !/\son[a-z]+="/i.test(html));
+check("safeUrl refuses odd URLs", [safeUrl("http://a.com"), safeUrl("https://127.0.0.1/x"), safeUrl("https://a.com/x?y"), safeUrl("https://a.com/\"x")].every((x) => x === null) && safeUrl("https://github.com/o/r") === "https://github.com/o/r");
+check("esc escapes the five", esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;");
+check("CSP header has no unsafe-inline", /script-src 'self'/.test(readFileSync(join(out, "_headers"), "utf8")) && !/unsafe/.test(readFileSync(join(out, "_headers"), "utf8")));
+console.log(failed ? `${failed} FAILED` : "ALL PASS");
+process.exit(failed ? 1 : 0);
