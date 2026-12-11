@@ -83,6 +83,24 @@ button:disabled { opacity: .5; cursor: default; }
 .btn-light:hover { background: rgba(244, 242, 236, .1); }
 .cta .agent-btns { margin: 10px 0 0 !important; }
 .retired { padding: 10px 14px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+/* Developer pages */
+.dev-hero { padding: 12px 0 4px; }
+.dev-hero h1 { font-size: clamp(1.875rem, 3.6vw, 2.75rem); line-height: 1.06; letter-spacing: -.03em; margin: 8px 0 14px; max-width: 22ch; }
+.dev-progress { display: flex; align-items: center; gap: 14px; margin: 18px 0 0; }
+.dev-progress progress { appearance: none; -webkit-appearance: none; flex: 0 1 360px; min-width: 120px; height: 12px; border: 0; border-radius: 6px; background: var(--line); overflow: hidden; }
+.dev-progress progress::-webkit-progress-bar { background: var(--line); border-radius: 6px; }
+.dev-progress progress::-webkit-progress-value { background: var(--orange); border-radius: 6px; }
+.dev-progress progress::-moz-progress-bar { background: var(--orange); border-radius: 6px; }
+.dev-held { margin: 28px 0 0; padding: 18px 20px; border: 2px solid var(--orange); border-radius: 16px; background: var(--card); }
+.dev-held h2 { margin: 0 0 8px; }
+.dev-held pre { background: var(--paper); margin: 4px 0 12px; }
+.dev-held .small { margin: 12px 0 0; }
+.dev-progress label { white-space: nowrap; }
+.sec-lede { margin: -4px 0 14px; color: var(--dim); max-width: 70ch; }
+.dev-tile .tile-foot .btn { padding: 6px 14px; }
+.dev-tile.dev-registered { border-color: var(--ink); }
+.dev-tile.dev-held { border-color: var(--orange); }
+.dev-foot { margin: 40px 0 24px; }
 .cta-alt { font-size: .9375rem; opacity: .85; margin-bottom: 0 !important; }
 
 /* Sections. */

@@ -19,6 +19,7 @@ const opt = (k, d = null) => {
 const IN = opt("--in", "snapshot.json");
 const OUT = opt("--out", "site");
 const LIVE = opt("--live", "https://nameswallet.app/apps/");
+const DEVS = opt("--devs", null);
 const CLAIM_FORM = "https://github.com/jefdiesel/lez-program-registry/issues/new?template=claim-app.yml";
 
 /**
@@ -91,7 +92,7 @@ export function glyph(seed, size = 48) {
   return `<svg class="glyph g${h[0] % 6}" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect class="glyph-bg" width="48" height="48" rx="12"/>${cells.join("")}</svg>`;
 }
 
-function page({ title: t, body, depth, canonical = "", description = "", script = "browse.js" }) {
+function page({ title: t, body, depth, canonical = "", description = "", script = "browse.js", noindex = false }) {
   const up = depth ? "../".repeat(depth) : "./";
   return `<!doctype html>
 <html lang="en">
@@ -101,6 +102,7 @@ function page({ title: t, body, depth, canonical = "", description = "", script 
 <title>${t}</title>
 ${description ? `<meta name="description" content="${description}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}
+${noindex ? `<meta name="robots" content="noindex">` : ""}
 <link rel="stylesheet" href="${up}assets/browse.css">
 <script type="module" src="${up}assets/${esc(script)}"></script>
 </head>
@@ -392,13 +394,136 @@ author = "Public/&lt;your account&gt;"</pre>
   });
 }
 
+// ── Developer pages (/dev/<slug>/): one person's apps and programs, and how far along they are ──
+
+/** A repository as `github.com/<owner>/<repo>`, lower case, for comparing. */
+export const repoKey = (r) =>
+  String(r ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^(?!github\.com\/)/, "github.com/").replace(/\/+$/, "").replace(/\.git$/, "");
+
+/** A repository's https address, keeping its case (`owner/repo` means GitHub). */
+export const repoUrl = (r) => `https://${String(r ?? "").trim().replace(/^https?:\/\//i, "").replace(/^(?!github\.com\/)/i, "github.com/").replace(/\/+$/, "").replace(/\.git$/, "")}`;
+
+/**
+ * Where each of a developer's apps and programs stands in the registry: `registered` (an entry
+ * not held in trust), `held` (listed in trust by the directory, waiting for a claim) or `new`.
+ * An app matches an entry from the same repository with its module name, or any app entry from
+ * that repository when the repository holds only this one app. Retired (delisted) entries don't count.
+ */
+export function devStatus(dev, entries) {
+  const live = entries.filter((e) => !e.tags.includes("delisted"));
+  const perRepo = new Map();
+  for (const a of dev.apps) perRepo.set(repoKey(a.repo), (perRepo.get(repoKey(a.repo)) ?? 0) + 1);
+  const of = (list) => {
+    const own = list.find((e) => !e.inTrust);
+    const held = list.find((e) => e.inTrust);
+    return own ? { state: "registered", entry: own } : held ? { state: "held", entry: held } : { state: "new", entry: null };
+  };
+  const apps = dev.apps.map((a) => {
+    const k = repoKey(a.repo);
+    const m = live.filter((e) => e.isApp && repoKey(e.source.repo) === k && (e.name === a.module || perRepo.get(k) === 1));
+    return { ...a, siblings: perRepo.get(k), ...of(m) };
+  });
+  const programs = (dev.programs ?? []).map((p) => ({ ...p, ...of(live.filter((e) => !e.isApp && repoKey(e.source.repo) === repoKey(p.repo))) }));
+  return { apps, programs };
+}
+
+/** The prompt that hands a developer's remaining repositories to their coding agent. */
+export function devPrompt(apps, programs) {
+  const url = repoUrl;
+  const held = apps.filter((a) => a.state === "held");
+  const todo = new Map();
+  for (const x of [...apps, ...programs].filter((x) => x.state === "new")) {
+    const k = url(x.repo);
+    todo.set(k, [...(todo.get(k) ?? []), x.module ?? x.title]);
+  }
+  const lines = [
+    "Help me register my projects in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agents.md first and follow it for each repository below, one at a time. Never handle my keys, and stop at each dry run so I can send it myself.",
+  ];
+  if (held.length) {
+    lines.push("", "Listed for me in trust: claim these first (agents.md step 5), then register them from my account:");
+    for (const a of held) lines.push(`- ${url(a.repo)} (lns:${a.entry.lns}, module ${a.module})`);
+  }
+  if (todo.size) {
+    lines.push("", "Not in the registry yet:");
+    for (const [k, mods] of todo) lines.push(mods.length > 1 ? `- ${k} (${mods.length} apps: ${mods.join(", ")})` : `- ${k}`);
+  }
+  return lines.join("\n");
+}
+
+function devTile(x, isProgram = false) {
+  const href = `../../register/?repo=${encodeURIComponent(repoUrl(x.repo))}`;
+  const status =
+    x.state === "registered"
+      ? `<span class="b b-ok">Registered</span>`
+      : x.state === "held"
+        ? `<span class="b b-trust">Listed for you in trust</span>`
+        : `<span class="b b-plain">Not registered yet</span>`;
+  const action =
+    x.state === "registered"
+      ? `<a class="btn" href="../../e/${esc(x.entry.address)}/">See the entry</a>`
+      : x.state === "held"
+        ? `<a class="btn btn-go" href="../../e/${esc(x.entry.address)}/#claim">Claim it</a>`
+        : `<a class="btn btn-go" href="${esc(href)}">Register</a>`;
+  const seed = x.entry ? x.entry.address : `${repoKey(x.repo)}#${x.module ?? x.title}`;
+  const more = !isProgram && x.siblings > 1 ? ` <span class="small">One of ${esc(x.siblings)} apps in this repository.</span>` : "";
+  return `<li class="tile dev-tile dev-${esc(x.state)}">
+<div class="tile-top">${glyph(seed, 52)}<p class="tile-head"><span class="row-name">${shown(x.title)}</span>${x.version ? `<span class="ver">${shown(x.version)}</span>` : isProgram ? `<span class="ver">LEZ program</span>` : ""}</p></div>
+<p class="tile-desc">${shown(x.desc)}</p>
+<p class="row-meta">${A(repoUrl(x.repo), repoText(repoUrl(x.repo)))}${more}</p>
+<div class="tile-foot"><div class="row-badges">${status}</div>${action}</div>
+</li>`;
+}
+
+function devPage(dev, s) {
+  const { apps, programs } = devStatus(dev, s.entries);
+  const all = [...apps, ...programs];
+  const done = all.filter((x) => x.state === "registered").length;
+  const held = apps.filter((a) => a.state === "held");
+  const left = all.filter((x) => x.state !== "registered");
+  const what = [apps.length ? `${apps.length} Basecamp app${apps.length === 1 ? "" : "s"}` : "", programs.length ? `${programs.length} LEZ program${programs.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  const heldBox = held.length
+    ? `<section class="dev-held" aria-labelledby="held-h">
+<h2 id="held-h">Listed for you, waiting for your claim</h2>
+<p>The Names Wallet apps directory listed ${held.length === 1 ? "this app" : "these apps"} for you, in trust. To take ${held.length === 1 ? "it" : "them"} over, commit a file <code>.well-known/lns-claim.txt</code> on the default branch, one line per app:</p>
+${[...new Set(held.map((a) => repoKey(a.repo)))].map((k) => `<p class="small">In ${A(repoUrl(held.find((a) => repoKey(a.repo) === k).repo), repoText(repoUrl(held.find((a) => repoKey(a.repo) === k).repo)))}:</p>
+<pre class="mono">${held.filter((a) => repoKey(a.repo) === k).map((a) => `transfer lns:${esc(a.entry.lns)} to &lt;your account&gt;`).join("\n")}</pre>`).join("\n")}
+<p>At the next daily run (09:00 US Eastern), the directory sends ${held.map((a) => `<code>lns:${esc(a.entry.lns)}</code>`).join(", ")} to that account. Then register the app from that account, and our listing retires: the entry you sign is the one that counts as yours. ${held.length === 1 ? `<a href="../../e/${esc(held[0].entry.address)}/#claim">Check your claim file</a>.` : ""}</p>
+</section>`
+    : "";
+  const body = `<p class="crumb"><a href="../../">All entries</a></p>
+<section class="dev-hero">
+<h1>${shown(dev.name)}: your work, ready for the LEZ Program Registry</h1>
+<p class="lede">We went through ${(dev.scanned ?? [dev.github]).map((o) => A(`https://github.com/${o}`, `github.com/${shown(o)}`)).join(" and ")} and found ${esc(what)} that belong in the registry. Register each one from your own account: one approval, testnet gas only, and the entry shows as yours. This page updates within 15 minutes of each one.</p>
+<div class="dev-progress"><progress id="dev-meter" max="${all.length}" value="${done}"></progress><label for="dev-meter"><strong>${done} of ${all.length}</strong> registered</label></div>
+</section>
+${heldBox}
+${
+  left.length
+    ? `<section class="agent dev-agent" aria-labelledby="agent-h">
+<h2 id="agent-h">Let your coding agent do the rest</h2>
+<p>Paste this into an agent that can open your repositories. It follows our <a href="../../agents.md">agent guide</a>, prepares each entry and stops before anything is sent: you approve every one.</p>
+<pre id="agent-prompt" class="mono">${devPrompt(apps, programs).split("\n").map(esc).join("\n")}</pre>
+<p class="agent-btns"><button type="button" id="agent-copy" class="btn btn-go">Copy prompt</button> <span id="agent-result" role="status"></span></p>
+</section>`
+    : `<p class="lede">Everything here is registered. Thank you.</p>`
+}
+${apps.length ? `<section class="list-sec" aria-labelledby="apps-h"><h2 class="sec-h" id="apps-h">Your apps <span class="sec-n">${apps.length}</span></h2>
+<p class="sec-lede">Register opens our register page with the repository filled in. It reads <code>metadata.json</code> and <code>lezreg.toml</code> and gives the exact command, or the Basecamp steps.</p>
+<ul class="rows tiles">${apps.map((a) => devTile(a)).join("\n")}</ul></section>` : ""}
+${programs.length ? `<section class="list-sec" aria-labelledby="progs-h"><h2 class="sec-h" id="progs-h">Your programs <span class="sec-n">${programs.length}</span></h2>
+<p class="sec-lede">A deployed program is registered with <code>lezreg adopt</code>; one not deployed yet, with <code>lezreg publish</code>. The register page tells you which.</p>
+<ul class="rows tiles">${programs.map((p) => devTile(p, true)).join("\n")}</ul></section>` : ""}
+<p class="small dev-foot">Something missing or wrong here? Reply to the message that sent you this link. ${snapLine(s)}</p>`;
+  return page({ title: `${esc(dev.name)} · LEZ Program Registry`, depth: 2, body, noindex: true });
+}
+
 function write(rel, text) {
   const p = join(OUT, rel);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, text);
 }
 
-export function build(s) {
+export function build(s, devs = []) {
   rmSync(OUT, { recursive: true, force: true });
   const entries = s.entries.filter((e) => isB58(e.address) && isName(e.name));
   write("index.html", index({ ...s, entries }));
@@ -412,6 +537,7 @@ export function build(s) {
   for (const [name, list] of byName) {
     write(`p/${name}/index.html`, list.length === 1 ? entryPage(list[0], s).replace(`<link rel="stylesheet"`, `<link rel="canonical" href="../../e/${esc(list[0].address)}/">\n<link rel="stylesheet"`) : namePage(name, list, s));
   }
+  for (const dev of devs) if (/^[a-z0-9-]{1,40}$/.test(dev.slug)) write(`dev/${dev.slug}/index.html`, devPage(dev, { ...s, entries }));
   write("snapshot.json", JSON.stringify(s));
   write(
     "404.html",
@@ -437,6 +563,7 @@ export function build(s) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const s = JSON.parse(readFileSync(IN, "utf8"));
-  const n = build(s);
+  const devs = DEVS ? JSON.parse(readFileSync(DEVS, "utf8")).devs ?? [] : [];
+  const n = build(s, devs);
   console.log(`${n} entry pages -> ${OUT}`);
 }

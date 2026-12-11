@@ -67,5 +67,34 @@ check("every entry has a fingerprint with no inline style",
   /<svg class="glyph g[0-5]"/.test(readFileSync(join(out, "index.html"), "utf8")) && !/ style=/.test(readFileSync(join(out, "index.html"), "utf8")));
 check("sdk/js files copied to assets/",
   files.some((f) => f.endsWith("/assets/lezreg.js")) && files.some((f) => f.endsWith("/assets/app_registry.js")) && files.some((f) => f.endsWith("/assets/register.js")));
+
+// ── developer pages ──
+{
+  const { devStatus, devPrompt, repoKey, repoUrl } = await import("./build.mjs");
+  const E = (name, repo, inTrust, isApp = true, extra = {}) => ({ name, isApp, inTrust, tags: inTrust ? ["app", "in-trust"] : ["app"], source: { repo }, address: name + "Addr", lns: name, ...extra });
+  const dev = { slug: "x", name: "X", github: "X", apps: [
+    { title: "Bubble", module: "bubble", repo: "X/bubble2rln" },
+    { title: "Arcade", module: "arcade", repo: "X/gamekit" },
+    { title: "Skyway", module: "skyway", repo: "X/gamekit" },
+    { title: "Kym", module: "kym", repo: "X/kym" },
+  ], programs: [{ title: "wall", repo: "X/joke-wall" }] };
+  const entries = [
+    E("bubble", "https://github.com/x/bubble2rln/", true),
+    E("arcade", "https://github.com/X/gamekit", false),
+    E("other", "https://github.com/X/gamekit", false),
+    E("kym_old", "https://github.com/X/kym", false, true, { tags: ["app", "delisted"] }),
+    E("wallprog", "https://github.com/X/joke-wall.git", false, false),
+  ];
+  const { apps, programs } = devStatus(dev, entries);
+  const st = Object.fromEntries(apps.map((a) => [a.module, a.state]));
+  check("dev: held in trust", st.bubble === "held");
+  check("dev: registered by module name in a shared repo", st.arcade === "registered");
+  check("dev: shared repo, other module not matched", st.skyway === "new");
+  check("dev: delisted entry doesn't count", st.kym === "new");
+  check("dev: program by repo", programs[0].state === "registered");
+  check("dev: repoKey normalises", repoKey("https://GitHub.com/X/a.git/") === repoKey("X/a") && repoUrl("X/a") === "https://github.com/X/a");
+  const pr = devPrompt(apps, programs);
+  check("dev prompt: claim first, then the rest, case kept", pr.includes("agents.md") && pr.includes("lns:bubble") && pr.includes("https://github.com/X/gamekit") && pr.includes("https://github.com/X/kym") && !pr.includes("joke-wall") && pr.indexOf("lns:bubble") < pr.indexOf("Not in the registry yet"));
+}
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
 process.exit(failed ? 1 : 0);
