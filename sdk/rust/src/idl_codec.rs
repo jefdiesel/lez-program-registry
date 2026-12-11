@@ -17,6 +17,10 @@ use crate::idl_format;
 
 type R<T> = Result<T, String>;
 
+/// How deep types may nest when decoding (`option`, `vec`, `array` and each `defined` count one).
+/// Real IDLs stay far below this; a type that contains itself hits it instead of the stack.
+pub const MAX_DEPTH: usize = 64;
+
 /// An IDL document, in any of the formats this SDK knows.
 #[derive(Clone, Copy)]
 pub struct Idl<'a> {
@@ -253,7 +257,20 @@ impl<'a> Idl<'a> {
     }
 
     /// Decode one IDL-typed value from a byte slice.
+    /// Decodes one value of type `ty` from the front of `bytes`. The IDL and the bytes may both
+    /// come from a stranger, so nothing here can abort the process: lengths never reserve more
+    /// than the bytes left, every element must consume input, and types nest at most
+    /// [`MAX_DEPTH`] deep (a type that contains itself is an error, not a stack overflow).
     pub fn decode(&self, ty: &Value, bytes: &mut &[u8]) -> R<Value> {
+        self.decode_at(ty, bytes, 0)
+    }
+
+    fn decode_at(&self, ty: &Value, bytes: &mut &[u8], depth: usize) -> R<Value> {
+        if depth > MAX_DEPTH {
+            return Err(format!(
+                "types nest more than {MAX_DEPTH} deep (a type that contains itself?)"
+            ));
+        }
         if let Some(p) = ty.as_str() {
             return self.decode_primitive(p, bytes);
         }
@@ -263,7 +280,7 @@ impl<'a> Idl<'a> {
         if let Some(inner) = obj.get("option") {
             return match take(bytes, 1)?[0] {
                 0 => Ok(Value::Null),
-                1 => self.decode(inner, bytes),
+                1 => self.decode_at(inner, bytes, depth + 1),
                 x => Err(format!("bad option tag {x}")),
             };
         }
@@ -272,28 +289,36 @@ impl<'a> Idl<'a> {
             if inner == "u8" {
                 return Ok(json!(hex(take(bytes, n)?)));
             }
-            let mut items = Vec::with_capacity(n);
-            for _ in 0..n {
-                items.push(self.decode(inner, bytes)?);
-            }
-            return Ok(Value::Array(items));
+            return self.decode_items(inner, n, bytes, depth);
         }
         if let Some(arr) = obj.get("array") {
             let inner = &arr[0];
-            let n = arr[1].as_u64().ok_or("array length")? as usize;
+            let n = usize::try_from(arr[1].as_u64().ok_or("array length")?)
+                .map_err(|_| "array length too large")?;
             if inner == "u8" {
                 return Ok(json!(hex(take(bytes, n)?)));
             }
-            let mut items = Vec::with_capacity(n);
-            for _ in 0..n {
-                items.push(self.decode(inner, bytes)?);
-            }
-            return Ok(Value::Array(items));
+            return self.decode_items(inner, n, bytes, depth);
         }
         if let Some(name) = obj.get("defined").and_then(Value::as_str) {
-            return self.decode_defined(name, bytes);
+            return self.decode_defined(name, bytes, depth + 1);
         }
         Err(format!("unsupported type {ty}"))
+    }
+
+    /// `n` values of `inner` (a vec's or an array's items). `n` comes from the data or the IDL, so
+    /// it reserves no more than the bytes left, and an item that consumes nothing is refused
+    /// (Borsh refuses collections of zero-size items too), so a huge `n` ends at the data's end.
+    fn decode_items(&self, inner: &Value, n: usize, bytes: &mut &[u8], depth: usize) -> R<Value> {
+        let mut items = Vec::with_capacity(n.min(bytes.len()));
+        for _ in 0..n {
+            let before = bytes.len();
+            items.push(self.decode_at(inner, bytes, depth + 1)?);
+            if bytes.len() == before {
+                return Err("a collection of items that take no bytes".into());
+            }
+        }
+        Ok(Value::Array(items))
     }
 
     fn typedef(&self, name: &str) -> R<&'a Value> {
@@ -369,14 +394,14 @@ impl<'a> Idl<'a> {
         }
     }
 
-    fn decode_defined(&self, name: &str, bytes: &mut &[u8]) -> R<Value> {
+    fn decode_defined(&self, name: &str, bytes: &mut &[u8], depth: usize) -> R<Value> {
         let def = self.typedef(name)?;
         match def["kind"].as_str() {
             Some("struct") => {
                 let mut out = Map::new();
                 for f in def["fields"].as_array().map_or(&[][..], Vec::as_slice) {
                     let field = f["name"].as_str().ok_or("field name")?;
-                    out.insert(field.into(), self.decode(&f["type"], bytes)?);
+                    out.insert(field.into(), self.decode_at(&f["type"], bytes, depth)?);
                 }
                 Ok(Value::Object(out))
             }
@@ -391,7 +416,7 @@ impl<'a> Idl<'a> {
                 let mut fields = Map::new();
                 for f in variant["fields"].as_array().map_or(&[][..], Vec::as_slice) {
                     let field = f["name"].as_str().ok_or("field name")?;
-                    fields.insert(field.into(), self.decode(&f["type"], bytes)?);
+                    fields.insert(field.into(), self.decode_at(&f["type"], bytes, depth)?);
                 }
                 if fields.is_empty() {
                     Ok(json!(name))
@@ -682,5 +707,52 @@ mod tests {
         assert_eq!(bytes.len(), 32);
         let back = idl.decode_named("Frozen", &bytes).unwrap();
         assert_eq!(back["entry"], json!(bs58::encode([2u8; 32]).into_string()));
+    }
+
+    /// Hostile IDLs and data are errors, never an abort or a stack overflow.
+    #[test]
+    fn hostile_lengths_and_nesting_are_errors() {
+        let root = json!({
+            "version": "2",
+            "types": [
+                {"name": "Empty", "kind": "struct", "fields": []},
+                {"name": "Loop", "kind": "struct", "fields": [{"name": "again", "type": {"defined": "Loop"}}]},
+                {"name": "List", "kind": "struct", "fields": [
+                    {"name": "v", "type": "u8"},
+                    {"name": "next", "type": {"option": {"defined": "List"}}}
+                ]}
+            ]
+        });
+        let idl = Idl::new(&root);
+        let dec = |ty: Value, bytes: &[u8]| {
+            let mut rest = bytes;
+            idl.decode(&ty, &mut rest)
+        };
+        // A vec length of 4,294,967,295 with 4 bytes left: an error at the data's end, no huge reservation.
+        assert!(dec(json!({"vec": "u32"}), &[0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0]).is_err());
+        // An array length from the IDL far past memory.
+        assert!(dec(json!({"array": ["u32", u64::MAX]}), &[0u8; 16]).is_err());
+        assert!(dec(json!({"array": ["u8", u64::MAX]}), &[0u8; 16]).is_err());
+        // 4 billion items that take no bytes each: refused at once.
+        let e = dec(
+            json!({"vec": {"defined": "Empty"}}),
+            &[0xff, 0xff, 0xff, 0xff],
+        )
+        .unwrap_err();
+        assert!(e.contains("take no bytes"), "{e}");
+        assert!(dec(json!({"array": [{"defined": "Empty"}, u64::MAX]}), &[]).is_err());
+        // A type that contains itself: the depth limit, not a stack overflow.
+        let e = idl.decode_named("Loop", &[1, 2, 3]).unwrap_err();
+        assert!(e.contains("nest"), "{e}");
+        let e = idl.decode_named("List", &[1u8; 400]).unwrap_err();
+        assert!(e.contains("nest"), "{e}");
+        // Real nesting below the limit still decodes.
+        let ok = idl.decode_named("List", &[7, 1, 8, 0]).unwrap();
+        assert_eq!(ok, json!({"v": 7, "next": {"v": 8, "next": null}}));
+        // Ordinary collections are unchanged.
+        assert_eq!(
+            dec(json!({"vec": "u16"}), &[2, 0, 0, 0, 1, 0, 2, 0]).unwrap(),
+            json!([1, 2])
+        );
     }
 }
