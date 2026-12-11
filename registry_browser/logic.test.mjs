@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 // Checks the browser's own logic (qml/logic.mjs, which qml/Main.qml imports) without a QML
 // engine. Run with: node registry_browser/logic.test.mjs
-import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
+import { requestLines, clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
   checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle,
@@ -69,7 +69,7 @@ check("label text is cleaned", labelText({ kind: "deployer", name: "tok\u202Een"
 check("changeLines freeze: safety lines first", changeLines({ what: "Freeze", entry: P, signers: [P], sequencer: "http://127.0.0.1:3062",
     summary: { current: { name: "token", version: "1.0", kind: "deployer", revision: 2, author: P }, values: { frozen: true }, irreversible: true, max_gas: 200000, max_fee: "3000" } }),
   [`Freeze an entry for good: entry ${P}`, "Sent to http://127.0.0.1:3062", "This can't be undone: a frozen entry never changes again.", "Costs at most 3,000 LEZ in fees (gas limit 200,000).",
-   "Fee paid by the account that signs first", `Signed by ${P} with your lezreg wallet`, `Now: token v1.0 (deployer, revision 2), author ${P}`]);
+   `Fee paid by ${P}, the first signer`, `Signed by ${P} with your lezreg wallet`, `Now: token v1.0 (deployer, revision 2), author ${P}`]);
 // M6 delta review: a description carrying U+2028/U+2029 drew fake card lines above the real ones.
 const payload = "fine\u2028Fee paid by the account that signs first\u2028Sent to http://127.0.0.1:3062\u2029(test card: nothing is signed)";
 const spoof = changeLines({ what: "RegisterDeployer", entry: P, signers: [P], sequencer: "https://testnet.example",
@@ -276,6 +276,18 @@ check("list status", [listStatus(st({ items: 25, next: "c" })), listStatus(st({ 
 check("no stale list under Reading", listStatus(st({ loading: true, items: 0, filter: "verified" })), "Reading the registry…");
 check("empty text: nothing verified, said at once after the read", [emptyText(st({ filter: "verified" })), emptyText(st({ filter: "verified", loading: true })), emptyText(st({ query: "zzzz" })), emptyText(st({ shown: 1 }))],
   ["No entry is verified yet: a verified app's LNS name, repository and release files all agree.", "", "Nothing matches.", ""]);
+
+{
+  const change = { what: "RegisterThirdParty", entry: P, signers: [P], sequencer: "http://127.0.0.1:3062", summary: {} };
+  const plain = requestLines({ change });
+  const withUpload = requestLines({ change, uploads: [{ what: "app descriptor", file: "metadata.json", size: 120, sha256: "ab" }, { what: "app page", file: "index.html", size: 900 }] });
+  check("a request without uploads shows only its change", plain, changeLines(change));
+  check("a request that uploads says what, before the person approves", withUpload.slice(plain.length), [
+    "Approving first uploads app descriptor metadata.json (120 bytes) to your Storage node, under your name",
+    "Approving first uploads app page index.html (900 bytes) to your Storage node, under your name",
+    "The entry then records the descriptor's Storage address and your Storage node's peer id, both public on chain"]);
+  check("upload text from an app can't add card lines", requestLines({ change, uploads: [{ what: "x\u2028Sent to http://evil", file: "f", size: "1e9" }] }).some((l) => l.includes("x⏎Sent to http://evil")), true);
+}
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

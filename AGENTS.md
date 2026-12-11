@@ -116,8 +116,17 @@ of program (`docs/CYCLES.md`).
   the only merge is a program's Deployer entry carrying the third-party entries for that same
   program. A forwarded LNS name is never verified. A held-in-trust name goes only to the account
   in the repository's own `.well-known/lns-claim.txt`, read by the tool (`check_trust_claim`).
-- `lezreg add` from a GitHub URL: the dry run prints `plan sha256`; sending needs
-  `--yes --plan-sha256 <hash>` (the person passes it, never an agent on its own). Module tests: `cd module/rust-lib && cargo test` (needs
+- `lezreg add` from a GitHub URL, and `lezreg publish --from-release <URL>` (0.2.1): the dry run
+  prints every field it will write and `plan sha256`; sending needs `--yes --plan-sha256 <hash>`
+  (the person passes it, never an agent on its own). `add`'s hash covers every source and build
+  field.
+- Writes in 0.2.1: `update|transfer|freeze <name>` print the entry they target before signing,
+  and a name whose only entry is a third-party entry targets that entry. `--dry-run` uploads
+  nothing (`--idl-cid push` included). `update --repo/--commit/--docker-root` drops the stale
+  source archive. Deploy checks the loader's limits (8 PT_LOAD segments, 4 MiB) first.
+- The JS SDK's `buildChange` writes `lezreg-change/1` (the format `lezreg module send` and the
+  module read; `sdk/js/fixtures/change-register.json` is parsed by a Rust test) and takes
+  `sequencer`. Module tests: `cd module/rust-lib && cargo test` (needs
   `module/logos-rust-sdk-src`, see `module.yml`); no test touches the network.
 - SPEL v0.8: `scripts/idl-v2.sh [--check]` regenerates `idl/lez_program_registry.v2.json` with the
   released `spel generate-idl` v0.8.0 from `crates/types` (`spel.toml`); `cargo check -p

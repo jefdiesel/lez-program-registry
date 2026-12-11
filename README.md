@@ -527,8 +527,13 @@ jobs:
   artifact and, on a tag, attached to the release. Then, on your machine:
 
 ```sh
-lezreg publish --from-release https://github.com/<you>/<repo>/releases/tag/<tag>   # or a local directory
+lezreg publish --from-release https://github.com/<you>/<repo>/releases/tag/<tag> --dry-run
+lezreg publish --from-release https://github.com/<you>/<repo>/releases/tag/<tag> --yes --plan-sha256 <the hash it printed>
 ```
+
+The dry run prints every field the release will write (program, author, immutable, label,
+description, tags, source, build) and a plan SHA-256. From a URL, the send needs that hash, so a
+release that changed after you read it is refused. A local directory needs no hash.
 
 It downloads the three files (following the release host's redirect), checks their sizes and
 sha256s against the payload, the binary's image id, that the IDL is canonical, and, when run in

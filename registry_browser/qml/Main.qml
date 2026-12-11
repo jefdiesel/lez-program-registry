@@ -778,7 +778,7 @@ Item {
                                 color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(14); font.weight: Font.DemiBold
                             }
                             Repeater {
-                                model: Logic.changeLines(modelData.change)
+                                model: Logic.requestLines(modelData)
                                 Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; text: modelData; color: root.dim; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(13) }
                             }
                             Flow {
