@@ -5,7 +5,7 @@ import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
   checkInput, fetchedLine, uploadedText, withVerdict, withRepoLink, repoSlug, repoLinkRow, repoFillResult, repoLinkNote, shownStatus, hasConfusableTitle,
-  versionText, groupDigits, isZeroHex, costLine, linkUrl, metadataUrl, changeGroups, planView, planAuthorLabel, planWarningText, trustListing, moduleGuessHint, ACCOUNT_HELP,
+  versionText, groupDigits, isZeroHex, costLine, linkUrl, metadataUrl, changeGroups, planView, planAuthorLabel, planWarningText, trustListing, claimLine, claimFileStatus, claimPrefill, moduleGuessHint, ACCOUNT_HELP,
   CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL, openableUrl, wantsAllPages, listStatus, emptyText } from "./qml/logic.mjs";
 
 let failures = 0;
@@ -251,13 +251,47 @@ check("in-trust: the row says Listed in trust, not a bare Listed", rowPills(trus
 check("in-trust: a bound held-in-trust verdict keeps its own badge", rowPills(ua)[0].text, "Held in trust");
 check("in-trust: a tag is a claim, never the held-in-trust status", shownStatus(trustRow.verdict, trustRow), "listed");
 const tl = trustListing(trustRow, trustRow.verdict);
-check("in-trust: says who listed it and for whom", [tl.title, tl.text.startsWith("The apps directory listed this app from its public repository"), tl.text.includes("who has not claimed it yet"), tl.text.includes(shortId(Q))], ["Listed in trust for its developer", true, true, true]);
-check("in-trust: the claim steps (Names Wallet, metadata author, app record, the issue form)", [tl.steps.length, /Names Wallet/.test(tl.steps[0]), tl.steps[0].includes("lns://yayvesting"), /"author": "lns:<your name>"/.test(tl.steps[1]), /lezreg app record/.test(tl.steps[2]), /Claim my listed app/.test(tl.steps[3]), /lezreg claim vesting_ui/.test(tl.steps[3]), tl.url],
-  [4, true, true, true, true, true, true, "https://github.com/jefdiesel/lez-program-registry/issues/new/choose"]);
-check("in-trust: no adopt step for an app with no program", tl.steps.some((l) => /adopt/.test(l)), false);
-check("in-trust: an app with its own program gets the adopt step", trustListing(Object.assign({}, trustRow, { hasProgram: true, program: P }), null).steps.some((l) => l.includes(`lezreg adopt ${P}`)), true);
-check("in-trust: a name held in trust adds the claim file step", trustListing(trustRow, { failed_check: "lns_held_in_trust" }).steps.some((l) => l.includes(".well-known/lns-claim.txt")), true);
+check("in-trust: says who listed it, not registered yet, only if nobody holds it", [tl.title, tl.text.startsWith("The Names Wallet apps directory listed this app for its developer"), tl.text.includes("only if nobody holds it yet"), tl.text.includes(shortId(Q))], ["Is this yours? Claim it", true, true, true]);
+check("in-trust: three-step claim wording", [tl.step1.startsWith("1."), tl.step2.includes(".well-known/lns-claim.txt") && tl.step2.includes("github.com/yayguru/lez-vesting"), tl.step3.includes("09:00 US Eastern") && tl.step3.includes("lns:yayvesting") && tl.step3.includes("only if nobody holds it yet"), tl.note.includes("only proof needed"), tl.url],
+  [true, true, true, true, "https://github.com/jefdiesel/lez-program-registry/issues/new/choose"]);
 check("in-trust: none for a verified or untagged entry", [trustListing(Object.assign({}, trustRow, { isVerified: true })), trustListing(up)], [null, null]);
+check("claimLine builds exact transfer line and rejects junk", [
+  claimLine("yayvesting", "Public/" + P),
+  claimLine("yayvesting", Q),
+  claimLine("yayvesting", "bad").ok,
+  claimLine("yayvesting", "bad").line,
+  claimLine("", P).ok,
+], [
+  { ok: true, line: `transfer lns:yayvesting to ${P}`, bareAccount: P },
+  { ok: true, line: `transfer lns:yayvesting to ${Q}`, bareAccount: Q },
+  false,
+  "transfer lns:yayvesting to <your account>",
+  false,
+]);
+check("claimFileStatus handles found, mismatched account, missing, invalid, off, not_in_trust", [
+  claimFileStatus({ status: "found", name: "yayvesting", account: P }, "yayvesting", "Public/" + P).found,
+  claimFileStatus({ status: "found", name: "yayvesting", account: P }, "yayvesting", "Public/" + P).text.includes("09:00 US Eastern"),
+  claimFileStatus({ status: "found", name: "yayvesting", account: P }, "yayvesting", Q).found,
+  claimFileStatus({ status: "found", name: "yayvesting", account: P }, "yayvesting", Q).text.includes("different account"),
+  claimFileStatus({ status: "missing" }, "yayvesting", P).tone,
+  claimFileStatus({ status: "invalid", reason: "bad\u202e\nline" }, "yayvesting", P),
+  claimFileStatus({ status: "off" }, "yayvesting", P).text.includes("Settings"),
+  claimFileStatus({ status: "not_in_trust", reason: "not held" }, "yayvesting", P).text,
+], [true, true, false, true, "warn", { found: false, text: "bad⏎line", tone: "bad" }, true, "not held"]);
+check("claimPrefill reads repo, module, version, description, lnsName", claimPrefill(ua), {
+  repo: "https://github.com/merkle-groot/bosphorus",
+  module: "bosphorus_ui",
+  version: "0.2.0",
+  description: "A lending app",
+  lnsName: "bosphorus",
+});
+check("claimPrefill skips unreleased version and cleans untrusted strings", claimPrefill(Object.assign({}, trustRow, { version: "unreleased", entry: Object.assign({}, trustRow.entry, { version: "unreleased", description: "Desc\u202e\nx" }) })), {
+  repo: "https://github.com/yayguru/lez-vesting",
+  module: "vesting_ui",
+  version: "",
+  description: "Desc⏎x",
+  lnsName: "yayvesting",
+});
 // Links: only public https addresses open in the browser.
 check("linkUrl", [linkUrl("https://github.com/yayguru/lez-vesting"), linkUrl("http://github.com/a/b"), linkUrl("javascript:alert(1)"), linkUrl("https://127.0.0.1/x"), linkUrl("")],
   ["https://github.com/yayguru/lez-vesting", "", "", "", ""]);

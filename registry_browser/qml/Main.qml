@@ -43,6 +43,9 @@ Item {
     property var claim: null           // check_app for it: the live three-check verdict (module-fetched)
     property bool claimBusy: false
     property string claimLgx: ""       // a downloaded .lgx to check its release files against
+    property string claimAccount: ""   // held-in-trust claim step 1 account (pre-filled from myAccount, editable)
+    property var claimFileResult: null // check_claim_file reply for the open held-in-trust entry
+    property bool claimFileBusy: false
     // The + Add form (right pane): one screen, one approval.
     property bool adding: false
     property string addRepo: ""
@@ -245,6 +248,8 @@ Item {
         selected = u
         resolved = null; idl = null; label = null; community = []
         claim = null; claimBusy = false; claimLgx = ""
+        claimAccount = myAccount; claimFileResult = null; claimFileBusy = false
+        claimAccountField.text = myAccount
         change = null
         editVersion = u.entry ? u.entry.version : ""
         editDescription = u.entry ? u.entry.description : ""
@@ -299,6 +304,28 @@ Item {
         }, 60000)
     }
 
+    /// Checks a held-in-trust entry's claim repository for `.well-known/lns-claim.txt` at HEAD.
+    function checkClaimFile() {
+        var u = selected
+        if (!u || !u.address) return
+        unsay("detail-trust")
+        claimFileBusy = true
+        claimFileResult = null
+        ask("check_claim_file", [u.address], function(v) {
+            if (root.selected !== u) return
+            claimFileBusy = false
+            claimFileResult = v
+        }, function(e, code) {
+            if (root.selected !== u) return
+            claimFileBusy = false
+            if (code === "no_module" || /unknown method|no such method|method .*not found|not a method/i.test(e)) {
+                say("This program_registry module is older than claim-file checks. Update it from the catalog.", "detail-trust")
+                return
+            }
+            say("Could not check the repository: " + e + (code ? " (" + code + ")" : ""), "detail-trust")
+        }, 30000)
+    }
+
     // ── + Add ───────────────────────────────────────────────────────────
     readonly property var addForm: ({ repo: addRepo, module: addModule, version: addVersion, description: addDescription, publisher: myAccount, program: addProgram, deployer: addDeployer,
                                       lgxPath: addLgx, useName: addUseName, lnsName: addName, allowRemote: remote && remoteOk })
@@ -318,6 +345,22 @@ Item {
         nameCheck = null
         stubOpen = false
         adding = true
+    }
+
+    /// Opens + Add pre-filled from a held-in-trust listing (repository, module, version, description).
+    function startAddFromListing(u) {
+        var pre = Logic.claimPrefill(u)
+        var acct = Logic.accountText(claimAccount)
+        startAdd()
+        if (acct) { myAccount = acct; accountField.text = acct }
+        addRepo = pre.repo; repoField.text = pre.repo
+        addModule = pre.module; moduleField.text = pre.module
+        addVersion = pre.version; addVersionField.text = pre.version
+        addDescription = pre.description; addDescField.text = pre.description
+        addProgram = ""; programField.text = ""
+        addDeployer = false
+        if (pre.lnsName) { addUseName = true; addName = pre.lnsName; nameField.text = pre.lnsName }
+        formEdited()
     }
 
     function checkName() {
@@ -1056,33 +1099,76 @@ Item {
                             color: root.ink; wrapMode: Text.Wrap; font.family: root.sans; font.pixelSize: root.px(14)
                         }
 
-                        // Listed by the apps directory for its developer: what that means, and
-                        // how the developer claims it.
+                        // Listed by the apps directory for its developer: three-step claim flow.
                         Rectangle {
+                            id: trustCard
                             visible: !!detail.trust
                             Layout.fillWidth: true
                             implicitHeight: trustCol.implicitHeight + 16
                             radius: 6; color: Qt.rgba(root.brass.r, root.brass.g, root.brass.b, 0.10); border.color: root.brass
+                            readonly property var lineInfo: detail.trust ? Logic.claimLine(detail.trust.lnsName, root.claimAccount) : ({ ok: false, line: "", bareAccount: "" })
+                            readonly property var fileState: detail.trust ? Logic.claimFileStatus(root.claimFileResult, detail.trust.lnsName, root.claimAccount) : ({ found: false, text: "", tone: "dim" })
                             ColumnLayout {
                                 id: trustCol
-                                anchors.fill: parent; anchors.margins: 8; spacing: 5
+                                anchors.fill: parent; anchors.margins: 8; spacing: 6
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.title : ""
                                        color: root.ink; font.family: root.sans; font.pixelSize: root.px(15); font.weight: Font.DemiBold }
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.text : ""
                                        color: root.ink; font.family: root.sans; font.pixelSize: root.px(13) }
-                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Are you its developer? Claim it:"
-                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold; Layout.topMargin: 4 }
-                                Repeater {
-                                    model: detail.trust ? detail.trust.steps : []
-                                    Text { textFormat: Text.PlainText; required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData
-                                           color: root.ink; font.family: root.sans; font.pixelSize: root.px(13) }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.step1 : ""
+                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold; Layout.topMargin: 2 }
+                                Field {
+                                    id: claimAccountField
+                                    Layout.fillWidth: true
+                                    monospace: true
+                                    text: root.claimAccount
+                                    placeholder: "Public/… (your account)"
+                                    onEdited: { root.claimAccount = text.trim(); root.claimFileResult = null; root.unsay("detail-trust") }
+                                }
+                                Text { textFormat: Text.PlainText
+                                    visible: root.claimAccount !== "" && !Logic.accountText(root.claimAccount)
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    text: "That doesn't look like an account (Public/ followed by about 44 letters and digits)."
+                                    color: root.alarm; font.family: root.sans; font.pixelSize: root.px(12)
+                                }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.step2 : ""
+                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold; Layout.topMargin: 2 }
+                                Rectangle {
+                                    visible: trustCard.lineInfo.line !== ""
+                                    Layout.fillWidth: true
+                                    implicitHeight: claimLineText.implicitHeight + 12
+                                    radius: 6; color: root.slate; border.color: root.line
+                                    Text { textFormat: Text.PlainText
+                                        id: claimLineText
+                                        anchors.fill: parent; anchors.margins: 6
+                                        wrapMode: Text.WrapAnywhere
+                                        text: trustCard.lineInfo.line
+                                        color: root.ink; font.family: root.mono; font.pixelSize: root.px(12)
+                                    }
                                 }
                                 Flow {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Action { label: "Open the claim form"; strong: true; onPressed: root.openLink(Logic.CLAIM_ISSUE_URL, "detail-trust") }
-                                    Action { label: "Copy its address"; onPressed: root.copyText(Logic.CLAIM_ISSUE_URL, "detail-trust") }
+                                    Action { label: "Copy the line"; enabledNow: trustCard.lineInfo.ok; onPressed: root.copyText(trustCard.lineInfo.line, "detail-trust") }
+                                    Action { label: root.claimFileBusy ? "Checking…" : "Check my repository"; strong: true; enabledNow: !root.claimFileBusy && !!(detail.trust && detail.trust.lnsName); onPressed: root.checkClaimFile() }
                                 }
+                                Text { textFormat: Text.PlainText
+                                    visible: trustCard.fileState.text !== ""
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    text: trustCard.fileState.text
+                                    color: root.toneColor(trustCard.fileState.tone)
+                                    font.family: root.sans; font.pixelSize: root.px(13); font.weight: Font.DemiBold
+                                }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.step3 : ""
+                                       color: root.ink; font.family: root.sans; font.pixelSize: root.px(13); Layout.topMargin: 2 }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Action { label: "Add your own entry"; strong: trustCard.fileState.found; enabledNow: !!(root.config && root.config.registry) && root.unifiedOk; onPressed: root.startAddFromListing(detail.u) }
+                                    Action { label: "Want it removed instead?"; onPressed: root.openLink(Logic.CLAIM_ISSUE_URL, "detail-trust") }
+                                }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: detail.trust ? detail.trust.note : ""
+                                       color: root.dim; font.family: root.sans; font.pixelSize: root.px(12) }
                                 NoticeText { at: "detail-trust" }
                             }
                         }

@@ -450,25 +450,87 @@ export function rowPills(u) {
   return out;
 }
 
+/** The one-line claim file content for a held-in-trust LNS name and account. */
+export function claimLine(lnsName, account) {
+  const n = lnsNameText(lnsName);
+  if (!n) return { ok: false, line: "", bareAccount: "" };
+  const a = accountText(account);
+  if (!a) return { ok: false, line: `transfer lns:${n} to <your account>`, bareAccount: "" };
+  return { ok: true, line: `transfer lns:${n} to ${a}`, bareAccount: a };
+}
+
+/** Turns a `check_claim_file` module reply into `{found, text, tone}` for the detail pane. */
+export function claimFileStatus(resp, expectedName, typedAccount) {
+  if (!resp || !resp.status) return { found: false, text: "", tone: "dim" };
+  const s = String(resp.status);
+  if (s === "off") return { found: false, text: "Off: repository reads are turned off in Settings.", tone: "dim" };
+  if (s === "not_in_trust") return { found: false, text: resp.reason ? clean(resp.reason) : "This entry is not held in trust.", tone: "dim" };
+  if (s === "missing") return { found: false, text: "Not there yet: the repository has no .well-known/lns-claim.txt on its default branch. GitHub can take a minute to show a new commit.", tone: "warn" };
+  if (s === "invalid") return { found: false, text: resp.reason ? clean(resp.reason) : "The claim file is not valid.", tone: "bad" };
+  if (s === "found") {
+    const gotName = clean(resp.name || expectedName || "");
+    const gotAcct = accountText(resp.account);
+    const wantAcct = accountText(typedAccount);
+    if (wantAcct && gotAcct && gotAcct !== wantAcct) {
+      return {
+        found: false,
+        text: `The file names a different account (${shortId(gotAcct)}) than the one typed above. The name goes to the account in the file.`,
+        tone: "warn",
+      };
+    }
+    const who = gotAcct ? shortId(gotAcct) : clean(resp.account);
+    return {
+      found: true,
+      text: `Found ✓ Your repository names ${who} for lns:${gotName}. At the next daily run (09:00 US Eastern), the directory registers lns:${gotName} (only if nobody holds it yet) and transfers it to that account for free.`,
+      tone: "good",
+    };
+  }
+  return { found: false, text: resp.reason ? clean(resp.reason) : "", tone: "dim" };
+}
+
+/** Fields from a held-in-trust listing used to pre-fill the + Add form. */
+export function claimPrefill(u) {
+  const d = (u && u.descriptor) || null;
+  const e = (u && u.entry) || null;
+  const rawRepo = (d && d.trust && d.trust.claim_repo) || (d && d.repo) || (e && e.source && e.source.repo) || (u && u.repo) || "";
+  const rawVer = (u && u.version && u.version !== "unreleased") ? u.version : (e && e.version && e.version !== "unreleased") ? e.version : "";
+  const rawDesc = (d && d.description) || (e && e.description) || "";
+  return {
+    repo: clean(rawRepo),
+    module: clean((u && u.module) || (e && e.name) || ""),
+    version: clean(rawVer),
+    description: clean(rawDesc),
+    lnsName: clean((u && u.lnsName) || (d && d.lns_name) || ""),
+  };
+}
+
 /** For a listing the apps directory made in trust for its developer (and not verified): what it
- *  is, in plain words, and how the developer claims it (README, docs/APPS.md, the claim-app issue
- *  form). `{title, text, steps}`, or null for any other entry. Only steps the docs give. */
+ *  is, in plain words, and the three-step claim flow. Returns null for any other entry. */
 export function trustListing(u, verdict) {
   if (!u || !u.claimsInTrust || u.isVerified) return null;
   const name = u.lnsName ? clean(u.lnsName) : "";
-  const module = clean(u.module);
-  let text = "The apps directory listed this app from its public repository so people can find it, and keeps the listing in trust for the app's developer, who has not claimed it yet. "
-    + "It is not the developer's own entry and vouches for no files: check the repository before you install anything.";
-  if (u.author) text += ` (The entry says this of itself, with its "in-trust" tag; it was written by account ${shortId(u.author)}.)`;
-  const steps = [];
-  steps.push(`1. Register your LNS name in the Names Wallet${name ? ` (this listing suggests lns://${name}; a name you already hold works too)` : ""}.`);
-  const held = verdict && (verdict.failed_check === "lns_held_in_trust" || (verdict.leg1_lns && verdict.leg1_lns.check === "lns_held_in_trust"));
-  if (held && name) steps.push(`   lns://${name} is held in trust for you: commit .well-known/lns-claim.txt containing "transfer lns:${name} to <your account id>" and the directory moves the name to you for free.`);
-  steps.push(`2. Put "author": "lns:<your name>" in metadata.json on your repository's default branch, and publish a release with its .lgx.`);
-  steps.push(`3. Vouch for the release from your name: lezreg app record <your .lgx> --upload prints a names set-text line; run it (your name signs it).`);
-  if (u.hasProgram && u.program) steps.push(`   Its own LEZ program, if you deployed it: lezreg adopt ${clean(u.program)} registers you as its deployer (header key in your wallet).`);
-  steps.push(`4. Open the "Add, claim or remove a Basecamp app" form (Claim my listed app). Your entry then shows as vouched for by your name and this listing goes away. lezreg claim ${module} says which check still fails.`);
-  return { title: "Listed in trust for its developer", text: text, steps: steps, url: CLAIM_ISSUE_URL };
+  const d = u.descriptor || null;
+  const e = u.entry || null;
+  const claimRepo = clean((d && d.trust && d.trust.claim_repo) || (d && d.repo) || (e && e.source && e.source.repo) || u.repo || "");
+  const slug = claimRepo ? repoSlug(claimRepo) : "your repository";
+  let text = "The Names Wallet apps directory listed this app for its developer, in trust. "
+    + "It is not the developer's own entry and vouches for no files: check the repository before installing. "
+    + "Take it over for free in three steps.";
+  if (name) text += ` lns:${name} is not registered yet; it is registered and sent to you only if nobody holds it yet.`;
+  if (u.author) text += ` (Listed by account ${shortId(u.author)}.)`;
+  const nameRef = name ? `lns:${name}` : "your LNS name";
+  return {
+    title: "Is this yours? Claim it",
+    text: text,
+    lnsName: name,
+    claimRepo: claimRepo,
+    claimRepoSlug: slug,
+    step1: "1. Your account (the one your wallet signs with):",
+    step2: `2. Commit .well-known/lns-claim.txt to ${slug} on its default branch containing this one line, then press Check my repository:`,
+    step3: `3. At the next daily run (09:00 US Eastern), the directory account registers ${nameRef} (only if nobody holds it yet) and transfers it to that account, for free. Then register your app from that same account below; once your entry exists, the daily run retires this directory listing so yours is the one shown.`,
+    note: "The repository file is the only proof needed: only someone who can push there can write it.",
+    url: CLAIM_ISSUE_URL,
+  };
 }
 
 /** The row's second line: lns://name · program id (or "app") · #seq. */
