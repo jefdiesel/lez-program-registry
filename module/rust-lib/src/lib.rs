@@ -220,6 +220,12 @@ pub trait ProgramRegistryModule: Send + 'static {
     /// `LEZREG_NO_GIT=1`), fetches nothing and returns `{status: "off", ...}`.
     fn inspect_repo(&mut self, input_json: String) -> String;
 
+    /// Checks a held-in-trust entry's claim repository for `.well-known/lns-claim.txt` at `HEAD`.
+    /// Reads `trust.claim_repo` from the entry's descriptor, fetches with the GitHub reader
+    /// (respecting the `git` setting), parses with `parse_claim_proof`, and returns
+    /// `{status: found|missing|invalid|off|not_in_trust, name, account, reason}`.
+    fn check_claim_file(&mut self, entry: String) -> String;
+
     /// Called once the module is wired to the host.
     fn on_context_ready(&mut self, _ctx: &RustModuleContext) {}
 }
@@ -1002,6 +1008,111 @@ fn inspect_repo_core(input: &Value, http: &dyn github::Http, git_on: bool) -> wr
         "metadata_note": metadata_note,
         "project_note": project_note,
     }))
+}
+
+/// Pure core of `check_claim_file(entry)`: reads `trust.claim_repo` from the entry's descriptor,
+/// fetches `.well-known/lns-claim.txt` at `HEAD` via `github.rs` (respecting `git_on`), parses
+/// with `parse_claim_proof`, and returns
+/// `{status: found|missing|invalid|off|not_in_trust, name, account, reason}`.
+fn check_claim_file_core(
+    entry: &lezreg_sdk::types::Entry,
+    descriptor: Option<&lezreg_sdk::AppDescriptor>,
+    http: &dyn github::Http,
+    git_on: bool,
+) -> Value {
+    let expected_name = descriptor
+        .and_then(|d| d.lns_name.clone())
+        .or_else(|| lezreg_sdk::app_verify::parse_lns_author_claim(&entry.author_label).ok().flatten());
+    let trust = descriptor.and_then(|d| d.trust.as_ref());
+    let in_trust = match trust {
+        Some(t) => t.in_trust,
+        None => entry.tags.iter().any(|t| t == lezreg_sdk::app_descriptor::TAG_IN_TRUST),
+    };
+    if !in_trust {
+        return json!({
+            "status": "not_in_trust",
+            "name": expected_name,
+            "account": Value::Null,
+            "reason": "this entry is not held in trust",
+        });
+    }
+    let claim_repo = match trust
+        .and_then(|t| t.claim_repo.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(r) => r,
+        None => {
+            return json!({
+                "status": "not_in_trust",
+                "name": expected_name,
+                "account": Value::Null,
+                "reason": "the entry's descriptor has no trust.claim_repo",
+            });
+        }
+    };
+    if !git_on {
+        return json!({
+            "status": "off",
+            "name": expected_name,
+            "account": Value::Null,
+            "reason": GIT_OFF_NOTE,
+        });
+    }
+    let (owner, repo) = match github::github_repo(claim_repo) {
+        Some(pair) => pair,
+        None => {
+            return json!({
+                "status": "invalid",
+                "name": expected_name,
+                "account": Value::Null,
+                "reason": format!("claim repository '{}' is not a GitHub https:// URL", clean(claim_repo)),
+            });
+        }
+    };
+    match github::fetch_claim_file(http, &owner, &repo) {
+        lezreg_sdk::ClaimFileInput::Missing => json!({
+            "status": "missing",
+            "name": expected_name,
+            "account": Value::Null,
+            "reason": "the repository has no .well-known/lns-claim.txt on its default branch",
+        }),
+        lezreg_sdk::ClaimFileInput::Unavailable(why) => json!({
+            "status": "invalid",
+            "name": expected_name,
+            "account": Value::Null,
+            "reason": clean(&why),
+        }),
+        lezreg_sdk::ClaimFileInput::Fetched(text) | lezreg_sdk::ClaimFileInput::Given(text) => {
+            match lezreg_sdk::parse_claim_proof(&text) {
+                Err(why) => json!({
+                    "status": "invalid",
+                    "name": expected_name,
+                    "account": Value::Null,
+                    "reason": clean(&why),
+                }),
+                Ok((claimed_name, dest)) => {
+                    let account_str = dest.to_base58();
+                    if let Some(ref exp) = expected_name {
+                        if claimed_name != *exp {
+                            return json!({
+                                "status": "invalid",
+                                "name": claimed_name,
+                                "account": account_str,
+                                "reason": format!("the file names lns:{claimed_name}, not lns:{exp}"),
+                            });
+                        }
+                    }
+                    json!({
+                        "status": "found",
+                        "name": claimed_name,
+                        "account": account_str,
+                        "reason": Value::Null,
+                    })
+                }
+            }
+        }
+    }
 }
 
 /// What `confirm_add` puts on Logos Storage for a planned add, by the plan's `change_id`: the
@@ -2398,6 +2509,74 @@ impl ProgramRegistryModule for ProgramRegistry {
             }
             let http = lezreg_sdk::git_idl::GitHttp::default();
             inspect_repo_core(&input, &http, git_on)
+        })())
+    }
+
+    fn check_claim_file(&mut self, entry: String) -> String {
+        reply_coded((|| {
+            let trimmed = entry.trim();
+            let addr = AccountId::from_base58(trimmed)
+                .ok_or_else(|| writes::Failure::input(format!("entry '{}' is not an account id", clean(trimmed))))?;
+            let caller = calling();
+            let me = caller.identity();
+            let is_trusted = trusted(&caller);
+            let now = now_ms();
+            let calls = if is_trusted { CHECK_CALLS_PER_MINUTE_TRUSTED } else { CHECK_CALLS_PER_MINUTE };
+            if !take_allowance(&CHECK_CALLS, &me, calls, now)? {
+                return Err(writes::Failure::new("rate_limited", "this app asked for too many checks in the last minute: try again shortly"));
+            }
+            let e = self
+                .reader()
+                .map_err(|e| writes::Failure::new("no_registry", e))?
+                .entry(&addr)
+                .map_err(|e| writes::Failure::new("transport", e.to_string()))?
+                .ok_or_else(|| writes::Failure::input(format!("{} holds no registry entry", addr.to_base58())))?;
+            let cached_desc = self
+                .app_checks
+                .values()
+                .filter(|c| c.fresh(now))
+                .find(|c| {
+                    c.verdict
+                        .binding
+                        .as_ref()
+                        .is_some_and(|b| b.descriptor_sha256 == e.idl.sha256 && b.module == e.name)
+                        && c.descriptor.is_some()
+                })
+                .and_then(|c| c.descriptor.clone());
+            let desc = match cached_desc {
+                Some(d) => Some(d),
+                None => {
+                    let s = std::time::Duration::from_secs;
+                    let cfg = FetchConfig {
+                        storage_api: Some(self.storage_api.clone()),
+                        backoff: Vec::new(),
+                        timeouts: lezreg_sdk::storage::Timeouts { manifest: s(2), stream: s(3), dial: s(1) },
+                        git_fallback: false,
+                        ..FetchConfig::default()
+                    };
+                    let fetched = idl::fetch_idl(&e.idl, &cfg);
+                    fetched
+                        .idl()
+                        .and_then(|v| lezreg_sdk::AppDescriptor::extract_from_idl(v).ok().flatten())
+                        .filter(|d| d.module == e.name)
+                }
+            };
+            let git_on = self.git_on();
+            if git_on {
+                if !take_allowance(
+                    &APP_CHECKS,
+                    &me,
+                    if is_trusted { APP_CHECKS_PER_MINUTE_TRUSTED } else { APP_CHECKS_PER_MINUTE },
+                    now,
+                )? {
+                    return Err(writes::Failure::new(
+                        "rate_limited",
+                        "this app read too many repositories in the last minute: try again shortly",
+                    ));
+                }
+            }
+            let http = github::Https::with_user_agent("lezreg-program-registry-module");
+            Ok(check_claim_file_core(&e, desc.as_ref(), &http, git_on))
         })())
     }
 }
@@ -3921,6 +4100,135 @@ mod tests {
         assert_eq!(insp_on["project"]["author"], "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi");
 
         as_caller(logos_rust_sdk::LogosCaller::HostAnchor);
+    }
+
+    #[test]
+    fn check_claim_file_checks_repo_head_and_respects_git_setting() {
+        let dir_acct = AccountId::from_base58("57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD").unwrap();
+        let dev_acct = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
+        let app_prog = lezreg_sdk::app_id_unchecked("bosphorus_ui");
+        let entry = lezreg_sdk::types::Entry {
+            schema: 1,
+            kind: 1,
+            flags: 0,
+            program: app_prog,
+            author: dir_acct,
+            registrant: dir_acct,
+            name: "bosphorus_ui".into(),
+            version: "0.2.0".into(),
+            author_label: "lns:bosphorus".into(),
+            description: "Bosphorus".into(),
+            tags: vec!["app".into(), "in-trust".into()],
+            idl: lezreg_sdk::types::ContentRef::default(),
+            source: lezreg_sdk::types::SourceRef {
+                repo: "https://github.com/o/r".into(),
+                commit: vec![0u8; 20],
+                docker_root: ".".into(),
+                archive: None,
+            },
+            build: lezreg_sdk::types::BuildConfig::default(),
+            image_id: [0u8; 32],
+            registered_at: 0,
+            updated_at: 0,
+            revision: 1,
+        };
+        let desc = lezreg_sdk::AppDescriptor::from_json_value(&json!({
+            "format": "lezreg-app/1",
+            "module": "bosphorus_ui",
+            "title": "Bosphorus",
+            "repo": "https://github.com/o/r",
+            "lns_name": "bosphorus",
+            "trust": {
+                "in_trust": true,
+                "holder": "Names Wallet apps directory",
+                "claim_repo": "https://github.com/o/r"
+            }
+        }))
+        .unwrap();
+        let url = github::claim_file_url("o", "r");
+
+        // 1. Found: valid claim file naming the expected LNS name and developer account.
+        let f_found = github::tests::Fixtures::default()
+            .with(&url, 200, &format!("# claim\ntransfer lns:bosphorus to Public/{dev_acct}\n"));
+        let res = check_claim_file_core(&entry, Some(&desc), &f_found, true);
+        assert_eq!(res["status"], "found", "{res}");
+        assert_eq!(res["name"], "bosphorus");
+        assert_eq!(res["account"], dev_acct);
+        assert!(res["reason"].is_null());
+        assert_eq!(f_found.asked.borrow().as_slice(), [url.clone()]);
+
+        // 2. Missing: 404 at HEAD.
+        let f_missing = github::tests::Fixtures::default();
+        let res = check_claim_file_core(&entry, Some(&desc), &f_missing, true);
+        assert_eq!(res["status"], "missing", "{res}");
+        assert_eq!(res["name"], "bosphorus");
+        assert!(res["account"].is_null());
+
+        // 3. Invalid: malformed content (two transfer lines).
+        let f_bad = github::tests::Fixtures::default().with(
+            &url,
+            200,
+            &format!("transfer lns:bosphorus to {dev_acct}\ntransfer lns:bosphorus to {dev_acct}\n"),
+        );
+        let res = check_claim_file_core(&entry, Some(&desc), &f_bad, true);
+        assert_eq!(res["status"], "invalid", "{res}");
+        assert!(res["account"].is_null());
+        assert!(res["reason"].as_str().unwrap().contains("more than one"));
+
+        // 4. Invalid: file names a different LNS name than the entry's.
+        let f_wrong = github::tests::Fixtures::default()
+            .with(&url, 200, &format!("transfer lns:other to {dev_acct}\n"));
+        let res = check_claim_file_core(&entry, Some(&desc), &f_wrong, true);
+        assert_eq!(res["status"], "invalid", "{res}");
+        assert_eq!(res["name"], "other");
+        assert_eq!(res["account"], dev_acct);
+        assert!(res["reason"].as_str().unwrap().contains("lns:bosphorus"));
+
+        // 5. Invalid: GitHub rate limit (429).
+        let f_429 = github::tests::Fixtures::default().with(&url, 429, "");
+        let res = check_claim_file_core(&entry, Some(&desc), &f_429, true);
+        assert_eq!(res["status"], "invalid", "{res}");
+        assert!(res["reason"].as_str().unwrap().contains("rate"));
+
+        // 6. Off: git_on == false fetches nothing.
+        let f_off = github::tests::Fixtures::default()
+            .with(&url, 200, &format!("transfer lns:bosphorus to {dev_acct}\n"));
+        let res = check_claim_file_core(&entry, Some(&desc), &f_off, false);
+        assert_eq!(res["status"], "off", "{res}");
+        assert_eq!(res["reason"], GIT_OFF_NOTE);
+        assert!(f_off.asked.borrow().is_empty(), "check_claim_file must fetch nothing when git is off");
+
+        // 7. Not in trust: regular entry without trust fetches nothing.
+        let mut normal_entry = entry.clone();
+        normal_entry.tags = vec!["app".into()];
+        let mut normal_desc = desc.clone();
+        normal_desc.trust = None;
+        let f_not = github::tests::Fixtures::default();
+        let res = check_claim_file_core(&normal_entry, Some(&normal_desc), &f_not, true);
+        assert_eq!(res["status"], "not_in_trust", "{res}");
+        assert!(f_not.asked.borrow().is_empty());
+
+        // 8. Descriptor missing trust.claim_repo returns not_in_trust and fetches nothing.
+        let mut no_repo_desc = desc.clone();
+        if let Some(t) = no_repo_desc.trust.as_mut() {
+            t.claim_repo = None;
+        }
+        let res = check_claim_file_core(&entry, Some(&no_repo_desc), &f_not, true);
+        assert_eq!(res["status"], "not_in_trust", "{res}");
+        assert!(f_not.asked.borrow().is_empty());
+
+        // 9. Non-GitHub claim_repo returns invalid and fetches nothing.
+        let mut gitlab_desc = desc.clone();
+        if let Some(t) = gitlab_desc.trust.as_mut() {
+            t.claim_repo = Some("https://gitlab.com/o/r".into());
+        }
+        let res = check_claim_file_core(&entry, Some(&gitlab_desc), &f_not, true);
+        assert_eq!(res["status"], "invalid", "{res}");
+        assert!(f_not.asked.borrow().is_empty());
+
+        // 10. Trait method refuses invalid entry account id.
+        let mut m = fresh();
+        assert_eq!(parsed(&m.check_claim_file("not-an-id".into()))["code"], "bad_input");
     }
 }
 
