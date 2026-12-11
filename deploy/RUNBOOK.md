@@ -135,14 +135,16 @@ From `deploy/state/network.json` / `deployed-ids.env`:
 | lezreg + Rust SDK | `sdk/rust/network-lez-testnet.json` `programs.program_registry` (= `network.json`'s); then `lezreg --network testnet` reaches it |
 | spel | `spel.toml` `address = "R"` (deploy.sh prints the line; `spel deploy --no-save` leaves the file alone) |
 | AGENTS.md / README | "The live registry" table |
-| Basecamp module | builds against this branch's SDK (path dependency); its default network is still `module/rust-lib/network-rc3.json`, and `pin-image.sh` adds the pinned id to `KNOWN_REGISTRY_IMAGES`: add an official-testnet network file and bump the module version (module.yml was not run on this branch) |
+| Basecamp module | done in module 0.5.0: it embeds `module/rust-lib/network-lez-testnet.json` (the same file as the SDK's) as its default network, and `KNOWN_REGISTRY_IMAGES` holds the pinned id `b234bacf…850f` (beside the rc3 image) |
 | Site `/apps/` | `site/apps/network.js` `REGISTRY` on the site branch `apps-official-testnet` |
 
 ## 5. Seeding (optional, after the site switch is decided)
 
-The new registry holds only its self-entry. The six apps listed on our rc3 registry are not on
-the official chain; re-register them with `lezreg migrate` / `lezreg add` from the directory
-account (app-registry plan v2), each about 1.5–2.6 M in fees and reserve (rc3 figures). Their
+On 2026-12-11 the registry held 27 entries (`lezreg --network testnet list`): the self-entry
+(2026-12-02), then 4 more deployer entries and 22 third-party entries registered 2026-12-09. To
+add more apps, use `lezreg migrate` / `lezreg add` from the directory account (app-registry plan
+v2), each about 1.5–3 M in fees (v0.4.1 figures in `docs/CYCLES.md`), with more held as reserve
+while it runs. Their
 LNS `app.<module>` records must exist on the official LNS (registry v8 `7UDc3BkL…TB3U`).
 
 ## 6. How SPEL v0.8 is used

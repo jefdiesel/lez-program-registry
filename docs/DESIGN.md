@@ -1,6 +1,6 @@
 # LEZ Program Registry: final design
 
-Status: final design, 2026-11-02. Target: λPrize LP-0023, LEZ testnet 0.4. The registry targets LEZ `v0.4.0` (`a255b42c`; moved from `v0.4.0-rc3` `bafd07be` on 2026-11-27, and earlier from `v0.4.0-rc1` `1806e873` on 2026-11-13, see §2.7) on a local standalone sequencer, and deploys to public testnet 0.4 once its upgrade lands (LEZ 0.4.0 is released; public testnet upgrade pending). File:line citations below are against rc1 (`lez:`) unless marked.
+Status: final design, 2026-11-02. Target: λPrize LP-0023, LEZ testnet 0.4. The registry targets LEZ `v0.4.1` (`3478211`, the official LEZ testnet's version; earlier `v0.4.0`, `v0.4.0-rc3` `bafd07be` and `v0.4.0-rc1` `1806e873`, see §2.7). It is deployed on Logos's official LEZ testnet (`https://testnet.lez.logos.co`) as `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` since 2026-12-02 (`deploy/RUNBOOK.md`). File:line citations below are against rc1 (`lez:`) unless marked.
 
 **Revised 2026-11-02 after M0 spikes (a) and (d).** Findings F1–F5 (`spikes/spel-idl/RESULT.md`) and N5 plus the measured fees (`spikes/d-deploy-and-register/RESULT.md`) are folded in below. M0 (b) and (c) are replaced by GitHub Actions reproducible builds, and (e) is deferred (§11).
 
@@ -658,7 +658,7 @@ The same extension is the template `lezreg idl gen` writes for third-party progr
 - **Reachability is not solved yet.** A probe of the M2 node on 2026-11-02 showed `nat.reachability: "NotReachable"`, `clientMode: true`, and only `/p2p-circuit` relay addresses. Today it can serve nothing above the relay allowance, so it cannot serve source archives (§4.4). **Decision (2026-11-02): no home port forward** (security), and M0 spike (e) is deferred. The launch path needs no direct reachability: IDLs are capped at 120 KiB and travel over the relay, and source is reachable through the on-chain git repo + commit pointer. Whether to add a fixed-cost VPS pinner (a flat monthly price, no per-request billing) for archives is **decided near launch**; it is not a D-day gate. These nodes are fixed-cost and not on any client's critical path.
 - **`lezreg pin-all` ships before D-day (M3), not post-launch.** It is a self-hostable pinner that walks the registry every few minutes and fetches every IDL and archive with `advertise=true`. Most outside authors will not keep a Storage node online, and a counted entry needs a *resolvable* IDL when an evaluator looks. Our pinners run it, and the README asks integrators to run it too. Its cost is fixed by the walk interval, not by readers.
 - `lezreg pin <program|--all-verified>` fetches with `advertise=true`, turning any user's node into an extra provider. More providers help with discovery bug `logos-storage-nim#1556`.
-- **Authors without a node.** `lezreg storage up` downloads the pinned Storage v0.5.3 release binary, starts it with a long `--block-ttl` and a fixed API port, and waits for non-empty `debug/info.addrs`. Inside Basecamp, `storage_module`'s node is used instead. `lezreg publish` `connect`s that node to the `pin_peers` and keeps it up for two pinner walk intervals (default 30 min, `--hold`), so a pinner can fetch the new CIDs before the author's node goes away. **(unverified)** whether a remote pinner's copy can be confirmed from the author's side; until then the CLI prints a reminder to run `lezreg idl <program>` from another machine. `lezreg doctor` reports which case applies.
+- **Authors without a node.** `lezreg storage up` starts a Storage v0.5.3 node from a binary the author already has (`--bin`, or `logos-storage` on PATH; it never downloads one, and the installer's `--with-storage` fetches the release), runs it with a long `--block-ttl` and a fixed API port, and waits for non-empty `debug/info.addrs`. Inside Basecamp, `storage_module`'s node is used instead. `lezreg publish` `connect`s that node to the `pin_peers` and keeps it up for two pinner walk intervals (default 30 min, `--hold`), so a pinner can fetch the new CIDs before the author's node goes away. **(unverified)** whether a remote pinner's copy can be confirmed from the author's side; until then the CLI prints a reminder to run `lezreg idl <program>` from another machine. `lezreg doctor` reports which case applies.
 
 ### 5.4 Graceful degradation
 
@@ -846,7 +846,7 @@ let change = reg.prepare_register(input)?; // actors to declare + bare Instructi
 
 ### 7.2 CLI `lezreg`
 
-Every command takes `--json`, which emits stable output with schemas in `docs/schemas/`, and `--dry-run`.
+Every command takes `--json`, which prints one JSON object on stdout (no published schemas yet: `docs/schemas/` was deferred, §11 M2). Every write takes `--dry-run`.
 
 | Command | Purpose |
 |---|---|

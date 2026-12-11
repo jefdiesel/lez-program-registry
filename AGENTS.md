@@ -1,6 +1,7 @@
 # AGENTS.md: LEZ Program Registry
 
-For coding agents (and people in a hurry). Last checked: 2026-11-27.
+For coding agents (and people in a hurry). Last checked: 2026-12-11 (the live network, entry
+count and released versions; see "What was checked").
 
 The registry turns a LEZ program id into a name, version, author, interface file (IDL) and a
 source pointer anyone can rebuild and compare. `lezreg` is its command line. Full docs:
@@ -12,8 +13,8 @@ Every `lezreg` command, in one table: README §"All commands".
 
 **Logos's official LEZ testnet (LEZ v0.4.1)**: deployed 2026-12-02 with SPEL v0.8 (`spel deploy`
 from logos-co/spel PR #309, since released as SPEL v0.8.1; `deploy/RUNBOOK.md`), registered in itself. `--network testnet`
-reaches it. The older registry on this project's rc3 test network is still up, read-only for a
-v0.4.1 build of lezreg (v0.4.1 binds signatures to a zone).
+reaches it; on 2026-12-11 it held 27 entries. The older registry on this project's rc3 test
+network is still up, read-only for a v0.4.1 build of lezreg (v0.4.1 binds signatures to a zone).
 
 | | Official LEZ testnet (live) | Our rc3 test network (older) |
 |---|---|---|
@@ -58,8 +59,8 @@ No prebuilt build for your machine (Intel Mac, musl)? Build it: `git clone` this
 
 `show` prints the deployer entry (written with the program's own key), whether the program
 still runs the code the entry describes (`FRESH` or `STALE`), and any community entries.
-This address refuses grouped requests, so `list` and `search` read one call at a time there:
-correct, just slower.
+`list` and `search` read in JSON-RPC batches of 100, and fall back to one call at a time if an
+endpoint refuses batches. This address accepted a 100-call batch on 2026-12-11.
 
 ## Register a program (needs a person)
 
@@ -98,7 +99,9 @@ of program (`docs/CYCLES.md`).
   `node --test` (JS SDK and the browser's logic). The module's tests run in `module.yml`. The full
   list is README §Tests.
 - The Basecamp module (`module/`, `program_registry` 0.5.0) and its app (`registry_browser`
-  0.3.1, needs module >= 0.5.0; one column with Back below about 760 px of content; render it
+  0.3.4, needs module >= 0.5.0; both in the `registry_browser-v0.3.4` pre-release, the module for
+  Linux x86_64 only so far, a macOS 0.5.x package coming; the module catalog still lists 0.1.0;
+  one column with Back below about 760 px of content; render it
   with `registry_browser/tools/render.py`, which also probes every item for running past the
   window's right edge, from answers built by `tools/answers_from_list.py` out of a read-only
   `lezreg --network testnet list --json`): `check_app` fetches an app's `metadata.json` and release
@@ -144,14 +147,21 @@ of program (`docs/CYCLES.md`).
 
 ## What was checked, and how
 
-- The install line, then `list`, `doctor` and `show` against the live address: run 2026-11-13
-  on macOS arm64 with the published lezreg 0.1.0; the installer also runs in CI on Debian,
-  Ubuntu and Fedora.
+- With the released lezreg 0.2.0 on macOS arm64, 2026-12-11, against the official testnet and
+  an empty config dir (so the embedded network file was used): `network show --check-chain`
+  (chain check ok, registry `6yM4pB…iCP`), `list` (27 entries), `show 6yM4pB…` (FRESH, image
+  `b234bacf…850f`), `search name vest`, `search author`. A batch of 100 `getLastBlockId` calls to the
+  sequencer returned 100 results.
+- The install line, then `list`, `doctor` and `show`: run 2026-11-13 on macOS arm64 with lezreg
+  0.1.0 against the older rc3 network (then the live one), not rerun since; the installer also
+  runs in CI on Debian, Ubuntu and Fedora.
 - `init --detect`, `publish` and `adopt`: run on every push by `.github/workflows/e2e.yml`
   against a local sequencer. `--dry-run` is exercised by `scripts/demo.sh` (also in CI), for a deploy.
-  `adopt --dry-run` against the live address with an outside account has not been run by the
+  `adopt --dry-run` against the official testnet with an outside account has not been run by the
   authors.
 - `--network testnet network show --check-chain` and `show` with its IDL status line: run
-  2026-11-20 against the live address from a source build (chain check ok; IDL status
-  "unavailable" without a local Storage node, entry still shown).
+  2026-11-20 against the rc3 network (then the default) from a source build (chain check ok; IDL
+  status "unavailable" without a local Storage node, entry still shown). On 2026-12-11 with 0.2.0
+  against the official testnet, `show 6yM4pB…` also gave IDL status "unavailable" on this machine,
+  with the entry still shown.
 - Building `lezreg` from a clean clone: CI (`ci.yml`, `demo.yml`) on Linux; macOS arm64 by hand.

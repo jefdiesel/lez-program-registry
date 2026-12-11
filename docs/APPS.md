@@ -196,7 +196,7 @@ Where it shows:
 - **Before installing.** An install view (xAlisher's Basecamp app-store prototype) checks a
   catalog's `index.json` entry the same way, comparing its `rootHash` and `manifest.author`
   with the name's record before downloading.
-- **`lezreg app <name>`** prints a name's apps and their programs' status. **`lezreg app
+- **`lezreg app show <name>`** prints a name's apps and their programs' status. **`lezreg app
   verify <file.lgx>`** checks a package file.
 
 No web service is needed: step 3 is a chain read. Fetching a catalog to compare before

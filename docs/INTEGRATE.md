@@ -22,8 +22,13 @@ no server of ours in between.
 `ui_qml` package, the matching `program_registry` flake input):
 
 ```json
-"dependencies": [{ "name": "program_registry", "version": ">=0.3.0" }]
+"dependencies": [{ "name": "program_registry", "version": ">=0.5.0" }]
 ```
+
+0.5.0 is the first module whose default network is Logos's official LEZ testnet (LEZ v0.4.1,
+registry `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`). Its published package is Linux x86_64
+only, in this repository's `registry_browser-v0.3.4` pre-release; a macOS 0.5.x package is coming.
+The module catalog `jefdiesel/logos-modules` still lists only 0.1.0.
 
 **Drop in the label.** Copy [`registry_browser/qml/RegistryLabel.qml`](../registry_browser/qml/RegistryLabel.qml)
 into your `qml/` folder. It is one file and needs only `QtQuick`:
@@ -202,8 +207,9 @@ transaction and block), `failed` (with a `code`: `missing_key`, `expired`, `refu
 The `change_settled` event carries only the job and its state; each app reads its own details
 with `submit_status`.
 
-The `lezreg` that signs is found on `PATH`, `~/.local/bin` or `~/.cargo/bin`; only the host can
-point the module at another one. Before signing, `lezreg module send`:
+The `lezreg` that signs is found on `PATH`, in the installer's folder (`$LEZREG_HOME/bin` or
+`~/.lezreg/bin`), `~/.local/bin`, `~/.cargo/bin` or `/usr/local/bin`; only the host can point the
+module at another one. Before signing, `lezreg module send`:
 
 - decodes the change with the real program and refuses anything that is not exactly the
   registry transaction it claims to be;

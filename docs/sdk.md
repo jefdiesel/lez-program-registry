@@ -7,10 +7,10 @@ walks that path three ways: Rust, JavaScript, and from a Basecamp app through th
 sequencer you choose and, for the IDL, to a Logos Storage node.
 
 You need a sequencer URL, the registry's program ID on that network, and the program ID to look
-up. On a local chain, `chain/deploy.sh` prints the registry ID. For the project's own test
-network (currently still on v0.4.0-rc3), the RPC and registry ID are in the embedded network file
-(`sdk/rust/network-rc3.json`, section 1 "Network file"). LEZ 0.4.0 is released and Logos's public
-testnet 0.4 upgrade is pending; its registry ID will be in the README once upgraded.
+up. On Logos's official LEZ testnet (LEZ v0.4.1) these are `https://testnet.lez.logos.co` and
+`6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`, also in the embedded network file
+(`sdk/rust/network-lez-testnet.json`, section 1 "Network file"). On a local chain,
+`chain/deploy.sh` prints the registry ID.
 
 ## 1. Rust
 
@@ -216,29 +216,49 @@ combined file. Run both with `node sdk/js/lezreg.test.mjs` and
 
 ## 3. From a Basecamp app: the `program_registry` module
 
-Install `program_registry` from the catalog
-(`https://raw.githubusercontent.com/jefdiesel/logos-modules/main/logos-repo.json`), point it at
-the network once, then call it like any core module. Every method answers
-`{success, value, error}`. With no saved settings, a module built from this repository (0.3.0 and
-later) starts from the embedded network file: the project's test network (currently still on
-v0.4.0-rc3, `https://lez.nameswallet.app/`), its registry, its LNS program and the trusted
-registry image.
-Saved settings (`config_set`) always win, and a sequencer URL alone no longer selects an LNS
-program.
+Install `program_registry` 0.5.0 or later, then call it like any core module. Every method
+answers `{success, value, error}`. With no saved settings, 0.5.0 and later start from the embedded
+network file: Logos's official LEZ testnet (`https://testnet.lez.logos.co`), its registry
+`6yM4pB…iCP`, its LNS program and the trusted registry image. For the official testnet there is
+nothing to set. Saved settings always win, and a sequencer URL alone no longer selects an LNS
+program. Only the host sets the sequencer and registry, never an app (an app's `config_set` of
+those answers `not_allowed`):
+`logosctl call program_registry config_set '{"sequencer": "https://…", "registry": "<registry program id>"}'`.
+
+**Where to get 0.5.0.** The published 0.5.0 package is Linux x86_64 only, in this repository's
+`registry_browser-v0.3.4` pre-release. A macOS 0.5.x package is coming. The module catalog
+(`https://raw.githubusercontent.com/jefdiesel/logos-modules/main/logos-repo.json`) still lists
+only 0.1.0, which predates the official network default.
+
+Call the module with `logos.callModuleAsync`, as below. These calls read the chain (and, for
+`get_idl` and `check_app`, Storage or GitHub) and can take 10–15 seconds; a synchronous
+`logos.callModule` would block your QML thread for that long.
 
 ```qml
-logos.callModule("program_registry", "config_set", [JSON.stringify({
-    sequencer: "http://127.0.0.1:3062", registry: "<registry id>" })])
-
 // A wallet prompt's one line:
-var label = JSON.parse(logos.callModule("program_registry", "program_label", ["<program id>"]))
-// label.value: { text: "token 1.2.0 ✓ verified", kind: "deployer", verified, stale, upgradeable, ... }
+logos.callModuleAsync("program_registry", "program_label", ["<program id>"], function (reply) {
+    var r = JSON.parse(reply)
+    if (!r || !r.success) return
+    var label = r.value
+    // label: { text: "token 1.2.0 ✓ verified", kind: "deployer", verified, stale, upgradeable, ... }
+}, 8000)
 
 // Everything, and the IDL:
-var resolved = JSON.parse(logos.callModule("program_registry", "resolve_program", ["<program id>"]))
-var idl = JSON.parse(logos.callModule("program_registry", "get_idl", ["<program id>"]))
-// idl.value: { status: "ok" | "unknown-format" | "unavailable" | …, reason, format, calls, idl }
+logos.callModuleAsync("program_registry", "resolve_program", ["<program id>"], function (reply) {
+    var r = JSON.parse(reply)
+    if (!r || !r.success) return
+    var resolved = r.value
+}, 20000)
+logos.callModuleAsync("program_registry", "get_idl", ["<program id>"], function (reply) {
+    var r = JSON.parse(reply)
+    if (!r || !r.success) return
+    var idl = r.value
+    // idl: { status: "ok" | "unknown-format" | "unavailable" | …, reason, format, calls, idl }
+}, 30000)
 ```
+
+The last argument is how long to wait, in milliseconds; these are the waits the registry browser
+and `RegistryLabel.qml` use.
 
 The module is pinned to an SDK release, so its `get_idl` may not report the format yet; read it
 from the IDL itself (`version: "2"` with `messages` is SPEL v2, `instructions` is SPEL v1).
@@ -251,7 +271,8 @@ uses exactly this on its approval sheet.
 
 The same module checks Basecamp **apps** against the LNS name that publishes them
 ([APPS.md](APPS.md)): `verify_app(module_name)` for an installed app, `verify_package(package_path)`
-before installing, `publisher_apps(name)` to list a name's apps. Set the LNS program once with
+before installing, `publisher_apps(name)` to list a name's apps. The LNS program comes from the
+network file; the host or the Program Registry app can change it with
 `config_set({"lns": "<program id>"})`. The CLI equivalents are `lezreg app show`,
 `lezreg app verify`, `lezreg app record` (with `--upload`, the package goes on Logos Storage and
 its CID into the record) and `lezreg app get`, which installs a package by CID only if its
@@ -281,11 +302,15 @@ from those two GitHub hosts over HTTPS (no redirects, 5 s connect and 10 s reque
 checked is "not checked yet" there, never a claim about its repository.
 
 ```qml
-var v = JSON.parse(logos.callModule("program_registry", "check_app", [JSON.stringify({
+logos.callModuleAsync("program_registry", "check_app", [JSON.stringify({
     module: "bosphorus_ui", lns_name: "bosphorus", repo: "https://github.com/merkle-groot/bosphorus",
-    version: "0.2.0" })]))
-// v.value: { status: "verified_digest" | "listed" | "mismatch" | "unchecked" | …, failed_check,
-//            leg1_lns, leg2_metadata, leg3_release, fetched: {repo, metadata, release, …}, cached }
+    version: "0.2.0" })], function (reply) {
+    var r = JSON.parse(reply)
+    if (!r || !r.success) return
+    var v = r.value
+    // v: { status: "verified_digest" | "listed" | "mismatch" | "unchecked" | …, failed_check,
+    //      leg1_lns, leg2_metadata, leg3_release, fetched: {repo, metadata, release, …}, cached }
+}, 60000)
 ```
 
 `plan_add(input)` builds an add (descriptor, stub preview, the change) and sends nothing;
