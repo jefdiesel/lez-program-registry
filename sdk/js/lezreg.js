@@ -832,6 +832,128 @@ export async function fetchIdlFromGit(entry, { fetch: f } = {}) {
   return { error: notes.join("; ") };
 }
 
+/**
+ * `[program] name` and `[deploy] author` / `[deploy] program` of a project file's text (other
+ * keys and tables ignored). Values must be plain one-line TOML strings; a key given twice
+ * throws. Missing keys are "".
+ */
+export function projectDeploy(text) {
+  let table = null;
+  const found = {};
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[\s*([A-Za-z0-9_.-]+)\s*\]\s*(#.*)?$/.exec(line);
+    if (header) {
+      table = header[1];
+      continue;
+    }
+    if (line.startsWith("[")) {
+      table = null;
+      continue;
+    }
+    const kv = table === "program" ? /^(name)\s*=(.*)$/.exec(line) : table === "deploy" ? /^(author|program)\s*=(.*)$/.exec(line) : null;
+    if (!kv) continue;
+    const key = `${table}.${kv[1]}`;
+    const value = tomlString(kv[2]);
+    if (value === null) throw new Error(`[${table}] ${kv[1]} is not a plain TOML string`);
+    if (key in found) throw new Error(`[${table}] ${kv[1]} is given twice`);
+    found[key] = value;
+  }
+  return { name: found["program.name"] ?? "", author: found["deploy.author"] ?? "", program: found["deploy.program"] ?? "" };
+}
+
+/** An account as `lezreg.toml` may write it (`Public/<base58>` or bare base58), as base58; else null. */
+function projectAccount(s) {
+  const bare = String(s).trim().replace(/^Public\//, "");
+  try {
+    return toBase58(accountId(bare));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Is the entry's repository linked to its author? The repository's project file (the same one
+ * `fetchIdlFromGit` reads: `<docker_root>/lezreg/<name>.toml`, else `<docker_root>/lezreg.toml`
+ * for this name; at the recorded commit, then at `HEAD`) must name the entry's proven author
+ * under `[deploy] author`. Only someone who can push to that repository can write that file,
+ * and only the author's key can sign the entry, so the two together link them. No login, no
+ * server: the file is read straight from the forge (a third party; `git: false` turns it off).
+ *
+ * Returns `{status, ...}`, never throws:
+ * - `linked`: `{repo, ref, path}`; the file names this author (and this program, if it names one).
+ * - `other-program`: `{repo, ref, path, named}`; the file names this author but another program.
+ * - `other-author`: `{repo, ref, path, named}`; the file names someone else (e.g. a community entry).
+ * - `no-author`: `{repo, ref, path}`; the file has no `[deploy] author`.
+ * - `no-file`: no project file for this name at either ref.
+ * - `unchecked`: `{reason}`; no readable repository URL, or the forge could not be read.
+ * - `app`: an app entry (program = sha256("lns-app:" || name)); its own three checks apply.
+ * - `off`: git reads are turned off.
+ */
+export async function repoLink(entry, { fetch: f, git = true } = {}) {
+  if (!git) return { status: "off" };
+  const get = f ?? globalThis.fetch.bind(globalThis);
+  const src = entry.source ?? {};
+  if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(entry.name ?? "")) return { status: "unchecked", reason: "the entry name is not a registry name" };
+  const author = projectAccount(entry.author ?? "");
+  const program = projectAccount(entry.program ?? "");
+  if (!author || !program) return { status: "unchecked", reason: "the entry has no readable author or program" };
+  const appId = toBase58(await sha256(new TextEncoder().encode(`lns-app:${entry.name}`)));
+  if (program === appId) return { status: "app" };
+  if (!src.repo) return { status: "unchecked", reason: "the entry records no repository" };
+  const forge = gitForge(src.repo);
+  if (!forge) return { status: "unchecked", reason: `'${src.repo}' is not an https repository URL this client reads` };
+  let root;
+  try {
+    const dr = String(src.dockerRoot ?? ".");
+    root = dr === "" || dr === "." || dr === "./" ? [] : resolveRepoPath([], dr);
+  } catch (e) {
+    return { status: "unchecked", reason: `docker root ${e.message}` };
+  }
+  const refs = [];
+  const commit = String(src.commit ?? "").toLowerCase();
+  if (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) refs.push(commit);
+  refs.push("HEAD");
+  let other = null;
+  let noAuthor = null;
+  const errors = [];
+  for (const at of refs) {
+    for (const [rel, mustMatch] of [[`lezreg/${entry.name}.toml`, false], ["lezreg.toml", true]]) {
+      const path = resolveRepoPath(root, rel).join("/");
+      let project;
+      try {
+        const text = await getFile(get, gitRawUrl(forge, at, path), MAX_PROJECT_FILE);
+        if (!text) continue;
+        project = projectDeploy(new TextDecoder("utf-8", { fatal: true }).decode(text));
+      } catch (e) {
+        errors.push(`${path} at ${at.slice(0, 12)}: ${e.message}`);
+        continue;
+      }
+      if (mustMatch && project.name !== entry.name) continue;
+      const where = { repo: src.repo, ref: at, path };
+      if (!project.author) {
+        noAuthor ??= where;
+        break;
+      }
+      const named = projectAccount(project.author);
+      if (named !== author) {
+        other ??= { ...where, named: named ?? project.author };
+        break;
+      }
+      if (project.program) {
+        const p = projectAccount(project.program);
+        if (p !== program) return { status: "other-program", ...where, named: p ?? project.program };
+      }
+      return { status: "linked", ...where };
+    }
+  }
+  if (other) return { status: "other-author", ...other };
+  if (noAuthor) return { status: "no-author", ...noAuthor };
+  if (errors.length) return { status: "unchecked", reason: errors.join("; ") };
+  return { status: "no-file" };
+}
+
 /** Largest sequencer answer read (as the Rust SDK's `MAX_RPC_RESPONSE_BYTES`). */
 export const MAX_RPC_RESPONSE_BYTES = 16 * 1024 * 1024;
 

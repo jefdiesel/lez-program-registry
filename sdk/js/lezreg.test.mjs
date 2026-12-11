@@ -189,5 +189,28 @@ check("third-party search is on the registry", typeof registry.thirdParty, "func
   check("git: off means Storage only", [noGit.kind, noGit.git, off.length], ["unavailable", null, 1]);
 }
 
+// ── Repository link: the repo's lezreg.toml names the entry's author (repo-link-vectors.json) ──
+{
+  const { repoLink, projectDeploy } = await import("./lezreg.js");
+  const rv = JSON.parse(readFileSync(new URL("./repo-link-vectors.json", import.meta.url)));
+  for (const c of rv.cases) {
+    const asked = [];
+    const get = async (url, opts) => {
+      asked.push(url);
+      if (opts?.redirect !== "error" || opts?.credentials !== "omit") throw new Error("fetch without redirect: error / credentials: omit");
+      const body = c.files[url];
+      if (body === undefined) return { ok: false, status: 404 };
+      const b = enc.encode(body);
+      return { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) };
+    };
+    const got = await repoLink(c.entry, { fetch: get, git: c.git ?? true });
+    check(`repo link: ${c.what}`, c.want.status === "unchecked" ? { status: got.status } : got, c.want);
+    if (c.fetched !== undefined) check(`repo link: ${c.what}: fetches`, asked.length, c.fetched);
+  }
+  check("project file: [deploy] author and program, other tables ignored",
+    projectDeploy('[program]\nname = "toy"\n[build]\nauthor = "x"\n[deploy]\nprogram = "P"\nauthor = \'Public/A\' # me\n'), { name: "toy", author: "Public/A", program: "P" });
+  await throws("project file: a multi-line author is refused", async () => projectDeploy('[deploy]\nauthor = """A"""\n'));
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
 process.exit(failed ? 1 : 0);

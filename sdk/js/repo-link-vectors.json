@@ -1,0 +1,346 @@
+{
+ "note": "Shared by sdk/js/lezreg.test.mjs and the Rust SDK's repo_link tests. 'files' maps a raw URL to the file's text; any other URL answers 404. 'unchecked' cases compare the status only. 'fetched' (when given) is how many URLs may be asked for.",
+ "accounts": {
+  "A": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+  "B": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR",
+  "P": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+  "Q": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq"
+ },
+ "cases": [
+  {
+   "what": "linked at the recorded commit (Public/ prefix)",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nprogram = \"CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8\"\nauthor = \"Public/4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "linked",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg.toml"
+   }
+  },
+  {
+   "what": "linked, bare base58, no [deploy] program",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "linked",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg.toml"
+   }
+  },
+  {
+   "what": "linked only at HEAD (author added after registering)",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n",
+    "https://raw.githubusercontent.com/o/r/HEAD/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "linked",
+    "repo": "https://github.com/o/r",
+    "ref": "HEAD",
+    "path": "lezreg.toml"
+   }
+  },
+  {
+   "what": "lezreg/<name>.toml in a repository with several programs",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"other\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR\"   # the proven author\n",
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg/toy.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "linked",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg/toy.toml"
+   }
+  },
+  {
+   "what": "docker root prefixes the project file",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "prog"
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/prog/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "linked",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "prog/lezreg.toml"
+   }
+  },
+  {
+   "what": "the file names another author (a community entry)",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n",
+    "https://raw.githubusercontent.com/o/r/HEAD/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "other-author",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg.toml",
+    "named": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
+   }
+  },
+  {
+   "what": "the file names this author but another program",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nprogram = \"GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq\"\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "other-program",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg.toml",
+    "named": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq"
+   }
+  },
+  {
+   "what": "the file has no [deploy] author",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n",
+    "https://raw.githubusercontent.com/o/r/HEAD/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n"
+   },
+   "want": {
+    "status": "no-author",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg.toml"
+   }
+  },
+  {
+   "what": "a lezreg.toml for another program does not count",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"vest\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "want": {
+    "status": "no-file"
+   }
+  },
+  {
+   "what": "no project file at either ref",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {},
+   "want": {
+    "status": "no-file"
+   }
+  },
+  {
+   "what": "an author given twice is refused",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"\n"
+   },
+   "want": {
+    "status": "unchecked"
+   }
+  },
+  {
+   "what": "an author that is not an account does not link",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"alice\"   # the proven author\n"
+   },
+   "want": {
+    "status": "other-author",
+    "repo": "https://github.com/o/r",
+    "ref": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "path": "lezreg.toml",
+    "named": "alice"
+   }
+  },
+  {
+   "what": "a docker root leaving the repository is refused, nothing fetched",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "../x"
+    }
+   },
+   "files": {},
+   "want": {
+    "status": "unchecked"
+   },
+   "fetched": 0
+  },
+  {
+   "what": "a non-https repository is refused, nothing fetched",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "http://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {},
+   "want": {
+    "status": "unchecked"
+   },
+   "fetched": 0
+  },
+  {
+   "what": "an app entry (program = sha256(lns-app:name)) uses its own checks",
+   "entry": {
+    "name": "toy_ui",
+    "program": "8rVSUosNu1WvvfqbpUgU2kexQp5s9wtDqskwNah4fzQs",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {},
+   "want": {
+    "status": "app"
+   },
+   "fetched": 0
+  },
+  {
+   "what": "git off: nothing is fetched",
+   "entry": {
+    "name": "toy",
+    "program": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+    "author": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "source": {
+     "repo": "https://github.com/o/r",
+     "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "dockerRoot": "."
+    }
+   },
+   "files": {
+    "https://raw.githubusercontent.com/o/r/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd/lezreg.toml": "[program]\nname = \"toy\"\nversion = \"1.0.0\"\nidl = \"idl/toy.json\"\n[deploy]\nauthor = \"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi\"   # the proven author\n"
+   },
+   "git": false,
+   "want": {
+    "status": "off"
+   },
+   "fetched": 0
+  }
+ ]
+}
