@@ -367,6 +367,10 @@ enum Command {
         /// Every hash is checked again here; the keys stay on this machine.
         #[arg(long, conflicts_with_all = ["elf", "allow_dirty"])]
         from_release: Option<String>,
+        /// With --from-release from a URL: the plan SHA-256 its dry run printed. The send is
+        /// refused if the release now says anything else.
+        #[arg(long, requires = "from_release")]
+        plan_sha256: Option<String>,
         #[command(flatten)]
         opts: WriteOpts,
     },
@@ -636,6 +640,15 @@ fn check_write_target(rpc: &str, yes: bool, dry_run: bool) -> Result<()> {
     Ok(())
 }
 
+/// Before a write builds its input: refuse a remote sequencer without `--yes` now, so
+/// `--idl-cid push` never uploads for a write that is then refused, and make a dry run upload
+/// nothing.
+fn before_uploads(net: &Net, opts: &WriteOpts) -> Result<()> {
+    check_write_target(&net.rpc()?, opts.yes, opts.dry_run)?;
+    args::DRY_RUN.store(opts.dry_run, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// Holds an exclusive lock on the wallet for the rest of the process, so two lezreg writes
 /// from one wallet never race for the same nonce (the sequencer silently drops the loser).
 fn lock_wallet() -> Result<()> {
@@ -890,6 +903,24 @@ async fn run_wallet(mut args: Vec<String>, net: Result<Net>) -> Result<()> {
     Ok(())
 }
 
+/// Says which entry a write goes to, before anything is signed: a name can match several entries,
+/// and update, transfer and freeze change the one at this address.
+fn announce_target(net: &Net, at: &AccountId) -> Result<()> {
+    let e = reader(net)?
+        .entry(&tid(at))?
+        .ok_or(SdkError::NoEntry(tid(at)))?;
+    let kind = match lezreg_sdk::Kind::check(&net.registry()?, &tid(at), &e) {
+        Some(lezreg_sdk::Kind::Deployer) => "deployer entry".to_owned(),
+        Some(lezreg_sdk::Kind::ThirdParty { publisher }) => format!("third-party entry by {publisher}"),
+        None => "entry".to_owned(),
+    };
+    eprintln!(
+        "== Target: {kind} {at}\n   {} {} for program {}, author {}",
+        e.name, e.version, e.program, e.author
+    );
+    Ok(())
+}
+
 /// How many entries of a name list a write resolves a name over.
 const NAME_WALK: usize = 10_000;
 
@@ -918,6 +949,18 @@ fn target_address(net: &Net, target: &Target, w: &Writer) -> Result<AccountId> {
                 .collect();
             match (mine.as_slice(), deployers.as_slice()) {
                 ([one], _) | ([], [one]) => lid(&one.entry.as_ref().expect("checked").program),
+                // The one entry with this name is a third-party entry: write to that entry itself,
+                // never to its program's deployer entry, which has another name (and may be
+                // the writer's too, so the write would go through).
+                ([], []) if found.len() == 1 && target.publisher.is_none() => {
+                    return match found[0].kind {
+                        Some(lezreg_sdk::Kind::ThirdParty { .. }) => Ok(lid(&found[0].address)),
+                        _ => bail!(
+                            "'{name}' names one entry, {}, which isn't a deployer or third-party entry; give its address with --entry",
+                            found[0].address
+                        ),
+                    };
+                }
                 ([], []) if found.len() == 1 => lid(&found[0].link.program),
                 ([], []) => bail!(
                     "'{name}' names no deployer entry ({} entries in all); give the program id instead",
@@ -1163,6 +1206,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             author,
             allow_dirty,
             from_release,
+            plan_sha256,
             opts,
         } => {
             let program = program.as_deref().map(parse_account).transpose()?;
@@ -1177,10 +1221,24 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
                     let scratch =
                         std::env::temp_dir().join(format!("lezreg-release-{}", std::process::id()));
                     let (payload, bin, idl) = publish::fetch_release(src, &scratch)?;
+                    let hash = publish::release_plan_sha256(&payload, &bin, &idl)?;
                     eprintln!(
-                        "release payload: {} {} commit {} image {} (sizes, sha256s and image id checked)",
-                        payload.name, payload.version, payload.commit, payload.image_id
+                        "release payload: {} {} commit {} image {} (sizes, sha256s and image id checked)\n{}\n   plan sha256 {hash}",
+                        payload.name,
+                        payload.version,
+                        payload.commit,
+                        payload.image_id,
+                        publish::describe_release(&payload)
                     );
+                    let remote = src.starts_with("https://") || src.starts_with("http://");
+                    if opts.dry_run {
+                        eprintln!("to publish exactly this release: --yes --plan-sha256 {hash}");
+                    } else if remote && plan_sha256.as_deref().map(str::to_ascii_lowercase) != Some(hash.clone()) {
+                        bail!(
+                            "a release read from {src} is published only as its dry run showed it: run with --dry-run, read it, then pass --plan-sha256 {}",
+                            if plan_sha256.is_some() { "with the hash it prints now (the release changed)" } else { "<the hash it prints>" }
+                        );
+                    }
                     if let Some(p) = &proj {
                         if p.m.program.name != payload.name {
                             eprintln!(
@@ -1365,6 +1423,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         } => {
             let program = parse_account(&program)?;
             let so = send_opts(&opts)?;
+            before_uploads(&net, &opts)?;
             let input = entry.input(None)?;
             note_build_defaults(&entry);
             let mut w = writer(&net, &opts).await?;
@@ -1405,6 +1464,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             // command line.
             let bytes =
                 std::fs::read(&elf).with_context(|| format!("cannot read {}", elf.display()))?;
+            before_uploads(&net, &opts)?;
             let input = if no_register {
                 None
             } else {
@@ -1454,8 +1514,10 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
             patch,
             opts,
         } => {
+            before_uploads(&net, &opts)?;
             let mut w = writer(&net, &opts).await?;
             let at = target_address(&net, &target, &w)?;
+            announce_target(&net, &at)?;
             let stored = reader(&net)?
                 .entry(&tid(&at))?
                 .ok_or(SdkError::NoEntry(tid(&at)))?;
@@ -1472,6 +1534,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         } => {
             let mut w = writer(&net, &opts).await?;
             let at = target_address(&net, &target, &w)?;
+            announce_target(&net, &at)?;
             let author = author.as_deref().map(parse_account).transpose()?;
             let receipt = w
                 .transfer(at, author, parse_account(&to)?, &send_opts(&opts)?)
@@ -1485,6 +1548,7 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
         } => {
             let mut w = writer(&net, &opts).await?;
             let at = target_address(&net, &target, &w)?;
+            announce_target(&net, &at)?;
             let author = author.as_deref().map(parse_account).transpose()?;
             let receipt = w.freeze(at, author, &send_opts(&opts)?).await?;
             render::receipt(out, &receipt);

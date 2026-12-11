@@ -760,6 +760,36 @@ fn download(agent: &ureq::Agent, url: &str, limit: usize) -> Result<Vec<u8>> {
 }
 
 /// The payload's three files, from a directory or a URL (into `scratch`).
+/// What a `--from-release` plan commits to: the whole payload (program, author, immutable,
+/// label, description, tags, build, files) and the exact program and IDL bytes. A send of a
+/// release read from a URL must name this hash, so a release changed after its dry run is
+/// refused instead of signed unseen.
+pub fn release_plan_sha256(payload: &ReleasePayload, bin: &[u8], idl: &Path) -> Result<String> {
+    let idl_bytes = std::fs::read(idl).with_context(|| format!("cannot read {}", idl.display()))?;
+    let mut all = serde_json::to_vec(payload)?;
+    all.extend_from_slice(&sha256(bin));
+    all.extend_from_slice(&sha256(&idl_bytes));
+    Ok(hex::encode(sha256(&all)))
+}
+
+/// Everything a `--from-release` payload sets, for the person to read before sending.
+pub fn describe_release(payload: &ReleasePayload) -> String {
+    let opt = |o: &Option<String>, none: &str| o.clone().unwrap_or_else(|| none.to_owned());
+    format!(
+        "   program     {}\n   author      {}\n   immutable   {}\n   label       {}\n   description {}\n   tags        {}\n   source      {} @ {} (docker root {})\n   build       {}",
+        opt(&payload.program, "none: a new header account is deployed"),
+        opt(&payload.author, "the default (lezreg.toml's [deploy] author, else the header key)"),
+        if payload.immutable { "yes: the code can never be upgraded" } else { "no: upgradeable" },
+        payload.label,
+        payload.description,
+        payload.tags.join(", "),
+        payload.repo,
+        payload.commit,
+        payload.docker_root,
+        serde_json::to_string(&payload.build).unwrap_or_default(),
+    )
+}
+
 pub fn fetch_release(src: &str, scratch: &Path) -> Result<(ReleasePayload, Vec<u8>, PathBuf)> {
     let (payload, bin, idl_path) = if src.starts_with("https://") || src.starts_with("http://") {
         let base = release_base(src);

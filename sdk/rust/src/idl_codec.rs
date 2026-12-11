@@ -64,12 +64,29 @@ impl<'a> Idl<'a> {
                 let name = item["name"]
                     .as_str()
                     .ok_or_else(|| format!("{list}[{i}] has no name"))?;
+                // No tag at all means the list index (both formats do that). A tag that is there
+                // but isn't one byte is refused: falling back to the index would mis-tag the
+                // message (an 8-byte Anchor-style discriminator, for example).
                 let tag = if v2 {
-                    item["tag"].as_u64().unwrap_or(i as u64)
+                    match item.get("tag") {
+                        None => i as u64,
+                        Some(t) => t
+                            .as_u64()
+                            .ok_or_else(|| format!("{name}: tag {t} is not a number"))?,
+                    }
                 } else {
-                    match item["discriminator"].as_array() {
-                        Some(d) if d.len() == 1 => d[0].as_u64().unwrap_or(i as u64),
-                        _ => i as u64,
+                    match item.get("discriminator") {
+                        None => i as u64,
+                        Some(d) => match d.as_array().map(Vec::as_slice) {
+                            Some([b]) => b.as_u64().ok_or_else(|| {
+                                format!("{name}: discriminator {d} is not a byte")
+                            })?,
+                            _ => {
+                                return Err(format!(
+                                    "{name}: discriminator {d} is not one byte; this codec reads one-byte tags only"
+                                ));
+                            }
+                        },
                     }
                 };
                 let tag =

@@ -128,6 +128,19 @@ pub fn read_change(net: &Net) -> Result<Change> {
 mod tests {
     use super::*;
 
+    /// A change built by the JS SDK (`buildChange`, regenerated and compared in
+    /// sdk/js/lezreg.test.mjs) loads here: the two sides agree on the format.
+    #[test]
+    fn a_change_from_the_js_sdk_parses() {
+        let text = include_str!("../../sdk/js/fixtures/change-register.json");
+        let v: Value = serde_json::from_str(text).unwrap();
+        let reg: AccountId = v["registry"].as_str().unwrap().parse().unwrap();
+        let c = parse_change(text, "http://127.0.0.1:3062", &reg).unwrap();
+        assert_eq!(c.root.to_string(), v["accounts"][0]["account"].as_str().unwrap());
+        assert_eq!(c.message, hex::decode(v["message"].as_str().unwrap()).unwrap());
+        assert_eq!(c.signers.len(), v["signers"].as_array().unwrap().len());
+    }
+
     #[test]
     fn a_change_for_another_network_or_program_is_refused() {
         let reg = AccountId::new([9; 32]);

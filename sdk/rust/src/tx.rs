@@ -1100,10 +1100,27 @@ impl Writer {
             .chunks(program_loader_core::MAX_SEGMENT_DATA_LEN)
             .map(<[u8]>::to_vec)
             .collect();
-        if chunks.len() > 20 {
+        if chunks.len() > program_loader_core::MAX_PROGRAM_SEGMENTS {
             return Err(Error::Invalid(format!(
-                "the program needs {} segments; the loader takes at most 20",
-                chunks.len()
+                "the program needs {} segments; the loader takes at most {}",
+                chunks.len(),
+                program_loader_core::MAX_PROGRAM_SEGMENTS
+            )));
+        }
+        // The loader (LEZ v0.4.1) also refuses more than 8 PT_LOAD segments or more than 4 MiB
+        // of loadable memory, after every segment is paid for: check here, before deploying.
+        let (load_segments, memory) = program_loader_core::loadable_memory(&binary.user_elf)
+            .ok_or_else(|| Error::Invalid("the program's ELF program headers don't parse".into()))?;
+        if load_segments > program_loader_core::MAX_LOAD_SEGMENTS {
+            return Err(Error::Invalid(format!(
+                "the program has {load_segments} loadable (PT_LOAD) segments; the loader takes at most {}",
+                program_loader_core::MAX_LOAD_SEGMENTS
+            )));
+        }
+        if memory > program_loader_core::MAX_LOADABLE_MEMORY {
+            return Err(Error::Invalid(format!(
+                "the program loads {memory} bytes of memory; the loader takes at most {}",
+                program_loader_core::MAX_LOADABLE_MEMORY
             )));
         }
         Ok(chunks)

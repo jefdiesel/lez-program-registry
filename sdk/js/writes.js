@@ -18,7 +18,11 @@ class Writer {
   u32(value) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, value >>> 0, true); return this.raw(b); }
   u64(value) { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(value), true); return this.raw(b); }
   bytes(bytes) { return this.u32(bytes.length).raw(bytes); }
-  string(text) { return this.bytes(utf8.encode(String(text))); }
+  string(text) {
+    // A missing field is an error, never the text "undefined" signed on chain.
+    if (text === undefined || text === null) throw new TypeError('a required text field is missing');
+    return this.bytes(utf8.encode(String(text)));
+  }
   array32(bytes) {
     if (bytes.length !== 32) throw new Error('expected 32 bytes');
     return this.raw(bytes);
@@ -167,7 +171,10 @@ const unique = (items) => [...new Set(items)];
 const b58 = (bytes) => typeof bytes === 'string' ? bytes : toBase58(bytes);
 
 /** Build a signer-ready change JSON. No transaction is signed or sent here. */
-export async function buildChange(op, v, { registry, now, liveImage, storedRevision } = {}) {
+/** The change format the CLI (`lezreg module send`) and the Basecamp module read. */
+export const CHANGE_FORMAT = 'lezreg-change/1';
+
+export async function buildChange(op, v, { registry, sequencer, now, liveImage, storedRevision } = {}) {
   if (!registry || !now) throw new Error('registry and now are required');
   const reg = accountId(registry);
   let message, root, rest, signers, entry;
@@ -200,9 +207,10 @@ export async function buildChange(op, v, { registry, now, liveImage, storedRevis
   }
   const accounts = [root, ...rest];
   return {
-    format: 'lezreg-change-v1',
+    format: CHANGE_FORMAT,
     what: op === 'register' ? 'RegisterDeployer' : op === 'register_third_party' ? 'RegisterThirdParty' : `Update (revision ${storedRevision + 1})`,
-    sequencer: null, registry: b58(registry), root: 0,
+    // `lezreg module send` refuses a change whose sequencer isn't the one it is pointed at.
+    sequencer: sequencer ?? null, registry: b58(registry), root: 0,
     accounts: unique(accounts).map((account) => ({ account: b58(account), program: b58(registry), signs: signers.some((s) => hex(s) === hex(account)) })),
     signers: signers.map(b58),
     message: hex(message),

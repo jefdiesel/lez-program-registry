@@ -87,8 +87,13 @@ pub fn find_cli(configured: Option<&Path>) -> Res<PathBuf> {
         return if is_executable(p) { Ok(p.to_owned()) } else { Err(Failure::new("no_signer", format!("the configured lezreg ({}) is not an executable file", p.display()))) };
     }
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join("lezreg")).collect()).unwrap_or_default();
+    // Where the lezreg installer puts it (${LEZREG_HOME:-$HOME/.lezreg}/bin): Basecamp started
+    // from the Dock or a desktop menu doesn't get the shell's PATH.
+    if let Some(h) = std::env::var_os("LEZREG_HOME").map(PathBuf::from) {
+        candidates.push(h.join("bin/lezreg"));
+    }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.extend([home.join(".local/bin/lezreg"), home.join(".cargo/bin/lezreg")]);
+        candidates.extend([home.join(".lezreg/bin/lezreg"), home.join(".local/bin/lezreg"), home.join(".cargo/bin/lezreg")]);
     }
     candidates.push(PathBuf::from("/usr/local/bin/lezreg"));
     candidates.into_iter().find(|p| is_executable(p)).ok_or_else(|| {
@@ -155,6 +160,8 @@ pub fn start(cli: &Path, change: &Value, now_ms: u64, requested_by: &str, settle
     }
     let mut child = Command::new(cli)
         .args(&args)
+        // The payer is the change's (shown on its card), never one from Basecamp's environment.
+        .env_remove("LEZREG_PAYER")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -207,22 +214,31 @@ pub fn start(cli: &Path, change: &Value, now_ms: u64, requested_by: &str, settle
             }
             all
         });
-        let mut out = String::new();
-        if let Some(mut o) = child.stdout.take() {
-            let _ = o.read_to_string(&mut out);
-        }
+        // The clock starts now, and stdout is read on its own thread: reading it here first would
+        // wait for lezreg to close it, so a lezreg that hangs would never be stopped (and would
+        // keep holding the wallet's lezreg.lock).
         let begun = Instant::now();
+        let stdout = child.stdout.take();
+        let out_reader = std::thread::spawn(move || {
+            let mut out = String::new();
+            if let Some(mut o) = stdout {
+                let _ = o.read_to_string(&mut out);
+            }
+            out
+        });
         let exit = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break Some(s),
                 Ok(None) if begun.elapsed() > PATIENCE => {
                     let _ = child.kill();
+                    let _ = child.wait();
                     break None;
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(200)),
                 Err(_) => break None,
             }
         };
+        let out = out_reader.join().unwrap_or_default();
         let err_text = reader.join().unwrap_or_default();
         // `--json` prints one (pretty) JSON object on stdout and nothing else.
         let answer: Value = serde_json::from_str(out.trim()).ok().or_else(|| out.lines().rev().find_map(|l| serde_json::from_str(l).ok())).unwrap_or(Value::Null);

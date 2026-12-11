@@ -124,6 +124,18 @@ for (const c of v.writes.cases) {
   writesChecked += 1;
 }
 check("write vectors cover all three encoders", writesChecked >= 4, true);
+{
+  // The fixture cli/src/module_cmd.rs parses: what buildChange makes must still be it.
+  const c = v.writes.cases[0];
+  const change = await buildChange(c.op, c.input, { registry: v.writes.registry, sequencer: "http://127.0.0.1:3062", now: v.writes.now, liveImage: c.input.image_id, storedRevision: c.stored_revision });
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/change-register.json", import.meta.url)));
+  check("a JS change is the fixture the Rust parser reads", JSON.stringify(change), JSON.stringify(fixture));
+  check("change format matches lezreg module send", change.format, "lezreg-change/1");
+}
+await throws("a missing text field is refused, not written as 'undefined'", async () => {
+  const c = v.writes.cases[0];
+  encodeRegister({ ...c.input, name: undefined }, { now: v.writes.now, liveImage: c.input.image_id });
+});
 await throws("signing needs an explicit signer", async () => {
   const { signAndSend } = await import("./writes.js");
   await signAndSend({ message: "" }, { rpc: {} });
