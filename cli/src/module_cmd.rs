@@ -136,8 +136,14 @@ mod tests {
         let v: Value = serde_json::from_str(text).unwrap();
         let reg: AccountId = v["registry"].as_str().unwrap().parse().unwrap();
         let c = parse_change(text, "http://127.0.0.1:3062", &reg).unwrap();
-        assert_eq!(c.root.to_string(), v["accounts"][0]["account"].as_str().unwrap());
-        assert_eq!(c.message, hex::decode(v["message"].as_str().unwrap()).unwrap());
+        assert_eq!(
+            c.root.to_string(),
+            v["accounts"][0]["account"].as_str().unwrap()
+        );
+        assert_eq!(
+            c.message,
+            hex::decode(v["message"].as_str().unwrap()).unwrap()
+        );
         assert_eq!(c.signers.len(), v["signers"].as_array().unwrap().len());
     }
 

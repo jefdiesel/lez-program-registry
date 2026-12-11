@@ -778,8 +778,15 @@ pub fn describe_release(payload: &ReleasePayload) -> String {
     format!(
         "   program     {}\n   author      {}\n   immutable   {}\n   label       {}\n   description {}\n   tags        {}\n   source      {} @ {} (docker root {})\n   build       {}",
         opt(&payload.program, "none: a new header account is deployed"),
-        opt(&payload.author, "the default (lezreg.toml's [deploy] author, else the header key)"),
-        if payload.immutable { "yes: the code can never be upgraded" } else { "no: upgradeable" },
+        opt(
+            &payload.author,
+            "the default (lezreg.toml's [deploy] author, else the header key)"
+        ),
+        if payload.immutable {
+            "yes: the code can never be upgraded"
+        } else {
+            "no: upgradeable"
+        },
         payload.label,
         payload.description,
         payload.tags.join(", "),

@@ -447,7 +447,9 @@ impl PatchArgs {
                     || s.commit != stored.source.commit
                     || s.docker_root != stored.source.docker_root)
             {
-                eprintln!("note: the source changed, so its stored archive no longer matches and is dropped");
+                eprintln!(
+                    "note: the source changed, so its stored archive no longer matches and is dropped"
+                );
                 s.archive = None;
             }
             Some(s)

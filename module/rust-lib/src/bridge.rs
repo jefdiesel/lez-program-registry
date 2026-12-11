@@ -93,7 +93,11 @@ pub fn find_cli(configured: Option<&Path>) -> Res<PathBuf> {
         candidates.push(h.join("bin/lezreg"));
     }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.extend([home.join(".lezreg/bin/lezreg"), home.join(".local/bin/lezreg"), home.join(".cargo/bin/lezreg")]);
+        candidates.extend([
+            home.join(".lezreg/bin/lezreg"),
+            home.join(".local/bin/lezreg"),
+            home.join(".cargo/bin/lezreg"),
+        ]);
     }
     candidates.push(PathBuf::from("/usr/local/bin/lezreg"));
     candidates.into_iter().find(|p| is_executable(p)).ok_or_else(|| {

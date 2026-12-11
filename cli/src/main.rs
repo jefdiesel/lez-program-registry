@@ -911,7 +911,9 @@ fn announce_target(net: &Net, at: &AccountId) -> Result<()> {
         .ok_or(SdkError::NoEntry(tid(at)))?;
     let kind = match lezreg_sdk::Kind::check(&net.registry()?, &tid(at), &e) {
         Some(lezreg_sdk::Kind::Deployer) => "deployer entry".to_owned(),
-        Some(lezreg_sdk::Kind::ThirdParty { publisher }) => format!("third-party entry by {publisher}"),
+        Some(lezreg_sdk::Kind::ThirdParty { publisher }) => {
+            format!("third-party entry by {publisher}")
+        }
         None => "entry".to_owned(),
     };
     eprintln!(
@@ -1233,10 +1235,16 @@ async fn run(cli: Cli, out: &mut Out) -> Result<()> {
                     let remote = src.starts_with("https://") || src.starts_with("http://");
                     if opts.dry_run {
                         eprintln!("to publish exactly this release: --yes --plan-sha256 {hash}");
-                    } else if remote && plan_sha256.as_deref().map(str::to_ascii_lowercase) != Some(hash.clone()) {
+                    } else if remote
+                        && plan_sha256.as_deref().map(str::to_ascii_lowercase) != Some(hash.clone())
+                    {
                         bail!(
                             "a release read from {src} is published only as its dry run showed it: run with --dry-run, read it, then pass --plan-sha256 {}",
-                            if plan_sha256.is_some() { "with the hash it prints now (the release changed)" } else { "<the hash it prints>" }
+                            if plan_sha256.is_some() {
+                                "with the hash it prints now (the release changed)"
+                            } else {
+                                "<the hash it prints>"
+                            }
                         );
                     }
                     if let Some(p) = &proj {

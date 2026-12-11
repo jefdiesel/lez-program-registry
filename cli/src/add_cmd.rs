@@ -644,9 +644,7 @@ pub fn build_add_plan(args: &AddArgs, net: Option<&Net>) -> Result<AddPlan> {
         draft.entry.source.clone()
     } else if let Some(ref repo) = repo_url {
         // `commit`: --commit, else the HEAD it read from GitHub above (what the plan shows).
-        let c = commit
-            .clone()
-            .unwrap_or_else(|| NO_PROGRAM_COMMIT.to_vec());
+        let c = commit.clone().unwrap_or_else(|| NO_PROGRAM_COMMIT.to_vec());
         SourceRef {
             repo: repo.clone(),
             commit: c,
@@ -987,7 +985,11 @@ fn print_plan(out: &Out, plan: &AddPlan, uploaded_stub_cid: Option<&str>) {
             out.text(&format!(
                 "  build extras features [{}]; env [{}]",
                 b.features.join(", "),
-                b.docker_env.iter().map(|e| format!("{}={}", e.key, e.value)).collect::<Vec<_>>().join(", ")
+                b.docker_env
+                    .iter()
+                    .map(|e| format!("{}={}", e.key, e.value))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
     }
