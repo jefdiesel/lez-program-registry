@@ -400,13 +400,23 @@ export function buildChecks(r) {
   return checks;
 }
 
+/**
+ * The prompt a developer pastes into their coding agent: it points the agent at agent.md and
+ * names the repository (or "this repository"). Only a canonical forge URL is put in.
+ */
+export function agentPrompt(repoUrl = "") {
+  const forge = gitForge(String(repoUrl ?? "").trim());
+  const repo = forge ? canonicalRepoUrl(forge) : "";
+  return `Help me register this project in the LEZ Program Registry on the Logos LEZ testnet. Read https://registry.nameswallet.app/agent.md first and follow it step by step. My repository: ${repo || "this repository"}. Never handle my keys, and stop at each dry run so I can send it myself.`;
+}
+
 /** Plain Basecamp and command-line instructions for registering this repository. */
 export function buildInstructions(r) {
   const { repo, project, entry } = r;
   const basecamp = {
     steps: [
       "Open the Registry app in Basecamp and press + Add.",
-      "Paste this repository address and press Fill from repository.",
+      "Fill in the form from this repository (newer versions of the app fill it for you).",
       "Check what would be written and approve once.",
     ],
     copyRepo: repo,
@@ -624,5 +634,28 @@ if (typeof document !== "undefined") {
     const qName = params.get("name");
     if (qRepo) repoInput.value = qRepo.trim();
     if (qName && nameInput) nameInput.value = qName.trim();
+  }
+
+  // The prompt for a coding agent, with the repository typed above, and its Copy button.
+  const promptEl = $("agent-prompt");
+  const agentCopy = $("agent-copy");
+  const agentResult = $("agent-result");
+  if (promptEl && agentCopy && agentResult) {
+    const refresh = () => { promptEl.textContent = agentPrompt(repoInput ? repoInput.value : ""); };
+    if (repoInput) repoInput.addEventListener("input", refresh);
+    refresh();
+    agentCopy.addEventListener("click", async () => {
+      agentCopy.disabled = true;
+      try {
+        await navigator.clipboard.writeText(promptEl.textContent);
+        agentResult.textContent = "Copied. Paste it into your agent.";
+        agentResult.className = "res-ok";
+      } catch {
+        agentResult.textContent = "Couldn't copy: select the text above and copy it by hand.";
+        agentResult.className = "res-bad";
+      } finally {
+        agentCopy.disabled = false;
+      }
+    });
   }
 }

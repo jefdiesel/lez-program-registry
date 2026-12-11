@@ -60,6 +60,9 @@ check("register page builds with register.js and no inline script",
   regHtml.includes('id="reg-form"') && regHtml.includes('src="../assets/register.js"') && !/<script>/.test(regHtml));
 check("header has a Register your app button to register/",
   readFileSync(join(out, "index.html"), "utf8").includes('<a class="btn btn-go" href="./register/">Register your app</a>'));
+check("agent.md is published as markdown and the register page offers the prompt",
+  readFileSync(join(out, "agent.md"), "utf8").includes("Never add `--yes` yourself") && readFileSync(join(out, "_headers"), "utf8").includes("/agent.md\n  Content-Type: text/markdown") &&
+  readFileSync(join(out, "register", "index.html"), "utf8").includes('id="agent-copy"'));
 check("every entry has a fingerprint with no inline style",
   /<svg class="glyph g[0-5]"/.test(readFileSync(join(out, "index.html"), "utf8")) && !/ style=/.test(readFileSync(join(out, "index.html"), "utf8")));
 check("sdk/js files copied to assets/",

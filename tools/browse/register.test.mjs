@@ -55,7 +55,7 @@ const SNAPSHOT = {
 };
 
 build(SNAPSHOT);
-const { inspectRepository, findInSnapshot } = await import(pathToFileURL(join(out, "assets", "register.js")).href);
+const { inspectRepository, findInSnapshot, agentPrompt } = await import(pathToFileURL(join(out, "assets", "register.js")).href);
 
 let failed = 0;
 const check = (what, ok, detail = "") => {
@@ -213,6 +213,8 @@ const SAMPLE_IDL = JSON.stringify({
   check("findInSnapshot matches by name and ignores invalid addresses", m.length === 1 && m[0].address === ENTRY_ADDR);
   const r = findInSnapshot({ entries: [{ address: ENTRY_ADDR, name: "other", program: PROGRAM, source: { repo: "https://github.com/Jef/Vest" } }] }, { repo: "https://github.com/jef/vest.git/" });
   check("findInSnapshot matches by repository address", r.length === 1 && r[0].matchedBy === "repository");
+  check("agent prompt names a real repository and the guide", agentPrompt("https://github.com/o/r/").includes("My repository: https://github.com/o/r.") && agentPrompt("").includes("agent.md") && agentPrompt("").includes("this repository"));
+  check("agent prompt never carries junk", agentPrompt('javascript:alert(1)<b>').includes("this repository") && !agentPrompt('javascript:alert(1)<b>').includes("<b>"));
 }
 
 rmSync(out, { recursive: true, force: true });

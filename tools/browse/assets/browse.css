@@ -158,6 +158,11 @@ button:disabled { opacity: .5; cursor: default; }
 .res-bad { color: var(--bad); }
 
 /* Register page. */
+.agent { margin: 28px 0 0; padding: 18px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+.agent h2 { margin: 0 0 8px; font-size: 1.1875rem; }
+.agent p { margin: 0 0 10px; }
+.agent pre { background: var(--paper); margin: 0; }
+.agent-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 !important; }
 .reg-cols { margin-top: 12px; }
 .reg-cols h1 { font-size: clamp(2rem, 4vw, 2.875rem); letter-spacing: -.03em; line-height: 1.05; margin: 0 0 14px; }
 .reg-form { margin: 26px 0 8px; }
