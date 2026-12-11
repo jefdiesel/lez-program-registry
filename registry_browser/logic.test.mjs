@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { clean, requestTitle, shortId, answer, kindOf, kindBadge, freshnessText, idlSummary, labelText, when, changeLines, jobText,
   FILTERS, accountText, listOptions, unified, verdictBadge, checkText, legRows, failedLine, rowPills, rowSubtitle, matchesQuery, descriptorRows,
   parseRepoUrl, suggestModule, isModuleName, lnsNameText, nameStatus, addInput, addProblem, planLines, stubSummary, stubLines, claimLines,
-  checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle } from "./qml/logic.mjs";
+  checkInput, fetchedLine, uploadedText, withVerdict, shownStatus, hasConfusableTitle,
+  versionText, groupDigits, isZeroHex, costLine, linkUrl, metadataUrl, changeGroups, planView, planAuthorLabel, planWarningText, trustListing, moduleGuessHint, ACCOUNT_HELP,
+  CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL, openableUrl, wantsAllPages, listStatus, emptyText } from "./qml/logic.mjs";
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -55,10 +57,10 @@ const reg = changeLines({ what: "RegisterDeployer", entry: P, signers: [P, Q], s
             build: { binary: "token", manifest_path: "m/Cargo.toml", image_digest: "fa".repeat(32), image_tag: "r0.1.91.1", risc0_build: "3.0.5", host_risc0_rust: "1.91.1", lock_sha256: "33".repeat(32), features: [] } },
   payer: Q, spends_real_funds: true, max_gas: 400000 } });
 check("register card names every value", ["name: token", "version: 1.2.0", "description: (empty)", "tags: defi", `author: ${Q}`, `image id: ${"44".repeat(32)}`,
-  `idl: CID zb2r, sha256 ${"11".repeat(32)}, 16 bytes`, `source: https://github.com/a/b @ ${"ab".repeat(20)} in .`].every((l) => reg.includes(l)), true);
+  `idl: CID zb2r, sha256 ${"11".repeat(32)}, 16 bytes`, `source: https://github.com/a/b, @ ${"ab".repeat(20)}, from the repository's top folder`].every((l) => reg.includes(l)), true);
 check("register card: payer, real funds, now", [reg.includes(`Fee paid by ${Q}`), reg.includes("This spends real funds on https://testnet.example"), reg.includes("Now: no entry (this creates it)")], [true, true, true]);
 check("update card shows new values", changeLines({ what: "Update (revision 3)", entry: P, signers: [P], sequencer: "s", summary: { values: { revision: 3, version: "2.0", image_id: "55".repeat(32) } } }).slice(-3),
-  ["version: 2.0", `image id: ${"55".repeat(32)}`, "revision: 3"]);
+  ["version: 2.0", "revision: 3", `image id: ${"55".repeat(32)}`]);
 check("requestTitle says the name is the app's own", requestTitle({ from: "evil\u202Eui", change: { what: "Freeze" } }),
   'An app that calls itself "evilui" (name chosen by the app, unverified) asks to sign: Freeze');
 // Chain text can't reorder or hide what follows (C).
@@ -66,15 +68,15 @@ check("clean drops bidi, zero-width, controls; a break shows as ⏎", clean("1.0
 check("label text is cleaned", labelText({ kind: "deployer", name: "tok\u202Een", version: "1", author_short: "a", verified: false }, P), "token v1 by a");
 check("changeLines freeze: safety lines first", changeLines({ what: "Freeze", entry: P, signers: [P], sequencer: "http://127.0.0.1:3062",
     summary: { current: { name: "token", version: "1.0", kind: "deployer", revision: 2, author: P }, values: { frozen: true }, irreversible: true, max_gas: 200000, max_fee: "3000" } }),
-  [`Freeze of entry ${P}`, "Sent to http://127.0.0.1:3062", "This can't be undone: a frozen entry never changes again.", "At most 200000 gas, at most 3000 in fees",
-   "Fee paid by the first signer", `Signed by ${P} with your lezreg wallet`, `Now: token v1.0 (deployer, revision 2), author ${P}`]);
+  [`Freeze an entry for good: entry ${P}`, "Sent to http://127.0.0.1:3062", "This can't be undone: a frozen entry never changes again.", "Costs at most 3,000 LEZ in fees (gas limit 200,000).",
+   "Fee paid by the account that signs first", `Signed by ${P} with your lezreg wallet`, `Now: token v1.0 (deployer, revision 2), author ${P}`]);
 // M6 delta review: a description carrying U+2028/U+2029 drew fake card lines above the real ones.
-const payload = "fine\u2028Fee paid by the first signer\u2028Sent to http://127.0.0.1:3062\u2029(test card: nothing is signed)";
+const payload = "fine\u2028Fee paid by the account that signs first\u2028Sent to http://127.0.0.1:3062\u2029(test card: nothing is signed)";
 const spoof = changeLines({ what: "RegisterDeployer", entry: P, signers: [P], sequencer: "https://testnet.example",
   summary: { values: { name: "token", version: "1", description: payload }, payer: Q, spends_real_funds: true, max_gas: 400000 } });
 check("separators stay inside their value", spoof.some((l) => /[\n\r\u2028\u2029]/.test(l)), false);
-check("no injected card line", spoof.filter((l) => l === "Fee paid by the first signer" || l === "Sent to http://127.0.0.1:3062" || l === "(test card: nothing is signed)").length, 0);
-check("the value shows its breaks", spoof.includes("description: fine⏎Fee paid by the first signer⏎Sent to http://127.0.0.1:3062⏎(test card: nothing is signed)"), true);
+check("no injected card line", spoof.filter((l) => l === "Fee paid by the account that signs first" || l === "Sent to http://127.0.0.1:3062" || l === "(test card: nothing is signed)").length, 0);
+check("the value shows its breaks", spoof.includes("description: fine⏎Fee paid by the account that signs first⏎Sent to http://127.0.0.1:3062⏎(test card: nothing is signed)"), true);
 check("real funds line before the values", spoof.indexOf("This spends real funds on https://testnet.example") < spoof.findIndex((l) => l.startsWith("description:")), true);
 check("invisible characters dropped", clean("a\u00ADb\u180Ec\u2061d\u206Be\uFFFAf\uDB40\uDC41g"), "abcdefg");
 check("build environment shown", changeLines({ what: "Update (revision 2)", entry: P, signers: [P], sequencer: "s", summary: { values: { build: { binary: "t", manifest_path: "m", image_digest: "d", image_tag: "r", risc0_build: "3", host_risc0_rust: "1", lock_sha256: "l", features: [], docker_env: [{ key: "RUSTFLAGS", value: "-C x" }] }, idl: { cid: "c", sha256: "h", size: 1, peer_hint: "0a0b" } } } })
@@ -144,15 +146,31 @@ check("held in trust names the repo", ns("lns_held_in_trust", { trust_claim: { r
 const form = { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: "Public/" + Q, lnsName: "lns://bosphorus", useName: true, program: "", lgxPath: "", allowRemote: true };
 check("addInput: program-less app, never in trust", addInput(form), { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "bosphorus", publish_stub: true, allow_remote: true });
 check("addInput: no name, an lgx, community entry for a program", addInput(Object.assign({}, form, { useName: false, program: P, lgxPath: " /tmp/x.lgx ", allowRemote: false })),
-  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, publish_stub: false, program: P, third_party: true, lgx_paths: ["/tmp/x.lgx"] });
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publisher: Q, lns_name: "", publish_stub: false, program: P, third_party: true, lgx_paths: ["/tmp/x.lgx"] });
 check("addInput: deployer entry signs as author", addInput(Object.assign({}, form, { useName: false, program: P, deployer: true, allowRemote: false })),
-  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", publish_stub: false, program: P, third_party: false, author: Q });
+  { repo: "https://github.com/merkle-groot/bosphorus", module: "bosphorus_ui", lns_name: "", publish_stub: false, program: P, third_party: false, author: Q });
 check("addInput has no in_trust even if asked", "in_trust" in addInput(Object.assign({}, form, { in_trust: true, inTrust: true })), false);
 check("addProblem", [addProblem(form), addProblem(Object.assign({}, form, { module: "" })) !== "", addProblem(Object.assign({}, form, { publisher: "" })) !== "", addProblem(Object.assign({}, form, { program: "zz" })) !== "", addProblem(Object.assign({}, form, { lnsName: "" })) !== ""], ["", true, true, true, true]);
 const plan = { is_pure_app: true, entry: "E1", program: APP_ID, descriptor: { module: "bosphorus_ui" }, descriptor_ref: { cid: "zb2rh", sha256: "ab".repeat(32), size: 812 }, metadata_author_snippet: "\"author\": \"lns:bosphorus\"", warnings: ["no release fake line"] };
-const pl = planLines(plan);
-check("plan lines: derived app id, descriptor, the upload gap, the snippet", [pl[0].includes(`derived app ID ${APP_ID}`), pl[1].includes("812 bytes"), pl[2].startsWith("This approval signs the registry entry only"), pl[3].includes("lns:bosphorus")], [true, true, true, true]);
-check("plan warnings can't add lines", pl[4], "Note: no release⏎fake line");
+// A plan as program_registry 0.5 answers it (plan_add: change.summary, uploads), named and not.
+const planNamed = Object.assign({}, plan, { change: { summary: { max_gas: 500000, max_fee: "4521978", values: { author_label: "lns:bosphorus" } } },
+  uploads: { descriptor: { file: "d.json", bytes: 812 }, stub: { file: "index.html", bytes: 4810 } },
+  warnings: ["metadata.json does not yet declare \"author\": \"lns:bosphorus\"; entry will appear as Listed until added", "No git commit supplied; using 20-byte zero sentinel commit", "No release yet; entry will be tagged \"unreleased\"", "no release\u2028fake line"] });
+const pv = planView(planNamed);
+check("plan: plain lines first, jargon in details", [pv.main[0], pv.details.some((l) => l.includes(`Derived app ID`) && l.includes(APP_ID)), pv.details.some((l) => l.includes("812 bytes")), pv.main.some((l) => /derived|CID/i.test(l))],
+  ["Adds bosphorus_ui to the registry as an app with no LEZ program of its own.", true, true, false]);
+check("plan: the cost in LEZ with grouped digits", pv.main[1], "Costs at most 4,521,978 LEZ in fees (gas limit 500,000). Paid by your account when you approve; nothing is sent before.");
+check("plan: no bare fee number anywhere", planLines(planNamed).some((l) => /4521978|in fees$/.test(l)), false);
+check("plan: named shows the snippet and the publisher", [pv.main.some((l) => l === "Add to the repository's metadata.json: \"author\": \"lns:bosphorus\""), pv.main.some((l) => l.startsWith("Publisher: lns:bosphorus"))], [true, true]);
+check("plan: zero commit and no release in words", [pv.main.includes("No git commit given: the entry records none (stored as zeros)."), pv.main.includes("No release yet: the entry is marked unreleased until you publish one."), pv.main.some((l) => /sentinel/.test(l))], [true, true, false]);
+check("plan: uploads said as they happen", pv.main.some((l) => l.startsWith("When you approve, the app's details file and its stub site go on Logos Storage first")), true);
+check("plan warnings can't add lines", pv.main[pv.main.length - 2], "Note: no release⏎fake line");
+// Name it unticked: the module signs no author label, and the preview never suggests one (3b).
+const planNoName = Object.assign({}, planNamed, { change: { summary: { max_gas: 500000, max_fee: "4521978", values: { author_label: "" } } } });
+const pn = planLines(planNoName);
+check("plan without a name: no lns: suggestion, no metadata warning, says so", [pn.some((l) => /lns:/.test(l)), pn.some((l) => l.startsWith("No LNS name:"))], [false, true]);
+check("plan: an older module (no uploads field) keeps its upload gap line", planLines(plan).some((l) => l.startsWith("This approval signs the registry entry only")), true);
+check("planAuthorLabel reads the plan, not the form", [planAuthorLabel(planNamed), planAuthorLabel(planNoName), planAuthorLabel(null)], ["lns:bosphorus", "", ""]);
 const stub = { lns_name: "bosphorus", status: "held_in_trust", bytes: 4810, sha256: "cd".repeat(32), html: "<!doctype html>\n<p>Bos‮phorus</p>\n\n<a href=\"x\">App</a>" };
 check("stub summary", stubSummary(stub), `lns://bosphorus: 4810 bytes, sha256 ${"cd".repeat(8)}…, held in trust, no scripts`);
 check("stub lines are text, cleaned, capped", [stubLines(stub), stubLines({ html: "a\nb\nc" }, 2)], [["<!doctype html>", "<p>Bosphorus</p>", "<a href=\"x\">App</a>"], ["a", "b", "… 1 more lines"]]);
@@ -206,6 +224,58 @@ check("n8: failedLine says an unbound result is not about this entry", failedLin
 check("c1: the author-not-holder check has words", checkText("author_not_holder").includes("does not hold"), true);
 check("m7: look-alike titles", [hasConfusableTitle("Bosphorus"), hasConfusableTitle("B\u043esphorus"), hasConfusableTitle("\uFF22osphorus"), hasConfusableTitle("\uD835\uDC01osphorus"), hasConfusableTitle("Ελληνικά"), hasConfusableTitle("Café")], [false, true, true, true, false, false]);
 check("m7: the row warns about a look-alike title", rowPills(unified({ address: "E", module: "m", is_pure_app: true, title: "B\u043esphorus" })).some((p) => p.text === "look-alike letters in its title"), true);
+
+// ── 0.3.1: a first-time user's test round ──
+check("versionText: no stray v before a word", [versionText("0.3.0"), versionText("unreleased"), versionText(""), versionText("v2")], ["v0.3.0", "unreleased", "", "v2"]);
+check("groupDigits", [groupDigits("4521978"), groupDigits(500000), groupDigits("12"), groupDigits("1e9"), groupDigits(null)], ["4,521,978", "500,000", "12", "1e9", ""]);
+check("isZeroHex", [isZeroHex("00".repeat(20)), isZeroHex("00ab"), isZeroHex("0"), isZeroHex(null)], [true, false, false, false]);
+check("costLine", [costLine({ max_gas: 500000, max_fee: "4521978" }), costLine({ max_gas: 1000 }), costLine({})],
+  ["Costs at most 4,521,978 LEZ in fees (gas limit 500,000).", "Gas limit 1,000; the fee is worked out when it is sent.", ""]);
+// The approval card of a program-less app (the values a real plan_add signed in the test round).
+const appSheet = changeGroups({ what: "RegisterThirdParty", entry: "E", signers: [Q], sequencer: "https://testnet.lez.logos.co", summary: { spends_real_funds: true, max_gas: 500000, max_fee: "4521978",
+  values: { name: "vesting_ui", version: "unreleased", description: "", tags: ["app", "unreleased"], author_label: "", program: APP_ID, image_id: "00".repeat(32),
+    idl: { cid: "zb2rh", sha256: "6d".repeat(32), size: 175 }, source: { repo: "https://github.com/jefdiesel/vest", commit: "00".repeat(20), docker_root: "." },
+    build: { binary: "vesting_ui", manifest_path: "metadata.json", image_digest: "00".repeat(32), image_tag: "", risc0_build: "", host_risc0_rust: "", lock_sha256: "00".repeat(32), features: [], docker_env: [] } } } });
+check("app sheet: cost in LEZ, plain values first", appSheet.main.slice(2, 3).concat(appSheet.main.slice(-6)),
+  ["Costs at most 4,521,978 LEZ in fees (gas limit 500,000).", "Now: no entry (this creates it)", "name: vesting_ui", "version: unreleased", "description: (empty)", "tags: app, unreleased", "author label: none (no LNS name)"]);
+check("app sheet: zeros said in words, still every value", appSheet.details, [`program: ${APP_ID}`, "image id: none: no LEZ program code (stored as zeros)", `idl: CID zb2rh, sha256 ${"6d".repeat(32)}, 175 bytes`,
+  "source: https://github.com/jefdiesel/vest, no git commit given (stored as zeros), from the repository's top folder",
+  "build: nothing to build: no builder image and no Cargo.lock given (stored as zeros); names vesting_ui from metadata.json"]);
+check("changeLines = main then details", changeLines({ what: "Freeze", entry: "E", signers: ["A"], sequencer: "s", summary: { values: { image_id: "11", name: "n" } } }).slice(-2), ["name: n", "image id: 11"]);
+// In-trust listings (tag "in-trust" on the real testnet entries): said plainly, with the claim steps.
+const trustRow = unified({ address: "E2", seq: 25, kind: { third_party: { publisher: Q } }, entry: { name: "vesting_ui", version: "0.3.0", program: APP_ID, author: Q, author_label: "lns:yayvesting", tags: ["app", "in-trust"], source: { repo: "https://github.com/yayguru/lez-vesting" } },
+  is_pure_app: true, has_program: false, program_status: "pure-app", module: "vesting_ui", title: "vesting_ui", version: "0.3.0", lns_name: "yayvesting", is_in_trust: false, claims_in_trust: true, author: Q,
+  verdict: { status: "listed", is_verified: false, failed_check: "lns_not_registered", failed_leg: "leg1_lns", leg1_lns: { status: "failed", check: "lns_not_registered" } } });
+check("in-trust: read from claims_in_trust, or the tag alone (older module)", [trustRow.claimsInTrust, unified({ entry: { tags: ["app", "in-trust"] } }).claimsInTrust, unified({ entry: { tags: ["app"] } }).claimsInTrust], [true, true, false]);
+check("in-trust: the row says Listed in trust, not a bare Listed", rowPills(trustRow)[0].text, "Listed in trust");
+check("in-trust: a bound held-in-trust verdict keeps its own badge", rowPills(ua)[0].text, "Held in trust");
+check("in-trust: a tag is a claim, never the held-in-trust status", shownStatus(trustRow.verdict, trustRow), "listed");
+const tl = trustListing(trustRow, trustRow.verdict);
+check("in-trust: says who listed it and for whom", [tl.title, tl.text.startsWith("The apps directory listed this app from its public repository"), tl.text.includes("who has not claimed it yet"), tl.text.includes(shortId(Q))], ["Listed in trust for its developer", true, true, true]);
+check("in-trust: the claim steps (Names Wallet, metadata author, app record, the issue form)", [tl.steps.length, /Names Wallet/.test(tl.steps[0]), tl.steps[0].includes("lns://yayvesting"), /"author": "lns:<your name>"/.test(tl.steps[1]), /lezreg app record/.test(tl.steps[2]), /Claim my listed app/.test(tl.steps[3]), /lezreg claim vesting_ui/.test(tl.steps[3]), tl.url],
+  [4, true, true, true, true, true, true, "https://github.com/jefdiesel/lez-program-registry/issues/new/choose"]);
+check("in-trust: no adopt step for an app with no program", tl.steps.some((l) => /adopt/.test(l)), false);
+check("in-trust: an app with its own program gets the adopt step", trustListing(Object.assign({}, trustRow, { hasProgram: true, program: P }), null).steps.some((l) => l.includes(`lezreg adopt ${P}`)), true);
+check("in-trust: a name held in trust adds the claim file step", trustListing(trustRow, { failed_check: "lns_held_in_trust" }).steps.some((l) => l.includes(".well-known/lns-claim.txt")), true);
+check("in-trust: none for a verified or untagged entry", [trustListing(Object.assign({}, trustRow, { isVerified: true })), trustListing(up)], [null, null]);
+// Links: only public https addresses open in the browser.
+check("linkUrl", [linkUrl("https://github.com/yayguru/lez-vesting"), linkUrl("http://github.com/a/b"), linkUrl("javascript:alert(1)"), linkUrl("https://127.0.0.1/x"), linkUrl("")],
+  ["https://github.com/yayguru/lez-vesting", "", "", "", ""]);
+check("every page a button opens is openable", [CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL].map(openableUrl), [CLAIM_ISSUE_URL, INSTALL_URL, WALLET_URL]);
+check("openableUrl: other text only through linkUrl", [openableUrl("https://github.com/a/b"), openableUrl("https://github.com/a/b#x"), openableUrl("file:///etc/passwd"), openableUrl(null)], ["https://github.com/a/b", "", "", ""]);
+check("metadataUrl", [metadataUrl("https://github.com/jefdiesel/vest"), metadataUrl("https://offlinezcash.com/")], ["https://github.com/jefdiesel/vest/blob/HEAD/metadata.json", ""]);
+check("guess hint names metadata.json's name field", moduleGuessHint("https://github.com/jefdiesel/vest", "vest").includes(`the "name" field of the repository's metadata.json (https://github.com/jefdiesel/vest/blob/HEAD/metadata.json)`), true);
+check("account help says what the wallet is and how to get one", [/lezreg wallet account new public/.test(ACCOUNT_HELP), /Install/.test(ACCOUNT_HELP), INSTALL_URL.endsWith("#install")], [true, true, true]);
+// The list: a search or filter covers the whole registry.
+check("wantsAllPages", [wantsAllPages("vest", "all"), wantsAllPages("", "verified"), wantsAllPages("", "all")], [true, true, false]);
+const st = (o) => Object.assign({ loading: false, problem: "", query: "", filter: "all", shown: 0, items: 0, total: 27, next: "" }, o);
+check("list status", [listStatus(st({ items: 25, next: "c" })), listStatus(st({ loading: true })), listStatus(st({ loading: true, items: 25, query: "vest" })),
+    listStatus(st({ query: "vest", shown: 3, items: 27 })), listStatus(st({ query: "vest", shown: 2, items: 25, next: "c" })), listStatus(st({ filter: "verified", items: 27 }))],
+  ["25 of 27 entries, newest first", "Reading the registry…", "Searching the whole registry: 25 entries read so far…", "3 matching “vest” (the whole registry)",
+   "2 matching “vest” in the newest 25 entries only (More reads older ones)", "0 shown (the whole registry)"]);
+check("no stale list under Reading", listStatus(st({ loading: true, items: 0, filter: "verified" })), "Reading the registry…");
+check("empty text: nothing verified, said at once after the read", [emptyText(st({ filter: "verified" })), emptyText(st({ filter: "verified", loading: true })), emptyText(st({ query: "zzzz" })), emptyText(st({ shown: 1 }))],
+  ["No entry is verified yet: a verified app's LNS name, repository and release files all agree.", "", "Nothing matches.", ""]);
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);
