@@ -863,9 +863,51 @@ export function projectDeploy(text) {
   return { name: found["program.name"] ?? "", author: found["deploy.author"] ?? "", program: found["deploy.program"] ?? "" };
 }
 
+/**
+ * Reads `[program]` (`name`, `version`, `description`, `idl`) and `[deploy]` (`author`, `program`)
+ * from a project file's text (`lezreg.toml` or `lezreg/<name>.toml`). Other keys and tables are
+ * ignored. Values must be plain one-line TOML strings; a key given twice throws. Missing keys are "".
+ */
+export function parseProjectFile(text) {
+  let table = null;
+  const found = {};
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[\s*([A-Za-z0-9_.-]+)\s*\]\s*(#.*)?$/.exec(line);
+    if (header) {
+      table = header[1];
+      continue;
+    }
+    if (line.startsWith("[")) {
+      table = null;
+      continue;
+    }
+    const kv = table === "program"
+      ? /^(name|version|description|idl)\s*=(.*)$/.exec(line)
+      : table === "deploy"
+        ? /^(author|program)\s*=(.*)$/.exec(line)
+        : null;
+    if (!kv) continue;
+    const key = `${table}.${kv[1]}`;
+    const value = tomlString(kv[2]);
+    if (value === null) throw new Error(`[${table}] ${kv[1]} is not a plain TOML string`);
+    if (key in found) throw new Error(`[${table}] ${kv[1]} is given twice`);
+    found[key] = value;
+  }
+  return {
+    name: found["program.name"] ?? "",
+    version: found["program.version"] ?? "",
+    description: found["program.description"] ?? "",
+    idl: found["program.idl"] ?? "",
+    author: found["deploy.author"] ?? "",
+    program: found["deploy.program"] ?? "",
+  };
+}
+
 /** An account as `lezreg.toml` may write it (`Public/<base58>` or bare base58), as base58; else null. */
-function projectAccount(s) {
-  const bare = String(s).trim().replace(/^Public\//, "");
+export function projectAccount(s) {
+  const bare = String(s ?? "").trim().replace(/^Public\//, "");
   try {
     return toBase58(accountId(bare));
   } catch {

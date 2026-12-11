@@ -210,6 +210,14 @@ check("third-party search is on the registry", typeof registry.thirdParty, "func
   check("project file: [deploy] author and program, other tables ignored",
     projectDeploy('[program]\nname = "toy"\n[build]\nauthor = "x"\n[deploy]\nprogram = "P"\nauthor = \'Public/A\' # me\n'), { name: "toy", author: "Public/A", program: "P" });
   await throws("project file: a multi-line author is refused", async () => projectDeploy('[deploy]\nauthor = """A"""\n'));
+  const { parseProjectFile, projectAccount } = await import("./lezreg.js");
+  check("parseProjectFile reads program and deploy fields",
+    parseProjectFile('[program]\nname = "vest"\nversion = "0.2.0"\ndescription = "Token vesting"\nidl = "idl/vest.json"\n[deploy]\nauthor = "Public/4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"\nprogram = "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8"\n'),
+    { name: "vest", version: "0.2.0", description: "Token vesting", idl: "idl/vest.json", author: "Public/4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", program: "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8" });
+  await throws("parseProjectFile refuses duplicate version", async () => parseProjectFile('[program]\nversion = "1"\nversion = "2"\n'));
+  check("projectAccount accepts Public/ and bare base58, rejects Private/",
+    [projectAccount("Public/4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"), projectAccount("4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"), projectAccount("Private/4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry"), projectAccount("bad")],
+    ["4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", "4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", null, null]);
 }
 
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
