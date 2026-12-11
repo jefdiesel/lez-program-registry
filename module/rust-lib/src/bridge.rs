@@ -203,7 +203,12 @@ pub fn start(cli: &Path, change: &Value, now_ms: u64, requested_by: &str, settle
     std::thread::spawn(move || {
         let mut stderr = child.stderr.take();
         let err_id = id.clone();
-        let reader = std::thread::spawn(move || {
+        // Each reader hands its text back over a channel: after lezreg exits (or is killed), a
+        // process it started could still hold the pipe open, and a plain join would then wait
+        // for ever with the job stuck at "running".
+        let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
+        let (out_tx, out_rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
             let mut all = String::new();
             if let Some(e) = stderr.as_mut() {
                 let mut buf = [0u8; 4096];
@@ -216,19 +221,19 @@ pub fn start(cli: &Path, change: &Value, now_ms: u64, requested_by: &str, settle
                     set(&err_id, |j| j.log = tail);
                 }
             }
-            all
+            let _ = err_tx.send(all);
         });
         // The clock starts now, and stdout is read on its own thread: reading it here first would
         // wait for lezreg to close it, so a lezreg that hangs would never be stopped (and would
         // keep holding the wallet's lezreg.lock).
         let begun = Instant::now();
         let stdout = child.stdout.take();
-        let out_reader = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let mut out = String::new();
             if let Some(mut o) = stdout {
                 let _ = o.read_to_string(&mut out);
             }
-            out
+            let _ = out_tx.send(out);
         });
         let exit = loop {
             match child.try_wait() {
@@ -242,8 +247,12 @@ pub fn start(cli: &Path, change: &Value, now_ms: u64, requested_by: &str, settle
                 Err(_) => break None,
             }
         };
-        let out = out_reader.join().unwrap_or_default();
-        let err_text = reader.join().unwrap_or_default();
+        let out = out_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_default();
+        let err_text = err_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_default();
         // `--json` prints one (pretty) JSON object on stdout and nothing else.
         let answer: Value = serde_json::from_str(out.trim()).ok().or_else(|| out.lines().rev().find_map(|l| serde_json::from_str(l).ok())).unwrap_or(Value::Null);
         let ok = exit.is_some_and(|s| s.success()) && answer["tx"].is_string();
