@@ -10,7 +10,8 @@ the developer's repository. Explain each step in plain words, and ask before you
   files or wallet passwords. The developer's wallet signs; you prepare.
 - **Never send.** Every command that writes to the chain runs first with `--dry-run`. Show the
   developer the output. Then give them the exact command to run themselves, with `--yes` instead
-  of `--dry-run`. Never add `--yes` yourself.
+  of `--dry-run` (for `lezreg add`, also `--plan-sha256 <hash>`: the dry run prints the exact
+  flags on its last line). Never add `--yes` yourself.
 - **Testnet only:** pass `--network testnet` to every `lezreg` command.
 - Change only the repository: `lezreg.toml`, the IDL file it names, and (for a claim)
   `.well-known/lns-claim.txt`. Commit only with the developer's OK.
@@ -104,8 +105,11 @@ Fetch `snapshot.json` and look for entries whose `source.repo` is this repositor
    lezreg add https://github.com/<owner>/<repo> --network testnet --publisher Public/<their account>
    ```
    Add `--program <PROGRAM_ID>` if the app calls its own program, and `--name <lns name>` if the
-   developer holds an LNS name for it.
-3. Hand over: the developer runs the same command with `--yes`. Sending uploads the app's
+   developer holds an LNS name for it. If it says "could not determine module name", the
+   repository has no `metadata.json` at the top: add `--module <the app's module name>`.
+3. Hand over: the preview ends with `to send exactly this plan: --yes --plan-sha256 <hash>`. The
+   developer runs the same command with those two flags added; a plan read from GitHub is
+   refused without the hash. Sending uploads the app's
    description to a Logos Storage node (`--storage-api`, default `http://127.0.0.1:8080`; the
    installer's `--with-storage` sets one up). In Basecamp they can instead use the Registry app's
    **+ Add** button.
