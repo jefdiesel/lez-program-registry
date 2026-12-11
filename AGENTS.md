@@ -116,15 +116,28 @@ of program (`docs/CYCLES.md`).
   checks). A "verified" stub needs this caller's passing check of the entry as it is now, with
   that descriptor and name (`lezreg_sdk::verified_stub_allowed`, shared with `lezreg stub`).
   Entry details and `list_unified` include `repo_link: {status, repo, ref, path, named, reason}`,
-  and `inspect_repo` reads `metadata.json` and `lezreg.toml` at `HEAD` for the + Add form.
+  `inspect_repo` reads `metadata.json` and `lezreg.toml` at `HEAD` for the + Add form, and
+  `check_claim_file(entry)` reads a held-in-trust entry's `trust.claim_repo` for
+  `.well-known/lns-claim.txt` at `HEAD` via `github.rs`, parses it with `parse_claim_proof`, and
+  returns `{status: found|missing|invalid|off|not_in_trust, name, account, reason}`.
   Module setting `git` (bool, default `true`, UI-settable via `config_set {"git": …}` or the
   Settings checkbox in `registry_browser`, and also disabled by `LEZREG_NO_GIT=1`): when `false`,
-  no forge is contacted and the IDL git fallback, app repo/release checks, `repo_link`, and
-  `inspect_repo` all report `"off"`.
+  no forge is contacted and the IDL git fallback, app repo/release checks, `repo_link`,
+  `inspect_repo`, and `check_claim_file` all report `"off"`.
 - App listing rules (SDK `unified.rs` / `app_registry.js`): no entry hides or replaces another;
   the only merge is a program's Deployer entry carrying the third-party entries for that same
-  program. A forwarded LNS name is never verified. A held-in-trust name goes only to the account
-  in the repository's own `.well-known/lns-claim.txt`, read by the tool (`check_trust_claim`).
+  program. A forwarded LNS name is never verified. Held-in-trust listings follow the three-step
+  claim flow (`docs/APPS.md`): the developer commits `.well-known/lns-claim.txt`
+  (`transfer lns:<name> to <account>`) on the claim repository's default branch; at the next
+  daily run (09:00 US Eastern) the directory account registers `lns:<name>` (only if nobody holds
+  it yet) and transfers it for free; once the developer registers their own entry from that
+  account, the daily run retires the directory's listing (`delisted`).
+- Static browse site (`tools/browse/`): `snapshot.mjs` + `build.mjs` generate the index, entry
+  pages (`/e/<addr>/`, `/p/<name>/`), `/register/` (checks `lezreg.toml`, IDL, `metadata.json`,
+  and `snapshot.json` straight from the forge with copied `sdk/js/{lezreg,app_registry}.js`),
+  and `/about/`. Zero inline scripts (`script-src 'self'`); CSP `connect-src` allows `'self'`,
+  `https://raw.githubusercontent.com`, `https://gitlab.com`, and `https://codeberg.org`. Tests:
+  `node tools/browse/browse.test.mjs` and `node tools/browse/register.test.mjs`.
 - `lezreg add` from a GitHub URL: the dry run prints `plan sha256`; sending needs
   `--yes --plan-sha256 <hash>` (the person passes it, never an agent on its own). Module tests: `cd module/rust-lib && cargo test` (needs
   `module/logos-rust-sdk-src`, see `module.yml`); no test touches the network.

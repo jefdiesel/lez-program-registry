@@ -211,6 +211,38 @@ on their own side, and nothing is deleted. A listing passes the same check as se
 a copycat's listing shows as unverified. A private holder can list: the post is public and
 signed by the name, but the holder stays hidden.
 
+### Claiming a held-in-trust listing
+
+To bootstrap discovery, the Names Wallet apps directory (account
+`57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD`) listed a set of existing Basecamp apps for
+their developers, tagged `in-trust`, with `author_label` set to `lns:<name>` and the
+descriptor's `trust.claim_repo` pointing to the app's repository. Those LNS names are **not
+registered yet**, and the directory's listing vouches for no release files.
+
+A developer takes over their listing for free in three steps:
+
+1. **Commit the claim file.** Add `.well-known/lns-claim.txt` to the claim repository's
+   default branch containing exactly one line (blank lines and `#` comments aside):
+   `transfer lns:<name> to <their account>` (the format `parse_claim_proof` accepts, bare
+   base58 or `Public/<base58>`). Both the browse site and the Basecamp Registry app check
+   that file at `HEAD` (`check_claim_file`).
+2. **Wait for the daily run (09:00 US Eastern).** The directory account reads
+   `.well-known/lns-claim.txt` from the repository's default branch. If nobody holds
+   `lns:<name>` yet, it registers `lns:<name>` and transfers it to that account, for free.
+   (If someone already holds the name, the directory cannot and does not register or
+   transfer it.)
+3. **Register your own entry.** From that same account, add the app to the registry — in
+   Basecamp (**Registry**, **+ Add**, **Fill from repository**, one approval), or using
+   `lezreg` / the browse site's `/register/` page. Once your entry exists on chain, the next
+   daily run retires the directory's listing (`update` with the `delisted` tag), so yours is
+   the one shown.
+
+**Why the repository file is enough.** Only someone who can push to that repository's
+default branch can write `.well-known/lns-claim.txt`, so the file itself proves which
+account belongs to the repository. No account login, server, or separate ticket is needed.
+Developers who want a held-in-trust listing removed instead can ask through the repository's
+claim/remove issue form.
+
 ## 6. Threats
 
 | Attack | Outcome |

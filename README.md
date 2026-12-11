@@ -536,6 +536,11 @@ program = "<program id>" # optional
   repositories (GitHub, GitLab, Codeberg)** in the Basecamp app's Settings. With repository
   reads off, nothing is fetched from any forge; chain reads, writes, and IDLs from Logos Storage
   keep working.
+- **Check a repository in the browser:** the static browse site (`tools/browse/`, live copy at
+  https://registry.nameswallet.app/register/) reads `lezreg.toml`, its IDL, and `metadata.json`
+  straight from GitHub, GitLab, or Codeberg at `HEAD`, checks `[deploy] author` and whether the
+  entry is already in the registry snapshot, and prints the exact Basecamp and `lezreg --dry-run`
+  steps. No account, no login, no server.
 
 ### From CI: the GitHub Action
 
@@ -614,8 +619,14 @@ other liblgx versions, or what Basecamp does after install. See
 logos-names SPEC.md §2 says (`lns:Forumer` is `forumer`), and a name with a key set twice is
 refused as ambiguous. A name that forwards (`nameswallet` → `names`, logos-names SPEC.md §7) is
 checked where it points. In Basecamp, the `program_registry` module does the same check
-(`verify_app`, `verify_package`, `publisher_apps`), and Names Wallet shows it on every approval
-prompt: "forumer ✓ verified publisher", or a warning that the app may be a copy.
+(`verify_app`, `verify_package`, `publisher_apps`, plus `check_claim_file` for held-in-trust
+listings), and Names Wallet shows it on every approval
+prompt: "forumer ✓ verified publisher", or a warning that the app may be a copy. For apps
+listed in trust by the Names Wallet apps directory, developers claim them in three steps:
+commit `.well-known/lns-claim.txt` (`transfer lns:<name> to <account>`), let the daily run at
+09:00 US Eastern register and transfer the name for free (only if nobody holds it yet), then
+register their own entry from that account so the daily run retires the directory's listing
+([`docs/APPS.md`](docs/APPS.md#claiming-a-held-in-trust-listing)).
 
 ### Deploy the registry itself
 
