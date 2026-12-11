@@ -11,10 +11,10 @@ checked against the code. DESIGN describes the plan, and some of it is not built
 
 **Status words used below:**
 - **met**: works and is tested here, and needs no testnet.
-- **met on a local v0.4.0 sequencer, pending public testnet 0.4 upgrade**: works end to end
-  against a LEZ `v0.4.0` standalone sequencer (CI and `scripts/demo.sh`; previously run on
-  `v0.4.0-rc3`, v0.4.0 CI runs pending the canonical repro build), but has not run on Logos's
-  public testnet 0.4 (LEZ 0.4.0 is released; public testnet upgrade is pending).
+- **met on a local v0.4.1 sequencer**: works end to end against a LEZ `v0.4.1` standalone
+  sequencer in CI (`e2e.yml`, `module.yml`, `demo.yml`; earlier runs were on rc1 and rc3). The
+  registry is also live on Logos's official LEZ testnet (v0.4.1) since 2026-12-02; each criterion
+  says what has run there.
 - **partly met**: some of the criterion works; the rest is listed.
 - **not yet**: not done.
 
@@ -37,12 +37,12 @@ Its Basecamp module can also prepare and sign registry writes (register, third-p
 update, transfer, freeze) on the user's behalf through the lezreg wallet, with approval required
 for untrusted callers; the built change is decoded into a confirm card.
 
-The codebase targets LEZ `v0.4.0` (`a255b42c`; previously run end to end on a local LEZ
-`v0.4.0-rc3` standalone sequencer in CI on every push to `main` and through `scripts/demo.sh`;
-v0.4.0 CI runs are pending the canonical repro build). Module reads and writes are covered by
-`.github/workflows/module.yml` on the same local standalone sequencer. LEZ 0.4.0 is released, but
-nothing has run on Logos's public testnet 0.4 yet because the public testnet upgrade is pending.
-None of the adoption criteria are met yet.
+The codebase targets LEZ `v0.4.1` (`3478211`), the official LEZ testnet's version. CI runs it end
+to end on a local v0.4.1 standalone sequencer (`e2e.yml`, `demo.yml`); module reads and writes are
+covered by `.github/workflows/module.yml` on the same kind of sequencer. The registry is live on
+Logos's official LEZ testnet as `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`, deployed and
+registered in itself on 2026-12-02. On 2026-12-11 it held 27 entries (5 deployer, 22
+third-party), all at revision 1. None of the adoption criteria are met yet.
 
 ## Repository
 
@@ -52,7 +52,9 @@ None of the adoption criteria are met yet.
   (where it ran and against what: see its header and §"Demo run" below).
 - **Module catalog:** `https://raw.githubusercontent.com/jefdiesel/logos-modules/main/logos-repo.json`
   (a fork of `logos-modules-release-base`, released with `logos-modules-release-action`).
-- **Deployed program id on testnet 0.4:** none yet. LEZ 0.4.0 is released; public testnet 0.4 upgrade is pending.
+- **Deployed program id on Logos's official LEZ testnet (v0.4.1):**
+  `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` (sequencer `https://testnet.lez.logos.co`),
+  deployed 2026-12-02 (`deploy/RUNBOOK.md`).
 
 ## Success Criteria Checklist
 
@@ -80,7 +82,7 @@ Storage; on-chain storage is limited to metadata and pointers, mindful of gas co
     `spel generate-idl` v0.7.0 (kept untouched in `idl/lez_program_registry.spel.json`), plus an
     `x-lez04` extension. `scripts/idl.sh --check` regenerates it, and the `idl` job of
     `.github/workflows/ci.yml` runs that check with spel pinned by commit.
-  - Gas: the measured cycles, gas and fee of every instruction are in `docs/CYCLES.md` (measured on LEZ rc3; v0.4.0 re-measurement pending the canonical repro build).
+  - Gas: the measured cycles, gas and fee of every instruction are in `docs/CYCLES.md` (measured on LEZ v0.4.1).
   - On chain, the IDL is uploaded to Storage by `chain/deploy.sh --idl-cid push`. Demo `F1.c`
     shows that `(REG, REG)` points at a Storage CID. Demo `F1.d` fetches it by that pointer,
     checks the hash, and finds it equal to the committed SPEL IDL.
@@ -91,7 +93,8 @@ Storage; on-chain storage is limited to metadata and pointers, mindful of gas co
 **name**, **version**, **author**, **description**, an **IDL pointer**, a **code pointer**, and a
 **registration timestamp**. Lookup of an entry must not depend on a centralized indexer."
 
-- **Status: met on a local v0.4.0 sequencer, pending public testnet 0.4 upgrade.**
+- **Status: met on a local v0.4.1 sequencer.** On the official testnet: 5 deployer entries (the
+  registry's self-entry on 2026-12-02, four more on 2026-12-09), read back on 2026-12-11.
 - **Evidence:**
   - All the required fields are in `Entry`: `name`, `version`, a proven co-signing `author` plus
     an unproven `author_label`, `description`, `idl`, `source` plus `build`, and
@@ -114,7 +117,9 @@ account that deployed the program, and clients must be able to tell it apart fro
 entry without trusting an off-chain service. [...] The demo must show an unauthorised attempt to
 create a deployer entry being rejected."
 
-- **Status: met on a local v0.4.0 sequencer, pending public testnet 0.4 upgrade.**
+- **Status: met on a local v0.4.1 sequencer.** On the official testnet both kinds exist (5
+  deployer and 22 third-party entries on 2026-12-11); the unauthorised attempt has been shown
+  only on local chains.
 - **Evidence:**
   - The deployer entry is the registry's state at actor `(X, REG)`. Creating it requires
     `is_authorized` for `X`: the same credential the loader requires for `CreateHeader` and
@@ -150,7 +155,8 @@ create a deployer entry being rejected."
 IDL pointer, description). Authorship transfer is optional; if implemented, it must require
 signatures from both parties."
 
-- **Status: met on a local v0.4.0 sequencer, pending public testnet 0.4 upgrade.**
+- **Status: met on a local v0.4.1 sequencer.** Not yet run on the official testnet: every entry
+  there was still at revision 1 on 2026-12-11.
 - **Evidence:**
   - Demo `F4.a`: the author updates.
   - Demo `F4.b` and `F4.c`: a non-author is refused in simulation, and reverted when forced on
@@ -166,8 +172,8 @@ signatures from both parties."
 
 **5.** "**IDL publishing**: the IDL is stored on **Logos Storage**."
 
-- **Status: met on a local v0.4.0 sequencer with local Logos Storage v0.5.3 nodes, pending public
-  testnet 0.4 upgrade.**
+- **Status: met on a local v0.4.1 sequencer with local Logos Storage v0.5.3 nodes.** The
+  official testnet's entries carry Storage CIDs; no fetch of them is recorded here.
 - **Evidence:**
   - Upload: `lezreg idl push`, and `--idl-cid push` on register, update and deploy.
   - Fetch: `lezreg idl get`, with the fetch ladder of cache, then node, then retries, and a
@@ -182,7 +188,9 @@ signatures from both parties."
 **6.** "**Discovery**: look up an entry by program ID, enumerate the full set of registered
 entries, and search by name and author, using only the submitted software."
 
-- **Status: met on a local v0.4.0 sequencer, pending public testnet 0.4 upgrade.**
+- **Status: met on a local v0.4.1 sequencer and on the official testnet.** On 2026-12-11,
+  `lezreg --network testnet` (0.2.0) listed all 27 entries and searched by name (`vest`) and by
+  author.
 - **Evidence:**
   - The commands are `lezreg show`, `lezreg list` (paged with `--after`), `lezreg search name`
     and `lezreg search author`. The SDK equivalents are `Registry::resolve`, `list`,
@@ -215,7 +223,7 @@ that program as 'locally verified' for themselves."
     - records a local mark with `--mark`. `lezreg verified` lists the marks, and the module's
       `program_label.verified` reports them.
   - **CI evidence:**
-    - `e2e.yml`, step "lezreg verify REG ... says Match", green on `main` (LEZ rc3; see criterion 18 for the runs).
+    - `e2e.yml`, step "lezreg verify REG ... says Match", green on `main` (LEZ v0.4.1; see criterion 18 for the runs).
     - `verify.yml`: `lezreg build` reproduces `artifacts/`.
     - `repro.yml`: a stock Docker build on two runners gives byte-identical output.
   - **Limits:**
@@ -227,18 +235,23 @@ that program as 'locally verified' for themselves."
 **8.** "**Testnet 0.4**: the registry operates end-to-end against the Logos LEZ zone on Logos
 testnet 0.4."
 
-- **Status: not yet.** LEZ 0.4.0 is released, but Logos's public testnet 0.4 upgrade is pending.
-  `lezreg`'s `testnet` network reads an embedded v2 network file (`sdk/rust/network-rc3.json`),
-  which currently describes this project's own test network (`lez.nameswallet.app`, still on rc3,
-  `"kind": "our-test"`), not Logos's public testnet 0.4; once upgraded, a new file replaces it.
-  `lezreg network show --check-chain` compares the file's chain id with the sequencer's
-  `getChannelId` (run once by hand against the rc3 test network on 2026-11-20: ok). Demo `X.i`
-  now checks that the wallet refuses an unknown network rather than falling back to a default
-  sequencer. `scripts/demo.sh --testnet --rpc … --registry …` is the read-only walk to run once
-  the public testnet upgrades; until then it stops at once with a message. That walk has been
-  exercised once, against a local rc3 chain standing in for the testnet
-  (`docs/demo-testnet-mode.log`: 9 PASS, verify skipped for lack of Docker). The repo is pinned
-  to LEZ `v0.4.0` (`a255b42c`), read by `scripts/demo.sh` from `e2e.yml` and `Cargo.toml`.
+- **Status: partly met.** The registry is live on Logos's official LEZ testnet (LEZ v0.4.1,
+  `https://testnet.lez.logos.co`) as `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`, deployed and
+  registered in itself on 2026-12-02 (`deploy/RUNBOOK.md`). On 2026-12-11 it held 27 entries
+  (5 deployer, 22 third-party), all at revision 1.
+  - Run there: deploy, self-entry, deployer and third-party registrations, `show`, `list`,
+    `search`. `lezreg`'s `testnet` network reads the embedded network file
+    `sdk/rust/network-lez-testnet.json`; `lezreg --network testnet network show --check-chain`
+    (0.2.0) compared its chain id with the sequencer's `getChannelId` on 2026-12-11: ok.
+  - Not run there yet: an update, transfer or freeze; an IDL fetch from Storage; the read-only
+    walk `scripts/demo.sh --testnet --rpc https://testnet.lez.logos.co --registry 6yM4pB…`. That
+    walk has been exercised once, against a local rc3 chain standing in for the testnet
+    (`docs/demo-testnet-mode.log`: 9 PASS, verify skipped for lack of Docker).
+  - Demo `X.i` checks that the wallet refuses an unknown network rather than falling back to a
+    default sequencer.
+  - The repo is pinned to LEZ `v0.4.1` (`3478211`), read by `scripts/demo.sh` from `e2e.yml` and
+    `Cargo.toml`. This project's older rc3 test network (`lez.nameswallet.app`, registry
+    `7sGWX1JT…eY82`, file `sdk/rust/network-rc3.json`) is still up but no longer the default.
 
 ### Usability
 
@@ -277,22 +290,23 @@ register entries, resolve a program ID to its metadata and IDL, and run searches
       builders live in `module/rust-lib/src/writes.rs` and are pinned byte-for-byte to the
       program by `module/rust-lib/testdata/write-vectors.json` (`sdk/rust/tests/module_vectors.rs:205`,
       unit tests in `module/rust-lib/src/lib.rs`, `mod tests`).
-      `.github/workflows/module.yml:181-206` loads the module in logosctl on a local v0.4.0 chain
+      `.github/workflows/module.yml:181-206` loads the module in logosctl on a local v0.4.1 chain
       and registers/updates/freezes an entry through it, with an on-chain assertion — met on a
-      local v0.4.0 sequencer, pending public testnet 0.4 upgrade. Its app checks use the current SDK API
+      local v0.4.1 sequencer. Its app checks use the current SDK API
       (`Contents::from_lgx` / `from_installed` and `Names::verify`), so the root is recomputed
       from files and the `files_verified` / `root_mismatch` verdicts match the CLI (module unit
       tests in `module.yml`). No `docs/demo.log` row loads the module (`docs/demo.log:426-427` still says it
       has no write methods).
     - Its search is by name only: there is no search by author in the module.
-    - The repo's module is 0.3.0 (`module/metadata.json:4`), but **the catalog still serves 0.1.0**
-      (released 2026-11-04, before the app methods), so the catalog build has none of the write
-      methods.
+    - The repo's module is 0.5.0 (`module/metadata.json:4`). Its published package is Linux
+      x86_64 only, in the `registry_browser-v0.3.4` pre-release; a macOS 0.5.x package is coming.
+      **The catalog still serves 0.1.0** (released 2026-11-04, before the app methods), so the
+      catalog build has none of the write methods.
     - A CI job does load it: `.github/workflows/module.yml:166-206` (logosctl install/load and
       reads, register/update/freeze, and the caller gate). It also ran by hand with logosctl on
       macOS (DESIGN §11 M6).
-    - With no saved settings it starts from the embedded network file (the project's test network,
-      currently still on rc3: sequencer, registry, LNS program and registry image); saved settings win.
+    - With no saved settings it starts from the embedded network file (since 0.5.0, Logos's
+      official LEZ testnet: sequencer, registry, LNS program and registry image); saved settings win.
 
 **10.** "Provide a CLI covering register, update, lookup, search, and source verification."
 
@@ -373,15 +387,15 @@ remains fully functional with it disabled. Any analytics must be strictly opt-in
 - **Status: met.**
 - **Evidence:**
   - [`docs/CYCLES.md`](CYCLES.md) has the measured cycles, gas and fee of every registry operation
-    (measured on LEZ rc3; v0.4.0 re-measurement pending the canonical repro build). It covers `RegisterDeployer`, `RegisterThirdParty`, `Update`, `TransferAuthor`,
+    (measured on LEZ v0.4.1). It covers `RegisterDeployer`, `RegisterThirdParty`, `Update`, `TransferAuthor`,
     `Freeze`, `DeployAndRegister` at four program sizes, and the loader's `WriteSegment`,
     `CreateHeader` and `UpdateHeader`.
     - The numbers are taken with LEZ `cycle_bench`'s method (`tools/engine-test/src/bench.rs`).
     - They are reproduced with LEZ's own `cycle_bench`, using the patch in `tools/cycle-bench/`.
   - CI pins them: `tools/engine-test/tests/cycles.rs` asserts the documented numbers exactly, and
     runs in the "Engine tests" step of `ci.yml`.
-  - The recorded demo run agrees with CYCLES.md's ranges, measured independently by lezreg's
-    pre-send simulation (`docs/demo.log`):
+  - The recorded demo run (`docs/demo.log`) ran on LEZ v0.4.0-rc3, before the v0.4.1
+    measurements. lezreg's pre-send simulation measured there:
     - `RegisterDeployer`: 173,982 and 174,451 cycles;
     - `RegisterThirdParty`: 240,222 and 239,816 cycles;
     - `Update`: 90,190–94,023 cycles;
@@ -393,7 +407,9 @@ remains fully functional with it disabled. Any analytics must be strictly opt-in
 
 **14.** "Deployed and tested against Logos testnet 0.4 (the canonical Logos LEZ zone)."
 
-- **Status: not yet.** LEZ 0.4.0 is released; public testnet 0.4 upgrade is pending.
+- **Status: partly met.** Deployed on Logos's official LEZ testnet (v0.4.1) on 2026-12-02 as
+  `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`; what has and has not run there is listed under
+  criterion 8.
 
 **15.** "Platform support (recommended, not a separate build gate): [...] Linux and macOS, and
 from testnet 0.4 also Windows and Android."
@@ -401,7 +417,8 @@ from testnet 0.4 also Windows and Android."
 - **Status: partly met (Linux and macOS).**
   - Linux: `ci.yml`, `e2e.yml`, `verify.yml` and `repro.yml` all run on `ubuntu-24.04`.
   - macOS (Apple silicon): `lezreg` is built and the demo was run on a Mac mini (`docs/demo.log`).
-    The catalog has darwin-arm64, linux-amd64 and linux-arm64 variants of the module.
+    The catalog has darwin-arm64, linux-amd64 and linux-arm64 variants of module 0.1.0; module
+    0.5.0 is published for linux-amd64 only so far.
   - No CI job runs on macOS.
   - Windows and Android are not built.
 
@@ -410,13 +427,16 @@ from testnet 0.4 also Windows and Android."
 - **Status: met.**
   - `module/flake.nix` calls `logos-module-builder.lib.mkLogosModule`, with the builder pinned by
     rev (`de169fd`).
-  - It is published in the catalog `jefdiesel/logos-modules`, as `program_registry` 0.1.0.
+  - It is published in the catalog `jefdiesel/logos-modules`, as `program_registry` 0.1.0, and
+    0.5.0 (Linux x86_64) in this repository's `registry_browser-v0.3.4` pre-release.
 
 **17.** "Provide an IDL for the registry program itself, generated via the SPEL framework: the
 registry must be registered in itself."
 
-- **Status: met on a local v0.4.0 sequencer, pending public testnet 0.4 upgrade.** The SPEL wording carries the same
-  caveat as criterion 1 (see the SPEL section).
+- **Status: met on a local v0.4.1 sequencer and on the official testnet.** On the official
+  testnet the self-entry sits at `(6yM4pB…, 6yM4pB…)` since 2026-12-02; `lezreg --network testnet
+  show 6yM4pB…` showed it FRESH with image `b234bacf…850f` on 2026-12-11. The SPEL wording carries
+  the same caveat as criterion 1 (see the SPEL section).
 - **Evidence:**
   - The IDL is in `idl/`, generated as described in criterion 1.
   - Self-registration: `chain/deploy.sh` sends `CreateHeader`, then `RegisterDeployer` at
@@ -431,9 +451,9 @@ included in CI; CI is green on the default branch."
     LEZ tag and starts a fresh chain and Logos Storage v0.5.3 nodes. It then deploys from
     `artifacts/`, runs the SDK example, the IDL steps, the adoption tools and `verify` (expecting
     Match), and the GitHub Action.
-  - All four workflows (`ci`, `repro`, `verify`, `e2e`) are green on `main` at `74a0010` (LEZ
-    rc3 plus the IDL-format work), 2026-11-13: runs 43450763487, 43450763482, 43450763645 and
-    43450763571.
+  - On LEZ v0.4.1, `ci`, `e2e`, `verify`, `repro` and `module` are green on `main` at `7632c91`,
+    2026-12-11: runs 48694818948, 48694818932, 48694818905, 48694818901 and 48694818914. Earlier,
+    on LEZ rc3, the first four were green at `74a0010` (2026-11-13).
   - `.github/workflows/demo.yml` runs the evaluator demo the way an evaluator would: a clean
     ubuntu runner, a fresh checkout, only the README's prerequisites installed, then
     `scripts/demo.sh --verify`.
@@ -441,9 +461,7 @@ included in CI; CI is green on the default branch."
       program or `artifacts/`.
     - It fails on any FAIL, and on any SKIP other than F8 (testnet).
     - It restores e2e's sequencer build from cache instead of rebuilding it.
-  - On `5e3dac5` (docs/CYCLES.md, now `main`), `ci` is green (43473019998). `e2e`, `verify` and
-    `repro` were still running when this file was written (43473020169, 43473020152,
-    43473020395).
+  - `demo` is green on `main` at `2925716` (2026-12-09, run 48383372041).
   - The Rust e2e test `sdk/rust/tests/e2e.rs` skips in CI unless `LEZREG_E2E_RPC` is set. The
     e2e coverage in CI is the workflow, not that test.
 
@@ -452,7 +470,7 @@ Logos Core Module."
 
 - **Status: partly met.**
   - Setup and CLI usage are documented step by step in `README.md`.
-  - The deployed program id is missing: LEZ 0.4.0 is released, and the public testnet 0.4 upgrade is pending.
+  - The deployed program id (official testnet, `6yM4pB…iCP`) is in README §Status, "Deployed".
   - Module usage in the README is one paragraph. The step-by-step module walk-through is in
     `docs/sdk.md` §3.
 
@@ -473,7 +491,8 @@ Logos Core Module."
 - 20 Twitter/X testimonials;
 - macOS coverage in the adoption evidence.
 
-- **Status: not yet, all of them.** They need public testnet 0.4 (LEZ 0.4.0 is released; public testnet upgrade is pending).
+- **Status: not yet, all of them.** The official testnet registry is live since 2026-12-02; on
+  2026-12-11 it held 27 entries under 6 author accounts, short of every threshold.
 - The tooling built for them:
   - `lezreg publish`, `adopt` and `init --detect`;
   - the GitHub Action (`action/`, with `verify` and `prepare` modes);
@@ -501,10 +520,10 @@ Logos Core Module."
     alone, without trusting a metadata service.
   - The lists are on chain because the spec forbids depending on a centralised indexer, and the
     sequencer has no accounts-by-program query.
-- **Gas cost (last measured on LEZ rc3; v0.4.0 re-measurement pending canonical repro build; `docs/CYCLES.md` has every operation, including deploys):**
-  - a deployer registration is about 174k cycles and 1.4–1.6 KB of transaction;
-  - a third-party registration is about 240k cycles;
-  - an update is about 90–94k cycles.
+- **Gas cost (measured on LEZ v0.4.1; `docs/CYCLES.md` has every operation, including deploys):**
+  - a deployer registration is 181k–282k cycles (typical 192k–211k) and 1.1–3.5 KB of transaction;
+  - a third-party registration is 242k–366k cycles;
+  - an update is 74k–243k cycles.
   - Records do not grow with history, because the lists use fixed-size heads and write-once
     links.
 
@@ -550,13 +569,12 @@ The facts, without a conclusion:
 
 ## Open
 
-- **Testnet 0.4:**
-  - deploy with `chain/deploy.sh --idl-cid push`;
-  - publish the registry program id in the README;
-  - run `scripts/demo.sh --testnet`;
+- **Testnet 0.4:** deployed on 2026-12-02 and the id is in the README. Still open:
+  - run `scripts/demo.sh --testnet --rpc https://testnet.lez.logos.co --registry 6yM4pB…`;
+  - an update, transfer and freeze on the official chain, and an IDL fetch from its entries;
   - add a scheduled read-only testnet job (DESIGN §8.3 `testnet.yml`, which does not exist).
-- **LEZ version:** the repo is on `v0.4.0` (`a255b42c`). The canonical `repro.yml` build,
-  updated `artifacts/`, cycle re-measurement and v0.4.0 CI runs are pending.
+- **LEZ version:** done. The repo is on `v0.4.1` (`3478211`), with the canonical `repro.yml`
+  build in `artifacts/` (`b234bacf…850f`), cycles re-measured in `docs/CYCLES.md`, and CI green.
 - **Adoption evidence:** all seven adoption bullets.
 - **SPEL 0.4:** see above (TBD).
 - **Source hosting:**
@@ -571,9 +589,9 @@ The facts, without a conclusion:
   no-Storage-node case; the other three are covered by offline tests and `scripts/demo.sh`.
 - **Module:**
   - a demo/FURPS row for module writes: unit tests and `.github/workflows/module.yml` show
-    register/update/freeze on a local v0.4.0 chain, but `docs/demo.log:426-427` still says the module
+    register/update/freeze on a local v0.4.1 chain, but `docs/demo.log:426-427` still says the module
     has no write methods;
-  - release 0.3.0 (with the write methods) to the catalog, which serves 0.1.0;
+  - release 0.5.0 to the catalog, which serves 0.1.0, and publish a macOS 0.5.x package;
   - load the module in the real Basecamp (so far only logosctl, in CI and by hand) and add the
     lez_core signer once a usable release exists.
 - **Storage:** an IDL fetch across the public Storage network through relays only.
