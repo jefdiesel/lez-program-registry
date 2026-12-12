@@ -12,11 +12,17 @@ the entry live (`lezreg show`). Nothing here is needed to register, look up or v
 ```sh
 node tools/browse/snapshot.mjs --rpc https://testnet.lez.logos.co \
   --registry 6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP \
-  --storage http://127.0.0.1:8080/api/storage/v1 --idl-cache idl-cache --out snapshot.json
+  --storage http://127.0.0.1:8080/api/storage/v1 --idl-cache idl-cache \
+  --activity-cache activity.json --out snapshot.json
 node tools/browse/build.mjs --in snapshot.json --out site/
 node tools/browse/browse.test.mjs      # hostile entries must not reach a page unescaped
 node tools/browse/register.test.mjs    # register page checks against mocked forge answers
 ```
+
+`--activity-cache` reads, at most once a day per repository, when each entry's GitHub repository last
+changed. An entry whose repository hasn't changed in 90 days, or is archived or gone, is labelled ("Not
+updated since Jan 2026") and left out of the default lists; it still shows under the "Not updated
+recently" filter, in search results and at its own page, and returns once its repository changes.
 
 - **Register page (`/register/`):** paste a GitHub, GitLab or Codeberg repository URL (and an
   optional program name for `lezreg/<name>.toml`). `assets/register.js` imports the copied

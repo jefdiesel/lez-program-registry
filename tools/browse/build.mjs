@@ -52,6 +52,15 @@ const isB58 = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(s ?? ""));
 const isName = (s) => /^[a-z0-9][a-z0-9._-]{0,31}$/.test(String(s ?? ""));
 const isZero = (h) => /^0*$/.test(String(h ?? ""));
 
+/** Left out of the default lists: the repository hasn't changed in 90 days, or is archived or gone. */
+const quiet = (e) => ["quiet", "archived", "gone"].includes(e.activity?.state);
+const monthYear = (d) => {
+  const t = Date.parse(d ?? "");
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "";
+};
+const quietText = (e) =>
+  e.activity?.state === "gone" ? "Repository gone" : e.activity?.state === "archived" ? "Repository archived" : `Not updated since ${monthYear(e.activity?.pushedAt)}`;
+
 function badges(e) {
   const b = [];
   if (e.isApp) b.push(["app", "App"]);
@@ -64,6 +73,7 @@ function badges(e) {
   if (e.freshness === "no-program") b.push(["warn", "No program deployed"]);
   if (e.frozen) b.push(["plain", "Frozen"]);
   if (e.tags.includes("unreleased")) b.push(["plain", "Unreleased"]);
+  if (quiet(e)) b.push(["warn", quietText(e)]);
   return b.map(([c, t]) => `<span class="b b-${c}">${t}</span>`).join(" ");
 }
 
@@ -72,6 +82,7 @@ function filters(e) {
   if (e.inTrust) f.push("trust");
   if (e.repoLink?.status === "linked") f.push("linked");
   if (e.kind === "deployer") f.push("deployer");
+  if (quiet(e)) f.push("quiet");
   return f.join(" ");
 }
 
@@ -121,7 +132,7 @@ function snapLine(s) {
 }
 
 const dataAttrs = (e) =>
-  `data-f="${esc(filters(e))}" data-q="${esc([e.name, e.app?.title, e.description, e.authorLabel, e.lns, e.tags.join(" "), e.program, e.author, e.source.repo].join(" ").toLowerCase())}"`;
+  `${quiet(e) ? "hidden " : ""}data-f="${esc(filters(e))}" data-q="${esc([e.name, e.app?.title, e.description, e.authorLabel, e.lns, e.tags.join(" "), e.program, e.author, e.source.repo].join(" ").toLowerCase())}"`;
 
 /** A program (or any entry) as a list row: fingerprint, name, checks, one-line description. */
 function row(e) {
@@ -148,7 +159,8 @@ function index(s) {
   const entries = s.entries.filter((e) => !e.tags.includes("delisted")).sort((a, b) => b.registeredAt - a.registeredAt);
   const apps = entries.filter((e) => e.isApp).sort((a, b) => Number(a.tags.includes("unreleased")) - Number(b.tags.includes("unreleased")));
   const programs = entries.filter((e) => !e.isApp);
-  const n = (f) => entries.filter((e) => filters(e).split(" ").includes(f)).length;
+  const n = (f) => entries.filter((e) => (f === "quiet" || !quiet(e)) && filters(e).split(" ").includes(f)).length;
+  const shownCount = entries.filter((e) => !quiet(e)).length;
   const authors = new Set(entries.map((e) => e.author)).size;
   return page({
     title: "LEZ Program Registry",
@@ -161,11 +173,12 @@ function index(s) {
 <form class="search" role="search" action="./">
 <label class="sr" for="q">Search the registry</label><input id="q" type="search" placeholder="Search by name, description, account or repository" autocomplete="off">
 <div class="chips" role="group" aria-label="Show">
-<button type="button" data-chip="" aria-pressed="true">All ${entries.length}</button>
+<button type="button" data-chip="" aria-pressed="true">All ${shownCount}</button>
 <button type="button" data-chip="app" aria-pressed="false">Apps ${n("app")}</button>
 <button type="button" data-chip="program" aria-pressed="false">Programs ${n("program")}</button>
 ${n("linked") ? `<button type="button" data-chip="linked" aria-pressed="false">Repo linked ${n("linked")}</button>` : ""}
 ${n("trust") ? `<button type="button" data-chip="trust" aria-pressed="false">Held in trust ${n("trust")}</button>` : ""}
+${n("quiet") ? `<button type="button" data-chip="quiet" aria-pressed="false">Not updated recently ${n("quiet")}</button>` : ""}
 </div>
 <p id="count" class="count" aria-live="polite"></p>
 </form>
@@ -269,6 +282,7 @@ ${glyph(e.address, 96)}
 <div class="cols">
 <div class="col-main">
 ${e.tags.includes("delisted") ? `<p class="retired">Retired by its author: this listing is no longer shown in the registry's lists.</p>` : ""}
+${quiet(e) && !e.tags.includes("delisted") ? `<p class="retired">${quietText(e)}: it may no longer be maintained, so the registry's lists leave it out until its repository changes again.</p>` : ""}
 ${e.description ? `<p class="lede">${shown(e.description)}</p>` : ""}
 ${claimBox(e)}
 ${idlCalls}

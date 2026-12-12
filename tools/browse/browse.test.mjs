@@ -96,5 +96,24 @@ check("sdk/js files copied to assets/",
   const pr = devPrompt(apps, programs);
   check("dev prompt: claim first, then the rest, case kept", pr.includes("agents.md") && pr.includes("lns:bubble") && pr.includes("https://github.com/X/gamekit") && pr.includes("https://github.com/X/kym") && !pr.includes("joke-wall") && pr.indexOf("lns:bubble") < pr.indexOf("Not in the registry yet"));
 }
+{
+  // Not updated in 90 days: labelled, left out of All, shown under its own chip; a bad date stays out of the page.
+  const B = "5bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry";
+  const plain = { ...base, authorLabel: "", inTrust: false, tags: ["app"], isApp: true, freshness: "app", description: "d", source: { repo: "https://github.com/o/r", commit: "ab", dockerRoot: "." }, app: null };
+  build({ ...snap, total: 3, entries: [
+    { ...plain, address: A, name: "live_app", activity: { pushedAt: "2026-12-01", state: "active" } },
+    { ...plain, address: B, name: "quiet_app", activity: { pushedAt: "2026-01-05", state: "quiet" } },
+    { ...plain, address: "4cfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry", name: "gone_app", activity: { pushedAt: evil, state: "gone" } },
+  ] });
+  const ix = readFileSync(join(out, "index.html"), "utf8");
+  const rowOf = (name) => ix.split("<li ").find((r) => r.includes(`e/`) && r.includes(name)) ?? "";
+  check("quiet: hidden by default with the quiet filter", /^class="row tile" hidden data-f="app quiet"/.test(rowOf("quiet_app")));
+  check("quiet: active app not hidden", !rowOf("live_app").includes(" hidden "));
+  check("quiet: chip and All count", ix.includes("All 1</button>") && ix.includes('data-chip="quiet" aria-pressed="false">Not updated recently 2</button>'));
+  check("quiet: label with month", ix.includes("Not updated since Jan 2026") && ix.includes("Repository gone"));
+  const ep = readFileSync(join(out, "e", B, "index.html"), "utf8");
+  check("quiet: entry page says why", ep.includes("Not updated since Jan 2026: it may no longer be maintained"));
+  check("quiet: bad date never reaches a page", !readFileSync(join(out, "index.html"), "utf8").includes("<script>alert"));
+}
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
 process.exit(failed ? 1 : 0);

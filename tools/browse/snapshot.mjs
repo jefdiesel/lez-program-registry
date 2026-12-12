@@ -30,6 +30,10 @@ const MIRROR = opt("--idl-mirror");
 const CACHE = opt("--idl-cache");
 if (CACHE) mkdirSync(CACHE, { recursive: true });
 const GIT = !args.includes("--no-git") && process.env.LEZREG_NO_GIT !== "1";
+// --activity-cache <file>: when each entry's GitHub repository last changed, read at most once a day per
+// repository from GitHub's public API (no token). Other hosts are not checked.
+const ACT = opt("--activity-cache");
+const QUIET_DAYS = 90;
 if (!RPC || !REGISTRY) {
   console.error("usage: snapshot.mjs --rpc <url> --registry <id> [--out f] [--storage api] [--idl-mirror url/] [--no-git]");
   process.exit(2);
@@ -37,6 +41,45 @@ if (!RPC || !REGISTRY) {
 if (MIRROR && !/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9._/-]*\/$/.test(MIRROR)) throw new Error("--idl-mirror must be an https URL ending in /");
 
 const reg = new Registry({ rpc: RPC, registry: REGISTRY });
+
+let actCache = {};
+if (GIT && ACT && existsSync(ACT)) {
+  try {
+    actCache = JSON.parse(readFileSync(ACT, "utf8"));
+  } catch {
+    actCache = {};
+  }
+}
+/**
+ * The repository's activity: { pushedAt: "YYYY-MM-DD" | null, state }, where state is "active",
+ * "quiet" (no change in QUIET_DAYS days), "archived" or "gone"; null when it can't be told (not
+ * GitHub, --no-git, or never read). A failed read keeps the last answer.
+ */
+async function activity(repo) {
+  if (!GIT) return null;
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(repo ?? "");
+  if (!m) return null;
+  const key = `${m[1]}/${m[2]}`.toLowerCase();
+  const c = actCache[key];
+  if (!c || Date.now() - c.checkedAt > 24 * 3600 * 1000) {
+    try {
+      await pause(200);
+      const res = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}`, { credentials: "omit", headers: { accept: "application/vnd.github+json", "user-agent": "lezreg-browse" } });
+      if (res.status === 404) actCache[key] = { checkedAt: Date.now(), gone: true };
+      else if (res.ok) {
+        const j = await res.json();
+        const d = String(j.pushed_at ?? "").slice(0, 10);
+        actCache[key] = { checkedAt: Date.now(), pushedAt: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null, archived: j.archived === true };
+      }
+    } catch {
+      // keep the last answer
+    }
+  }
+  const a = actCache[key];
+  if (!a) return null;
+  const state = a.gone ? "gone" : a.archived ? "archived" : a.pushedAt && Date.now() - Date.parse(a.pushedAt) > QUIET_DAYS * 86400000 ? "quiet" : "active";
+  return { pushedAt: a.pushedAt ?? null, state };
+}
 // One request at a time, a little apart: a public sequencer is shared.
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const big = (v) => (typeof v === "bigint" ? Number(v) : v);
@@ -113,6 +156,7 @@ for (const it of items) {
   if (descriptor && descriptor.module !== e.name) descriptor = null;
   const calls = idl.kind === "ok" && !descriptor ? idlCalls(idl.idl).map((c) => ({ name: c.name, args: (c.args ?? []).map((a) => ({ name: a.name, label: a.label })) })) : [];
   const link = await repoLink(e, { git: GIT });
+  const act = await activity(descriptor?.repo || e.source.repo);
   const lns = /^lns:([a-z0-9-]{1,64})$/.exec(e.authorLabel ?? "")?.[1] ?? null;
   entries.push({
     address: it.address,
@@ -155,8 +199,11 @@ for (const it of items) {
         }
       : null,
     repoLink: link,
+    activity: act,
   });
 }
+
+if (GIT && ACT) writeFileSync(ACT, JSON.stringify(actCache, null, 1) + "\n");
 
 const snapshot = {
   format: "lezreg-browse/1",

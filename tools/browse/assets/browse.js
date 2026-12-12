@@ -13,12 +13,14 @@ if (q && rows.length) {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     let shown = 0;
     for (const r of rows) {
-      const ok = (!chip || r.dataset.f.split(" ").includes(chip)) && words.every((w) => r.dataset.q.includes(w));
+      const f = r.dataset.f.split(" ");
+      // Not-updated entries show under their own chip, or when searched for.
+      const ok = (!chip || f.includes(chip)) && (chip === "quiet" || words.length > 0 || !f.includes("quiet")) && words.every((w) => r.dataset.q.includes(w));
       r.hidden = !ok;
       if (ok) shown++;
     }
     for (const sec of secs) sec.hidden = !sec.querySelector(".row:not([hidden])");
-    $("count").textContent = shown === rows.length ? "" : shown ? `Showing ${shown} of ${rows.length}.` : "Nothing matches. Try fewer words, or show All.";
+    $("count").textContent = !chip && !words.length ? "" : shown ? `Showing ${shown} of ${rows.length}.` : "Nothing matches. Try fewer words, or show All.";
     const u = new URL(location.href);
     if (q.value) u.searchParams.set("q", q.value); else u.searchParams.delete("q");
     if (chip) u.searchParams.set("show", chip); else u.searchParams.delete("show");
