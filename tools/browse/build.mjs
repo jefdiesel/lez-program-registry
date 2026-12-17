@@ -131,8 +131,20 @@ function snapLine(s) {
   return `Copied from the chain at ${esc(time(Date.parse(s.takenAt)))} (block ${esc(s.lastBlock)}), re-checked every 15 minutes. The chain is the source: Basecamp and <code>lezreg</code> read it live.`;
 }
 
-const dataAttrs = (e) =>
-  `${quiet(e) ? "hidden " : ""}data-f="${esc(filters(e))}" data-q="${esc([e.name, e.app?.title, e.description, e.authorLabel, e.lns, e.tags.join(" "), e.program, e.author, e.source.repo].join(" ").toLowerCase())}"`;
+/** Search text: lower case, with _ - . / : as spaces, so "e-wallet" finds e_wallet_ui. */
+const searchText = (parts) => parts.filter(Boolean).join(" ").toLowerCase().replace(/[_\-./:]+/g, " ").replace(/\s+/g, " ").trim();
+/** A repository as owner and name only (no https, no github.com). */
+const repoWords = (u) => String(u || "").replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/^https?:\/\//, "");
+// data-qa: the names (module, title, LNS name), weighed highest. data-q: everything else worth
+// searching. Left out: the trust holder text ("the Names Wallet apps directory", on every listing
+// held in trust, so "wallet" would match them all) and the tags every app has.
+const dataAttrs = (e) => {
+  const inTrust = e.tags.includes("in-trust");
+  const tags = e.tags.filter((t) => t !== "app" && t !== "in-trust");
+  const qa = searchText([e.name, e.app?.title, e.lns]);
+  const q = searchText([e.description, e.app?.developer, e.app?.note, inTrust ? "" : e.authorLabel, tags.join(" "), repoWords(e.source.repo)]);
+  return `${quiet(e) ? "hidden " : ""}data-f="${esc(filters(e))}" data-qa="${esc(qa)}" data-q="${esc(q)}" data-id="${esc(String(e.program || "").toLowerCase())}"`;
+};
 
 /** A program (or any entry) as a list row: fingerprint, name, checks, one-line description. */
 function row(e) {

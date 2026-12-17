@@ -6,18 +6,45 @@ const $ = (id) => document.getElementById(id);
 const q = $("q");
 const rows = [...document.querySelectorAll("[data-sec] .row")];
 const secs = [...document.querySelectorAll("[data-sec]")];
+/** How well a row matches the words (0 = not at all). Every word must start a word of the row's
+ *  names (data-qa, 50 each) or other text (data-q, 10 each); the whole query equal to its names
+ *  adds 100; a program id needs an exact prefix of 4+ characters (40). */
+function score(qa, qt, id, words, whole) {
+  const A = (" " + qa), T = (" " + qt);
+  let s = 0;
+  for (const w of words) {
+    if (A.includes(" " + w)) s += 50;
+    else if (T.includes(" " + w)) s += 10;
+    else if (w.length >= 4 && id && id.startsWith(w)) s += 40;
+    else return 0;
+  }
+  if (whole && qa === whole) s += 100;
+  else if (whole && (" " + qa + " ").includes(" " + whole + " ")) s += 60;
+  return s;
+}
+const norm = (v) => v.toLowerCase().replace(/[_\-./:]+/g, " ").replace(/\s+/g, " ").trim();
 if (q && rows.length) {
   let chip = "";
   const chips = [...document.querySelectorAll("[data-chip]")];
+  rows.forEach((r, i) => { r.dataset.i = String(i); });
   const apply = () => {
-    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const whole = norm(q.value);
+    const words = whole ? whole.split(" ") : [];
     let shown = 0;
     for (const r of rows) {
       const f = r.dataset.f.split(" ");
+      const sc = words.length ? score(r.dataset.qa || "", r.dataset.q || "", r.dataset.id || "", words, whole) : 1;
+      r.dataset.s = String(sc);
       // Not-updated entries show under their own chip, or when searched for.
-      const ok = (!chip || f.includes(chip)) && (chip === "quiet" || words.length > 0 || !f.includes("quiet")) && words.every((w) => r.dataset.q.includes(w));
+      const ok = sc > 0 && (!chip || f.includes(chip)) && (chip === "quiet" || words.length > 0 || !f.includes("quiet"));
       r.hidden = !ok;
       if (ok) shown++;
+    }
+    // Best matches first within each list; the original order otherwise.
+    for (const list of new Set(rows.map((r) => r.parentElement))) {
+      const kids = [...list.children].filter((c) => c.classList.contains("row"));
+      kids.sort((a, b) => (words.length ? Number(b.dataset.s) - Number(a.dataset.s) : 0) || Number(a.dataset.i) - Number(b.dataset.i));
+      for (const k of kids) list.appendChild(k);
     }
     for (const sec of secs) sec.hidden = !sec.querySelector(".row:not([hidden])");
     $("count").textContent = !chip && !words.length ? "" : shown ? `Showing ${shown} of ${rows.length}.` : "Nothing matches. Try fewer words, or show All.";
