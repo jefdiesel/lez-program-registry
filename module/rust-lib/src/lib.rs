@@ -45,10 +45,6 @@ const MAX_LIMIT: i64 = 200;
 fn default_blob_mirrors() -> Vec<String> {
     DEFAULT_BLOB_MIRRORS.iter().map(|s| (*s).to_owned()).collect()
 }
-/// How long an app check is kept: a name's records change rarely, and deriving a name takes a
-/// second of Argon2.
-const APP_CHECK_TTL_MS: u64 = 5 * 60 * 1000;
-
 pub trait ProgramRegistryModule: Send + 'static {
     /// Everything the registry says about a program: `{program, deployer, header, freshness,
     /// third_party_count}`. `deployer` is the entry only the program's own header key could
@@ -258,8 +254,6 @@ pub struct ProgramRegistry {
     registry_images: Vec<[u8; 32]>,
     /// LNS reads, kept with their derived names, for the sequencer and LNS program they read.
     names: Option<(String, AccountId, Names<HttpRpc>)>,
-    /// `(module, root)` → (verdict, when), for [`APP_CHECK_TTL_MS`].
-    checked: std::collections::HashMap<(String, [u8; 32]), (Value, u64)>,
     /// `check_app` results by [`entry_check_key`] or [`app_check_key`].
     app_checks: std::collections::HashMap<String, AppCheck>,
     /// Set when saved settings pointed at our rc3 test chain and were dropped on load.
@@ -285,7 +279,7 @@ impl AppCheck {
 
 impl ProgramRegistry {
     fn with_settings(sequencer: String, registry: Option<AccountId>, storage_api: String, lns: Option<AccountId>, basecamp_data: Option<PathBuf>) -> Self {
-        Self { sequencer, registry, storage_api, blob_mirrors: default_blob_mirrors(), lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, checked: std::collections::HashMap::new(), app_checks: std::collections::HashMap::new(), moved_from_rc3: false }
+        Self { sequencer, registry, storage_api, blob_mirrors: default_blob_mirrors(), lns, basecamp_data, cli: None, registry_images: Vec::new(), names: None, app_checks: std::collections::HashMap::new(), moved_from_rc3: false }
     }
 }
 
@@ -1382,15 +1376,12 @@ impl ProgramRegistry {
         Ok(&mut self.names.as_mut().expect("just set").2)
     }
 
-    /// A package checked against its publisher, kept for [`APP_CHECK_TTL_MS`].
+    /// Check freshly read package contents against the current publisher record.
+    /// The package root excludes the manifest; a cached verdict can therefore outlive
+    /// a manifest change, or a change in the publisher's on-chain record. Names keeps
+    /// the costly name derivation, not the record or verdict.
     fn check(&mut self, contents: &Contents) -> Result<Value, String> {
         let now = now_ms();
-        let key = (contents.manifest.name.clone(), contents.root);
-        if let Some((verdict, at)) = self.checked.get(&key) {
-            if now.saturating_sub(*at) < APP_CHECK_TTL_MS {
-                return Ok(verdict.clone());
-            }
-        }
         let (verdict, via) = if !contents.root_matches() {
             (apps::Verdict::RootMismatch, None)
         } else if contents.manifest.publisher().is_none() {
@@ -1405,10 +1396,6 @@ impl ProgramRegistry {
             let labels: Vec<Value> = programs.iter().filter_map(Value::as_str).map(|p| self.label(p).unwrap_or_else(|e| json!({"text": p, "error": e}))).collect();
             shown["claimed"]["record"]["program_labels"] = json!(labels);
         }
-        if self.checked.len() > 256 {
-            self.checked.clear();
-        }
-        self.checked.insert(key, (shown.clone(), now));
         Ok(shown)
     }
 
@@ -2742,6 +2729,46 @@ mod tests {
         assert!(parsed(&m.publisher_apps("jef".into()))["error"].as_str().unwrap().contains("no LNS program"));
         let shown = parsed(&m.config_get());
         assert_eq!(shown["value"]["basecamp_data"], data.display().to_string());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn package_checks_recompute_manifest_and_declared_root_without_stale_verdicts() {
+        let data = basecamp("app-manifest-change");
+        let mut m = fresh();
+        m.basecamp_data = Some(data.clone());
+        let package = data.join("plugins").join("forumer_ui");
+        let manifest_path = package.join("manifest.json");
+        let original: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        let first = parsed(&m.verify_app("forumer_ui".into()));
+        assert_eq!(first["value"]["status"], "unclaimed", "{first}");
+
+        // Manifest bytes are excluded from the covered file root. A new manifest must
+        // not inherit the old package verdict or its claimed identity.
+        let mut changed = original.clone();
+        changed["version"] = json!("2.0.0");
+        std::fs::write(&manifest_path, changed.to_string()).unwrap();
+        let updated = parsed(&m.verify_package(package.display().to_string()));
+        assert_eq!(updated["value"]["status"], "unclaimed", "{updated}");
+        assert_eq!(updated["value"]["root"], first["value"]["root"]);
+        assert_ne!(updated["value"]["manifest_sha256"], first["value"]["manifest_sha256"]);
+        assert_eq!(updated["value"]["claimed"]["manifest_version"], "2.0.0");
+
+        // The same unchanged files with an invalid declared root must be refused.
+        changed["hashes"]["root"] = json!("00".repeat(32));
+        std::fs::write(&manifest_path, changed.to_string()).unwrap();
+        let invalid = parsed(&m.verify_app("forumer_ui".into()));
+        assert_eq!(invalid["value"]["status"], "root_mismatch", "{invalid}");
+        assert_eq!(invalid["value"]["root"], first["value"]["root"]);
+
+        // If the manifest now claims a publisher, the missing LNS configuration
+        // must be reported rather than returning the previously unclaimed status.
+        changed = original;
+        changed["author"] = json!("lns:jef");
+        std::fs::write(&manifest_path, changed.to_string()).unwrap();
+        let claimed = parsed(&m.verify_package(package.display().to_string()));
+        assert_eq!(claimed["success"], false, "{claimed}");
+        assert!(claimed["error"].as_str().unwrap().contains("no LNS program"), "{claimed}");
         let _ = std::fs::remove_dir_all(data);
     }
 

@@ -187,6 +187,9 @@ plain URL) with the value single-quoted for the shell.
 The Basecamp module (`verify_app`, `verify_package`) now uses these SDK calls: it recomputes
 the root from the installed files or the `.lgx`, so `files_verified` and `root_mismatch` have the
 same meaning as in the CLI. A bare manifest JSON is no longer accepted as a package path.
+Each package check reads the current publisher record instead of reusing a prior verdict;
+the costly LNS name derivation remains cached. An installed-package check describes the files
+read from disk, not an attestation by the host of the running module instance.
 
 Where it shows:
 
