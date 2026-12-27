@@ -256,10 +256,10 @@ jobs:
           echo "== that address is the one a real Storage v0.5.3 node gives the same file, so a node holding it serves the entry's IDL"
           CID=$(j 'd["deployer_entry"]["idl"]["cid"]' < show2.json)
           IDLF=$(python3 -c "import tomllib;print(tomllib.load(open('lezreg.toml','rb'))['program']['idl'])")
-          PUSHED=$("$L" --json idl push "$IDLF" --storage-api http://127.0.0.1:8090/api/storage/v1 | j 'd["cid"]')
+          PUSHED=$("$L" --json idl push "$IDLF" --storage-api "$LEZREG_STORAGE_API" | j 'd["cid"]')
           echo "entry $CID, node $PUSHED"
           test "$CID" = "$PUSHED"
-          XDG_CACHE_HOME="$RUNNER_TEMP/c6" "$L" --json idl get "$X2" --storage-api http://127.0.0.1:8090/api/storage/v1 --no-git > get2.json
+          XDG_CACHE_HOME="$RUNNER_TEMP/c6" "$L" --json idl get "$X2" --storage-api "$LEZREG_STORAGE_API" --no-git > get2.json
           test "$(j 'd["source"]["kind"]' < get2.json)" = "storage"
           rm -f get2.json
           rm -f adopt2.json adopt2.err show2.json
