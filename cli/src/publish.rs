@@ -186,10 +186,12 @@ fn entry_input(plan: &Plan, idl: ContentRef) -> EntryInput {
     }
 }
 
-/// The on-chain IDL reference: uploaded to the user's Storage node (`--idl-cid push`), or
-/// for a dry run the raw-codec CID of the canonical bytes, uploading nothing.
+/// The on-chain IDL reference: uploaded to the user's Storage node (`--idl-cid push`) when one
+/// takes it, otherwise the raw-codec CID of the canonical bytes, which names them by hash alone
+/// (readers then take the IDL from the entry's repository or a mirror, checked against that
+/// hash). A dry run uploads nothing and shows the hash-only reference.
 fn idl_ref(prepared: &PreparedIdl, path: &Path, dry_run: bool) -> Result<ContentRef> {
-    if dry_run {
+    let hash_only = || -> Result<ContentRef> {
         args::content(
             "raw",
             Some(&hex::encode(prepared.sha256)),
@@ -197,8 +199,24 @@ fn idl_ref(prepared: &PreparedIdl, path: &Path, dry_run: bool) -> Result<Content
             None,
             "idl",
         )
-    } else {
-        args::content("push", None, None, Some(path), "idl")
+    };
+    let api = std::env::var("LEZREG_STORAGE_API")
+        .unwrap_or_else(|_| lezreg_sdk::storage::DEFAULT_API.to_owned());
+    if dry_run {
+        eprintln!(
+            "dry run: the IDL is referenced by its hash. The real send uploads it to the Storage node at {api} if one takes it, and otherwise keeps this hash-only reference"
+        );
+        return hash_only();
+    }
+    match args::content("push", None, None, Some(path), "idl") {
+        Ok(r) => Ok(r),
+        Err(e) => {
+            eprintln!(
+                "note: {e:#}\nnote: no Storage upload, so the entry names the IDL by its hash only. Readers take it from your repository (the entry's commit, then HEAD) and keep it only if it matches that hash: commit {} and leave it unchanged until your next update. Storage is optional: `lezreg storage up` starts a node.",
+                path.display()
+            );
+            hash_only()
+        }
     }
 }
 

@@ -2,7 +2,10 @@
 #
 # On a tag `vX.Y.Z`:
 #   1. build `lezreg` in release mode for Linux x86_64 and aarch64 (on Ubuntu 22.04 runners, the
-#      oldest that still exist) and macOS arm64, from a clean checkout with no build cache;
+#      oldest that still exist), from a clean checkout with no build cache. macOS arm64 is built
+#      on our own Mac with scripts/release/build-macos.sh (the same steps) and attached to the
+#      draft by hand, with SHA256SUMS written again to include it (GitHub's macOS runners stopped
+#      taking jobs for this account in December 2026), so it carries no attestation;
 #   2. pack each as lezreg-X.Y.Z-<os>-<arch>.tar.gz with the licence files, and attest its
 #      build provenance (verify: see the README, "By hand");
 #   3. install each Linux build with scripts/install.sh in bare containers (Debian stable,
@@ -18,8 +21,9 @@
 # What the build does not need: the RISC Zero toolchain. lezreg builds no guest (the LEZ crates
 # embed their programs from LEZ's committed artifacts/), so rzup is not installed here.
 # What the binary needs at run time: r0vm 3.1.0 for writes (lee is built without `prove`, so
-# simulation runs in r0vm) and a Logos Storage node to upload an IDL. install.sh explains both
-# and fetches them on request (--with-r0vm, --with-storage).
+# simulation runs in r0vm), and optionally a Logos Storage node to upload an IDL (without one,
+# publish names the IDL by its hash). install.sh explains both and fetches them on request
+# (--with-r0vm, --with-storage).
 name: release
 
 on:
@@ -92,7 +96,6 @@ jobs:
         include:
           - { target: linux-x86_64, runner: ubuntu-22.04 }
           - { target: linux-aarch64, runner: ubuntu-22.04-arm }
-          - { target: macos-arm64, runner: macos-15 }
           # No macOS x86_64: logos-blockchain-circuits (linked through the LEZ crates) publishes
           # no prebuilt library for it, and building those circuits is not cheap.
     env:
@@ -333,24 +336,24 @@ jobs:
         run: |
           cp scripts/install.sh dist/
           cd dist && sha256sum lezreg-*.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS && ls -l
-      - name: Attest install.sh and SHA256SUMS (tags only)
+      # SHA256SUMS is not attested: it is written again once the macOS build is attached.
+      - name: Attest install.sh (tags only)
         if: github.ref_type == 'tag'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/install.sh
-            dist/SHA256SUMS
       - name: Draft release v${{ env.VERSION }} (replacing an earlier draft of this version)
         run: |
           tag="v$VERSION"
           cat > notes.md <<EOF
-          Prebuilt \`lezreg\` $VERSION for Linux x86_64 and aarch64 (glibc 2.34 or newer) and macOS arm64 (macOS 12 or newer).
+          Prebuilt \`lezreg\` $VERSION for Linux x86_64 and aarch64 (glibc 2.34 or newer) and macOS arm64 (macOS 12 or newer; built on our own Mac with \`scripts/release/build-macos.sh\`, so it has no attestation).
 
           Install (no sudo; installs to ~/.lezreg/bin):
 
               curl --proto '=https' --tlsv1.2 -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
 
-          Writes also need RISC Zero's \`r0vm\` 3.1.0, and IDL upload needs a Logos Storage node: add \`-s -- --with-r0vm --with-storage\` after \`sh\`, or see the README.
+          Writes also need RISC Zero's \`r0vm\` 3.1.0: add \`-s -- --with-r0vm\` after \`sh\`. A Logos Storage node is optional (\`--with-storage\`): without one, \`publish\` and \`adopt\` name the IDL by its hash and readers take it from the repository.
 
           Check a download by hand: \`sha256sum -c SHA256SUMS --ignore-missing\` (catches a damaged download only), and its provenance with
           \`gh attestation verify <file> -R $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref refs/tags/$tag --deny-self-hosted-runners\`.

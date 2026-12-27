@@ -171,7 +171,7 @@ pub fn run_checks(net: &Net, storage_api: &str) -> Vec<Check> {
             "storage",
             Level::Warn,
             format!(
-                "{storage_api}: {e}. Publishing uploads the IDL there: start one with `lezreg storage up` or set LEZREG_STORAGE_API"
+                "{storage_api}: {e}. Optional: without a node, publishing names the IDL by its hash and readers take it from your repository. `lezreg storage up` starts one"
             ),
         )),
     }
