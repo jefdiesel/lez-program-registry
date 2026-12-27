@@ -244,15 +244,24 @@ jobs:
           assert x["counted"] == 1 and x["excluded"] == 2 and x["authors"] == 1, x
           EOF
           rm -f pub1.json stats.json stats-ex.json team.txt
-          echo "== adopt with no Storage node (0.2.2): the entry names the IDL by its hash alone"
+          echo "== adopt with no Storage node (0.2.3): the entry names the IDL by its Logos Storage address, computed by lezreg"
           X2=$("$L" --json deploy artifacts/lez_program_registry.bin --no-register --payer "$PAYER" | j 'd["program"]')
           LEZREG_STORAGE_API=http://127.0.0.1:9/api/storage/v1 "$L" --json adopt "$X2" --name e2e-no-storage > adopt2.json 2> adopt2.err || { cat adopt2.err; exit 1; }
           cat adopt2.err
           test "$(j 'd["action"]' < adopt2.json)" = "registered"
-          grep -q "names the IDL by its hash only" adopt2.err
+          grep -q "names the IDL by its Logos Storage address" adopt2.err
           "$L" --json show "$X2" > show2.json
           test "$(j 'd["deployer_entry"]["name"]' < show2.json)" = "e2e-no-storage"
           python3 -c "import json;print(json.dumps(json.load(open('show2.json'))['deployer_entry'])[:1500])"
+          echo "== that address is the one a real Storage v0.5.3 node gives the same file, so a node holding it serves the entry's IDL"
+          CID=$(j 'd["deployer_entry"]["idl"]["cid"]' < show2.json)
+          IDLF=$(python3 -c "import tomllib;print(tomllib.load(open('lezreg.toml','rb'))['program']['idl'])")
+          PUSHED=$("$L" --json idl push "$IDLF" --storage-api "$LEZREG_STORAGE_API" | j 'd["cid"]')
+          echo "entry $CID, node $PUSHED"
+          test "$CID" = "$PUSHED"
+          XDG_CACHE_HOME="$RUNNER_TEMP/c6" "$L" --json idl get "$X2" --storage-api "$LEZREG_STORAGE_API" --no-git > get2.json
+          test "$(j 'd["source"]["kind"]' < get2.json)" = "storage"
+          rm -f get2.json
           rm -f adopt2.json adopt2.err show2.json
 
       - name: Free disk for the Docker rebuild

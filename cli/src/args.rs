@@ -66,13 +66,8 @@ pub fn content(
                 prepared.filename,
                 prepared.bytes.len()
             );
-            return content(
-                "raw",
-                Some(&hex::encode(prepared.sha256)),
-                Some(u32::try_from(prepared.bytes.len()).context("IDL too large")?),
-                None,
-                "idl",
-            );
+            // The address the upload will give it (a v0.5.3 node), so the plan shows it.
+            return prepared.local_ref().map_err(|e| anyhow!(e));
         }
         eprintln!(
             "uploading {} ({} B canonical) to {api}",
@@ -82,6 +77,32 @@ pub fn content(
         let node = lezreg_sdk::StorageClient::new(&api);
         return lezreg_sdk::idl::publish(&node, &prepared, std::time::Duration::from_secs(60))
             .map_err(|e| anyhow!("IDL upload: {e}"));
+    }
+    // `--idl-cid local --idl-file f`: the canonical IDL's Logos Storage address, computed here
+    // with no node (the CID a Logos Storage v0.5.3 node gives it). Pinning nodes read the file
+    // from the entry's repository and serve it at that address.
+    if cid_text == "local" {
+        if what != "idl" {
+            bail!("`local` works for --idl-cid only");
+        }
+        let Some(f) = file else {
+            bail!("--idl-cid local needs --idl-file <the IDL JSON>")
+        };
+        if sha.is_some() || size.is_some() {
+            bail!("--idl-cid local hashes the canonical IDL itself; drop --idl-sha256/--idl-size");
+        }
+        let raw = std::fs::read(f).with_context(|| format!("cannot read {}", f.display()))?;
+        let prepared =
+            lezreg_sdk::idl::prepare_idl(&raw).map_err(|e| anyhow!("{}: {e}", f.display()))?;
+        crate::storage_cmd::note_format(f, &prepared.info);
+        eprintln!(
+            "the IDL's Logos Storage address is {} ({} B canonical as {}; computed here, nothing uploaded). Commit {} so pinning nodes can serve it",
+            cid::to_string(&prepared.storage_cid()),
+            prepared.bytes.len(),
+            prepared.filename,
+            f.display()
+        );
+        return prepared.local_ref().map_err(|e| anyhow!(e));
     }
     let (sha256, size) = match (file, sha, size) {
         (Some(f), None, None) => {
@@ -138,8 +159,10 @@ pub struct EntryArgs {
     #[arg(long = "tag")]
     pub tags: Vec<String>,
     /// IDL on Logos Storage: its CID (z…, b… or 0x…). `push` (with --idl-file) uploads the
-    /// canonical IDL to your Storage node (LEZREG_STORAGE_API) and uses that; `raw` uses the
-    /// raw-codec sha2-256 CID of the bytes without uploading.
+    /// canonical IDL to your Storage node (LEZREG_STORAGE_API) and uses that; `local` (with
+    /// --idl-file) computes the address a Logos Storage v0.5.3 node gives it, with no node, for
+    /// pinning nodes to serve from your repository; `raw` uses the raw-codec sha2-256 CID of the
+    /// bytes, which no Storage node serves.
     #[arg(long)]
     pub idl_cid: Option<String>,
     /// IDL sha256 (hex).
@@ -391,7 +414,8 @@ pub struct PatchArgs {
     /// Remove every tag.
     #[arg(long)]
     pub clear_tags: bool,
-    /// New IDL: its CID, or `push` with --idl-file to upload it (see `register --help`).
+    /// New IDL: its CID, `push` with --idl-file to upload it, or `local` with --idl-file for
+    /// its Logos Storage address with no node (see `register --help`).
     #[arg(long)]
     pub idl_cid: Option<String>,
     #[arg(long)]
@@ -496,5 +520,23 @@ impl PatchArgs {
             );
         }
         Ok(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--idl-cid local` names the canonical IDL by the address a Logos Storage v0.5.3 node
+    /// gives it, with no node, and refuses what `push` refuses.
+    #[test]
+    fn idl_cid_local_is_the_storage_address_with_no_node() {
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../idl/lez_program_registry.v2.json");
+        let r = content("local", None, None, Some(&f), "idl").unwrap();
+        assert_eq!(cid::to_string(&r.cid), "zDvZRwzkzu2ZDtuSGmxvz63hWZBcDmidGKvADKtsUZL8rwLXb5ee");
+        assert_eq!((r.size, r.peer_hint), (10_292, None));
+        assert!(content("local", None, None, None, "idl").is_err());
+        assert!(content("local", Some(&"00".repeat(32)), Some(1), Some(&f), "idl").is_err());
+        assert!(content("local", None, None, Some(&f), "archive").is_err());
     }
 }

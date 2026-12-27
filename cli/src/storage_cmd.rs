@@ -12,7 +12,7 @@ use anyhow::{Result, anyhow, bail};
 use lezreg_sdk::{
     HttpRpc, Registry, cid,
     idl::{self, FetchConfig, IdlStatus, Peer},
-    storage::{MAX_IDL, StorageClient},
+    storage::{IDL_MIME, MAX_IDL, StorageClient},
     tx::tid,
 };
 use lezreg_types::{ContentRef, Entry};
@@ -276,6 +276,74 @@ fn pin_ref(node: &StorageClient, r: &ContentRef) -> std::result::Result<(), Stri
         .map_err(|e| format!("kept, but could not announce it: {e}"))
 }
 
+/// Pins an entry's IDL (or app descriptor): from Logos Storage if any node serves it, else
+/// (with `git`) from the entry's repository, which must hold the bytes the chain names (sha256
+/// and size) and give the entry's own address when this node stores them. That address is
+/// what a Logos Storage v0.5.3 node gives the file under its upload name, so a pinner rebuilds
+/// exactly what the author registered, uploaded or not, and serves it from then on. Says where
+/// the bytes came from.
+fn pin_entry(node: &StorageClient, e: &Entry, git: bool) -> std::result::Result<&'static str, String> {
+    let first = match pin_ref(node, &e.idl) {
+        Ok(()) => return Ok("storage"),
+        Err(m) => m,
+    };
+    if !git {
+        return Err(first);
+    }
+    if !cid::is_storage_manifest(&e.idl.cid) {
+        return Err(format!(
+            "{first}; its reference {} is a hash, not a Logos Storage address, so no Storage node can serve it. Its author can fix that with `lezreg update {} --idl-cid local --idl-file <the IDL>`",
+            cid::to_string(&e.idl.cid),
+            e.name
+        ));
+    }
+    let (bytes, served) = lezreg_sdk::git_idl::fetch(
+        &lezreg_sdk::git_idl::GitHttp::default(),
+        &lezreg_sdk::git_idl::GitSource::of(e),
+        &e.idl,
+    )
+    .map_err(|g| format!("{first}; not in its repository either: {g}"))?;
+    let Some(filename) = rebuild_name(&bytes, &e.idl) else {
+        return Err(format!(
+            "{first}; {served} holds the right bytes, but Logos Storage v0.5.3 gives them another address than the entry's {} (the author uploaded them with another Storage version), so only the author's kind of node can serve them",
+            cid::to_string(&e.idl.cid)
+        ));
+    };
+    let text = node
+        .upload(&filename, &bytes)
+        .map_err(|u| format!("{first}; uploading the copy from {served}: {u}"))?;
+    if cid::parse(&text).ok().as_deref() != Some(&e.idl.cid[..]) {
+        return Err(format!(
+            "{first}; this node stored the copy from {served} as {text}, not the entry's {}: pin with a Logos Storage v0.5.3 node",
+            cid::to_string(&e.idl.cid)
+        ));
+    }
+    node.reannounce(&text)
+        .map_err(|m| format!("rebuilt from {served}, but could not announce it: {m}"))?;
+    eprintln!("  {} {}: rebuilt from {served}", e.name, e.version);
+    Ok("git")
+}
+
+/// The upload name under which `bytes` get the address `r` names on Logos Storage v0.5.3: the
+/// name `lezreg` uploads an IDL or an app descriptor under, if either gives it.
+fn rebuild_name(bytes: &[u8], r: &ContentRef) -> Option<String> {
+    let mut names = Vec::new();
+    if let Ok(p) = idl::prepare_idl(bytes)
+        && p.bytes == bytes
+    {
+        names.push(p.filename);
+    }
+    if let Ok(d) = lezreg_sdk::app_descriptor::AppDescriptor::parse(bytes)
+        && let Ok(p) = d.prepare()
+        && p.bytes == bytes
+    {
+        names.push(p.filename);
+    }
+    names
+        .into_iter()
+        .find(|n| cid::storage_manifest_cid_v053(bytes, n, IDL_MIME).as_deref() == Some(&r.cid[..]))
+}
+
 /// `lezreg pin <program|name>`.
 pub fn pin(out: &mut Out, r: &Registry<HttpRpc>, target: &str, o: &StorageOpts) -> Result<()> {
     let e = deployer_entry(r, target)?;
@@ -283,15 +351,16 @@ pub fn pin(out: &mut Out, r: &Registry<HttpRpc>, target: &str, o: &StorageOpts) 
     for p in &o.fetch_config()?.pin_peers {
         let _ = node.connect(&p.id, &p.addrs);
     }
-    pin_ref(&node, &e.idl).map_err(|m| anyhow!("pin {}: {m}", e.name))?;
+    let from = pin_entry(&node, &e, o.git_fallback()).map_err(|m| anyhow!("pin {}: {m}", e.name))?;
     out.text(&format!(
-        "pinned {} {}'s IDL {} on {}",
+        "pinned {} {}'s IDL {} on {}{}",
         e.name,
         e.version,
         cid::to_string(&e.idl.cid),
-        o.storage_api
+        o.storage_api,
+        if from == "git" { " (rebuilt from its repository)" } else { "" }
     ));
-    out.json(json!({"pinned": [cid::to_string(&e.idl.cid)], "failed": []}));
+    out.json(json!({"pinned": [cid::to_string(&e.idl.cid)], "rebuilt_from_git": if from == "git" { vec![cid::to_string(&e.idl.cid)] } else { vec![] }, "failed": []}));
     Ok(())
 }
 
@@ -308,7 +377,8 @@ pub fn pin_all(
         for p in &o.fetch_config()?.pin_peers {
             let _ = node.connect(&p.id, &p.addrs);
         }
-        let (mut pinned, mut failed) = (Vec::new(), Vec::new());
+        let (mut pinned, mut rebuilt, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        let git = o.git_fallback();
         let mut seen = std::collections::HashSet::new();
         let mut after = None;
         loop {
@@ -318,8 +388,13 @@ pub fn pin_all(
                 if !seen.insert(e.idl.sha256) {
                     continue;
                 }
-                match pin_ref(&node, &e.idl) {
-                    Ok(()) => pinned.push(cid::to_string(&e.idl.cid)),
+                match pin_entry(&node, e, git) {
+                    Ok(from) => {
+                        if from == "git" {
+                            rebuilt.push(cid::to_string(&e.idl.cid));
+                        }
+                        pinned.push(cid::to_string(&e.idl.cid));
+                    }
                     Err(m) => {
                         eprintln!("  {} {}: {m}", e.name, e.version);
                         failed.push(
@@ -334,14 +409,20 @@ pub fn pin_all(
             }
         }
         r.cache().save().ok();
-        eprintln!("pin-all: {} pinned, {} failed", pinned.len(), failed.len());
+        eprintln!(
+            "pin-all: {} pinned ({} rebuilt from git), {} failed",
+            pinned.len(),
+            rebuilt.len(),
+            failed.len()
+        );
         let Some(secs) = every else {
             out.text(&format!(
-                "pinned {} IDLs, {} failed",
+                "pinned {} IDLs ({} rebuilt from their repositories), {} failed",
                 pinned.len(),
+                rebuilt.len(),
                 failed.len()
             ));
-            out.json(json!({"pinned": pinned, "failed": failed}));
+            out.json(json!({"pinned": pinned, "rebuilt_from_git": rebuilt, "failed": failed}));
             return Ok(());
         };
         std::thread::sleep(Duration::from_secs(secs.max(60)));
@@ -462,4 +543,36 @@ pub fn up(out: &mut Out, o: &UpOpts) -> Result<()> {
     ));
     out.json(json!({"api": api, "peer": info.id, "addrs": info.addrs, "data_dir": data.display().to_string(), "pid": child.id()}));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REG_V2: &[u8] = include_bytes!("../../idl/lez_program_registry.v2.json");
+
+    fn reference(bytes: &[u8], cid: Vec<u8>) -> ContentRef {
+        ContentRef {
+            cid,
+            sha256: lezreg_types::pda::sha256(bytes),
+            size: u32::try_from(bytes.len()).unwrap(),
+            peer_hint: None,
+        }
+    }
+
+    /// A pinner rebuilds an IDL from its repository only under the name that gives the entry's
+    /// own address: the canonical IDL's, never a file the author uploaded some other way.
+    #[test]
+    fn rebuild_name_finds_the_upload_name_that_gives_the_entrys_address() {
+        let p = idl::prepare_idl(REG_V2).unwrap();
+        let ok = reference(&p.bytes, p.storage_cid());
+        assert_eq!(rebuild_name(&p.bytes, &ok).as_deref(), Some("lez_program_registry-2.idl.json"));
+        // Another Storage version's address for the same bytes: nothing to rebuild.
+        let other = reference(&p.bytes, cid::storage_manifest_cid_v053(&p.bytes, "x.json", "").unwrap());
+        assert_eq!(rebuild_name(&p.bytes, &other), None);
+        // The repository file as committed (not canonical) is not what lezreg uploads.
+        assert_ne!(REG_V2, &p.bytes[..]);
+        let raw = reference(REG_V2, cid::storage_manifest_cid_v053(REG_V2, &p.filename, IDL_MIME).unwrap());
+        assert_eq!(rebuild_name(REG_V2, &raw), None);
+    }
 }
