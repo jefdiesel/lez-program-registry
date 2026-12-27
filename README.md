@@ -213,12 +213,17 @@ It puts `r0vm` only in the directory of step 2, which `lezreg` and `lezreg docto
 - On macOS a `~/.cargo/bin/r0vm` link exists only if rzup made one, e.g. after
   `rzup install r0vm`. Either way it is found.
 
-**A Logos Storage node is optional** (0.2.2). With one (`lezreg storage up`, with
+**A Logos Storage node is optional** (0.2.3). With one (`lezreg storage up`, with
 `logos-storage` on PATH or `--bin`, or `LEZREG_STORAGE_API` pointing at a node you run),
-`publish` and `adopt` upload the IDL there. Without one, or when the upload fails, the entry
-names the IDL by its hash alone (a raw sha2-256 CID), and readers take it from the entry's
-repository, at the recorded commit or `HEAD`, keeping it only if it matches. So commit the IDL
-that `lezreg.toml` names and leave it unchanged until the next update.
+`publish` and `adopt` upload the IDL there. Without one, or when the upload fails, lezreg
+computes the IDL's Logos Storage address itself (the CID a Logos Storage v0.5.3 node gives the
+canonical file) and the entry names it by that address. Pinning nodes (`lezreg pin-all`) take
+the file from the entry's repository, at the recorded commit or `HEAD`, check it against the
+entry's sha256 and size, and serve it on Logos Storage at exactly that address; readers also
+fall back to the repository themselves. So commit the IDL that `lezreg.toml` names and leave it
+unchanged until the next update. `--idl-cid local --idl-file <idl>` gives the same address to
+`register` and `update`. (0.2.2 named such IDLs by a raw sha2-256 hash, which no Storage node
+serves: `lezreg update <program> --idl-cid local --idl-file <idl>` moves them to a real address.)
 
 **Linux and smart cards.** The Linux builds don't link `libpcsclite`. They carry a small
 stand-in ([`scripts/release/pcsc-dlopen.c`](scripts/release/pcsc-dlopen.c)), so they start

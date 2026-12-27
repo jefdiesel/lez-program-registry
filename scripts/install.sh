@@ -381,8 +381,8 @@ newer; this system has glibc $glibc. Build from source: https://github.com/$REPO
   if [ -x "$bin/logos-storage" ]; then
     say "2. Logos Storage node: installed in $bin as logos-storage; \`lezreg storage up\` starts it."
   else
-    say "2. Optional: a Logos Storage node, to also serve your program's IDL on Logos Storage. Without"
-    say "   one, registering names the IDL by its hash and readers take it from your repository."
+    say "2. Optional: a Logos Storage node, to serve your program's IDL on Logos Storage yourself. Without"
+    say "   one, registering names the IDL by its Logos Storage address and pinning nodes serve it from your repository."
     say "   \`lezreg storage up\` starts one; it needs the Logos Storage v0.5.3 node as \`logos-storage\`"
     say "   on PATH (or --bin / LEZREG_STORAGE_BIN). Official builds:"
     say "     https://github.com/logos-storage/logos-storage-nim/releases/tag/v0.5.3"

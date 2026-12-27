@@ -748,6 +748,30 @@ pub fn publish(
     })
 }
 
+impl PreparedIdl {
+    /// This IDL's Logos Storage address, computed without a node: the CID a Logos Storage
+    /// v0.5.3 node returns when it is uploaded the way [`publish`] uploads it (its canonical
+    /// bytes, its [`filename`](Self::filename), [`IDL_MIME`](crate::storage::IDL_MIME)). A
+    /// pinning node that later reads the same file from the author's repository and uploads it
+    /// serves it at exactly this address.
+    #[must_use]
+    pub fn storage_cid(&self) -> Vec<u8> {
+        cid::storage_manifest_cid_v053(&self.bytes, &self.filename, crate::storage::IDL_MIME)
+            .expect("a prepared IDL is a non-empty JSON object")
+    }
+
+    /// The on-chain reference for registering [`storage_cid`](Self::storage_cid) with no
+    /// upload (and so no pinning peer to name).
+    pub fn local_ref(&self) -> Result<ContentRef, String> {
+        Ok(ContentRef {
+            cid: self.storage_cid(),
+            sha256: self.sha256,
+            size: u32::try_from(self.bytes.len()).map_err(|_| "the IDL is too large")?,
+            peer_hint: None,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,6 +810,21 @@ mod tests {
     const V2: &[u8] = include_bytes!("../../fixtures/idl/spel-v2-state-entry.json");
     const V2_NO_STATE: &[u8] = include_bytes!("../../fixtures/idl/spel-v2-no-state.json");
     const UNKNOWN: &[u8] = include_bytes!("../../fixtures/idl/unknown-object.json");
+
+    /// The registry's own v2 IDL, uploaded by `lezreg idl push` to a Logos Storage v0.5.3 node
+    /// (2026-12-27): the address computed here is the one the node gave.
+    #[test]
+    fn storage_cid_is_the_v053_nodes() {
+        let p = prepare_idl(include_bytes!("../../../idl/lez_program_registry.v2.json")).unwrap();
+        assert_eq!(p.filename, "lez_program_registry-2.idl.json");
+        assert_eq!(p.bytes.len(), 10_292);
+        assert_eq!(
+            cid::to_string(&p.storage_cid()),
+            "zDvZRwzkzu2ZDtuSGmxvz63hWZBcDmidGKvADKtsUZL8rwLXb5ee"
+        );
+        let r = p.local_ref().unwrap();
+        assert_eq!((r.sha256, r.size, r.peer_hint), (p.sha256, 10_292, None));
+    }
     const GARBAGE: &[u8] = include_bytes!("../../fixtures/idl/garbage.json");
 
     #[test]

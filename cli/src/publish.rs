@@ -191,31 +191,35 @@ fn entry_input(plan: &Plan, idl: ContentRef) -> EntryInput {
 /// (readers then take the IDL from the entry's repository or a mirror, checked against that
 /// hash). A dry run uploads nothing and shows the hash-only reference.
 fn idl_ref(prepared: &PreparedIdl, path: &Path, dry_run: bool) -> Result<ContentRef> {
-    let hash_only = || -> Result<ContentRef> {
-        args::content(
-            "raw",
-            Some(&hex::encode(prepared.sha256)),
-            Some(u32::try_from(prepared.bytes.len()).context("IDL too large")?),
-            None,
-            "idl",
-        )
-    };
+    // With no Storage node, the entry still names the IDL by its Logos Storage address, which
+    // lezreg computes from the canonical bytes (the address a v0.5.3 node gives them). Pinning
+    // nodes read the file from the author's repository and serve it at that address.
+    let local = || -> Result<ContentRef> { prepared.local_ref().map_err(|e| anyhow!(e)) };
+    let at = lezreg_sdk::cid::to_string(&prepared.storage_cid());
     let api = std::env::var("LEZREG_STORAGE_API")
         .unwrap_or_else(|_| lezreg_sdk::storage::DEFAULT_API.to_owned());
     if dry_run {
         eprintln!(
-            "dry run: the IDL is referenced by its hash. The real send uploads it to the Storage node at {api} if one takes it, and otherwise keeps this hash-only reference"
+            "dry run: the IDL's Logos Storage address is {at} (computed here). The real send uploads it to the Storage node at {api} if one takes it, and otherwise registers this same address"
         );
-        return hash_only();
+        return local();
     }
     match args::content("push", None, None, Some(path), "idl") {
-        Ok(r) => Ok(r),
+        Ok(r) => {
+            if r.cid != prepared.storage_cid() {
+                eprintln!(
+                    "note: your Storage node gave the IDL the address {}, not {at} (the address Logos Storage v0.5.3 gives it), so only nodes of its version can rebuild it from your repository: keep your node online",
+                    lezreg_sdk::cid::to_string(&r.cid)
+                );
+            }
+            Ok(r)
+        }
         Err(e) => {
             eprintln!(
-                "note: {e:#}\nnote: no Storage upload, so the entry names the IDL by its hash only. Readers take it from your repository (the entry's commit, then HEAD) and keep it only if it matches that hash: commit {} and leave it unchanged until your next update. Storage is optional: `lezreg storage up` starts a node.",
+                "note: {e:#}\nnote: no Storage upload. The entry names the IDL by its Logos Storage address {at}, computed here. Pinning nodes take the file from your repository (the entry's commit, then HEAD), check it against the entry's hash and serve it on Logos Storage at that address: commit {} and leave it unchanged until your next update. You need no Storage node; `lezreg storage up` starts one if you want to serve it yourself.",
                 path.display()
             );
-            hash_only()
+            local()
         }
     }
 }
