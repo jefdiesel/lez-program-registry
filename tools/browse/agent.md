@@ -28,29 +28,31 @@ lezreg storage up
 export LEZREG_STORAGE_API=http://127.0.0.1:8090/api/storage/v1
 # 3. Is it live, and is it listed already?
 lezreg show <PROGRAM_ID> --network testnet
-# 4. Write lezreg.toml (see step 3 below for the flags a repository may need)
-lezreg init --detect --network testnet
+# 4. Write lezreg.toml, naming the entry's author (see step 3 for the flags a repository may need)
+lezreg init --detect --network testnet --author Public/<account>
 # 5. Dry run, then hand over
 lezreg adopt <PROGRAM_ID> --network testnet --dry-run
 ```
 
-The dry run needs the developer's LEZ wallet on this machine (with the program's header key) and
-`r0vm`, which the installer fetched; it sends nothing. The developer then runs step 5 with `--yes`
-instead of `--dry-run`, plus `--payer Public/<funded account>` if the header account holds no
-LEZ.
+The dry run opens the developer's LEZ wallet on this machine (it must hold the program's header
+key) and needs `r0vm`, which the installer fetched; it sends nothing. If it asks for the wallet
+password, let the developer run it. They then run step 5 with `--yes` instead of `--dry-run`,
+plus `--payer Public/<funded account>` if the signing account holds no LEZ.
 
-**If `storage up` stops with `wait for an address: timed out`** (usual behind a home router
-without UPnP), the IDL upload would stop the same way. Stop the node, then start it with the
-public IP address (the router's status page shows it):
+**If `storage up` stops with `wait for an address: timed out`** (we have seen this on a home
+network), the IDL upload stops the same way. Stop the node, then start it with the public IP
+address (the router's status page shows it):
 
 ```sh
 kill $(cat ~/.local/share/lez-registry/storage/node.pid)
 lezreg storage up --nat extip:<public IP>
 ```
 
-That address is announced to the Storage network. Others can fetch the IDL from this node only
-if port 8070 is open, but clients also read the copy committed in the repository and keep it only
-if it matches the hash on chain, so the entry shows its IDL either way.
+The upload then works, and the address is announced to the Storage network, but other machines
+can fetch the IDL from this node only if its port (8070) is reachable from outside. Readers also
+fall back to the repository: they read the IDL that `lezreg.toml` names, at the entry's recorded
+commit or at `HEAD`, and keep it only if it matches the hash on chain. So commit `lezreg.toml` and
+the IDL, and keep that IDL file unchanged until the next update (step 3.4).
 
 If anything refuses, see "When a command refuses" at the end. Not deployed yet, a Basecamp app,
 or a listing to claim: see steps 3 to 5.
@@ -118,30 +120,37 @@ matches. Each entry has `address`, `name`, `version`, `author`, `kind` and `tags
    The fee is paid by the first signer, and header accounts usually hold no LEZ, so the
    developer adds `--payer Public/<a funded account>` (see "Test LEZ").
 2. **Where the file goes.** In the folder that builds the guest: the workspace with its
-   `Cargo.lock`. One program there: `lezreg.toml`. Several programs sharing that workspace: one
+   `Cargo.lock`, and every path the guest's `Cargo.toml` depends on (a `path = "../core"` means
+   the folder above). One program there: `lezreg.toml`. Several programs sharing that folder: one
    `lezreg/<name>.toml` each, passed with `--config lezreg/<name>.toml` (paths inside are
    relative to `lezreg/`, so the IDL is `../idl/x.json`). `init` prints this hint when it applies.
 3. **Write it:**
    ```sh
-   lezreg init --detect --network testnet
+   lezreg init --detect --network testnet --author Public/<account>
    ```
-   Add flags when the repository needs them:
+   `--author` writes `[deploy] author`, the line that links the repository to the entry ("Repo
+   linked"): without it the entry can never show that. Use the developer's usual account (it then
+   co-signs, and the entry is listed under an account with a history), or the program's own
+   account (`Public/<PROGRAM_ID>`, nothing more to sign). Add flags when the repository needs
+   them:
    - `--manifest-path <path to the guest's Cargo.toml>` when there is more than one guest;
    - `--binary <name>` when the guest crate has several `[[bin]]` targets: the one deployed;
    - `--idl <path>` when the IDL isn't the only `*.idl.json` under `idl/`;
    - `--name <name>` (lowercase letters, digits, `.`, `_`, `-`, at most 32 bytes; fixed forever
      once registered), `--description "<text>"` and `--tag <tag>` (up to 8).
    Check that the IDL file exists. A SPEL IDL (v1 or v2) is decoded by clients; any other JSON
-   is stored and shown as "format not recognised". `[deploy] author` may stay commented out:
-   it defaults to the header key.
+   is stored and shown as "format not recognised".
 4. **Record the deployed commit.** The entry records the commit you send from, and `lezreg
    verify` rebuilds exactly that. If the program's code has changed since it was deployed, send
-   from the deployed commit with the new files copied in (they never count as uncommitted
-   changes):
+   from the deployed commit with the new files copied in and left unstaged (project files never
+   count as uncommitted changes; other copied files, such as an IDL, do while staged):
    ```sh
    git checkout <deployed commit>
-   git checkout <branch with the files> -- lezreg.toml   # or -- lezreg
+   git checkout <branch with the files> -- lezreg.toml && git reset -q -- lezreg.toml   # or: lezreg
    ```
+   If the IDL in the repository has changed since the deploy, commit the deployed version as a
+   copy (for example `lezreg/idl/<name>.json`) and point `idl` at it, so readers falling back to
+   the repository find bytes that match the hash on chain.
    `[build]` is filled from the lockfile, with the `risczero/risc0-guest-builder` image that
    matches risc0-build. If the developer built with another container, `verify` may not match:
    say so.
@@ -198,7 +207,7 @@ Show the developer the message word for word, then:
 | It says | Do |
 |---|---|
 | `has several bin targets (…): pass --binary` | rerun `init` with `--binary <the deployed one>` |
-| `uncommitted changes (…): commit them first` | commit, or check out a clean tree; the `lezreg` files don't count |
+| `uncommitted changes (…): commit them first` | commit; for files copied onto a deployed commit, `git reset -q -- <those files>` (`lezreg.toml` and `lezreg/*.toml` never count) |
 | `no Cargo.lock above …` | commit the workspace's `Cargo.lock`: `verify` can't reproduce without it |
 | `nothing is deployed at …` | wrong id, or not deployed yet: use `publish --elf` |
 | `not an IDL format lezreg recognises` (a note) | fine to send; clients show "format not recognised" |

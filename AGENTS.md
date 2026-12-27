@@ -30,8 +30,8 @@ v0.4.1 build of lezreg (v0.4.1 binds signatures to a zone).
   person before sending. A failed transaction still pays its fee.
 - **Never pass `--yes` on your own.** It allows writing through a remote sequencer; the person
   must decide that.
-- Keys and coins need a human: you cannot create a funded account. On the live network coins
-  are handed out by the chain's operator; there is no faucet.
+- Keys and coins need a human: you cannot create a funded account. Test LEZ for a new account:
+  the faucet in https://registry.nameswallet.app/agents.md ("Test LEZ"), once per account.
 - Reads (`show`, `list`, `search`, `doctor`) are safe: no account, no coins, nothing is signed.
 
 ## Read the live registry (no account needed)
@@ -70,8 +70,11 @@ What the person must have: the program deployed on this network, the program's h
 their LEZ wallet (`~/.lee/wallet`; rc3 wallets do not load on v0.4.x), a funded account, an IDL file, and a public git repository
 at the deployed commit. Writes also need `r0vm` 3.1.0 for the local simulation and a Logos
 Storage node for the IDL upload: add `-s -- --with-r0vm --with-storage` to the install line
-(`... | sh -s -- --with-r0vm --with-storage`), then `lezreg storage up` starts the node. Before
-any write, save the network yourself: `lezreg network set <name> --rpc <url> --registry <id>`.
+(`... | sh -s -- --with-r0vm --with-storage`), then `lezreg storage up` starts the node (API on
+port 8090: run the `export LEZREG_STORAGE_API=…` line it prints; if it times out waiting for an
+address, restart it with `--nat extip:<public IP>`). Only `lezreg module send` needs the network
+saved first (`lezreg network set <name> --rpc <url> --registry <id>`). The step-by-step guide for
+agents is https://registry.nameswallet.app/agents.md.
 
 ```sh
 cd <the program's repository>
