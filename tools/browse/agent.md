@@ -21,7 +21,7 @@ commit anything. Most programs take five commands; the quick path below is all m
 ## Quick path: a program that is already deployed
 
 ```sh
-# 1. Install (no sudo): lezreg 0.2.2 or newer in ~/.lezreg/bin, plus r0vm (every write needs it)
+# 1. Install (no sudo): lezreg 0.2.3 or newer in ~/.lezreg/bin, plus r0vm (every write needs it)
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/jefdiesel/lez-program-registry/releases/latest/download/install.sh | sh -s -- --with-r0vm
 # 2. Is it live, and is it listed already?
 lezreg show <PROGRAM_ID> --network testnet
@@ -36,11 +36,14 @@ key) and needs `r0vm`, which the installer fetched; it sends nothing. If it asks
 password, let the developer run it. They then run step 4 with `--yes` instead of `--dry-run`,
 plus `--payer Public/<funded account>` if the signing account holds no LEZ.
 
-**No Storage node needed** (lezreg 0.2.2 and newer). The entry names the IDL by its hash, and
-readers take it from the repository: the IDL that `lezreg.toml` names, at the entry's recorded
-commit or at `HEAD`, kept only if it matches that hash. So commit `lezreg.toml` and the IDL, and
-keep that IDL file unchanged until the next update (step 3.4). The registry site's mirror then
-serves it too. To also put the IDL on Logos Storage, install with `--with-storage` and run
+**No Storage node needed** (lezreg 0.2.3 and newer). lezreg computes the IDL's Logos Storage
+address itself and the entry names the IDL by it. Pinning nodes take the file from the repository
+(the IDL that `lezreg.toml` names, at the entry's recorded commit or at `HEAD`, kept only if it
+matches the hash on chain) and serve it on Logos Storage at that address; readers can also read it
+from the repository directly. So commit `lezreg.toml` and the IDL, and keep that IDL file
+unchanged until the next update (step 3.4). An entry made with lezreg 0.2.2 and no node names its
+IDL by a bare hash that no node serves: `lezreg update <program> --idl-cid local --idl-file <idl>`
+moves it to its Storage address. To also put the IDL on Logos Storage, install with `--with-storage` and run
 `lezreg storage up` and the `export LEZREG_STORAGE_API=…` line it prints before sending; if it
 stops with `wait for an address: timed out`, start it as `lezreg storage up --nat extip:<public IP>`.
 
@@ -202,8 +205,8 @@ Show the developer the message word for word, then:
 | `no Cargo.lock above …` | commit the workspace's `Cargo.lock`: `verify` can't reproduce without it |
 | `nothing is deployed at …` | wrong id, or not deployed yet: use `publish --elf` |
 | `not an IDL format lezreg recognises` (a note) | fine to send; clients show "format not recognised" |
-| a Storage connection error | `adopt`/`publish`: update lezreg to 0.2.2 or newer (rerun the install line). `add`: install with `--with-storage`, run `lezreg storage up` and its export line |
-| `wait for an address: timed out` | restart the node with `--nat extip:<public IP>` (lezreg 0.2.2 `adopt`/`publish` carry on without it) |
+| a Storage connection error | `adopt`/`publish`: update lezreg to 0.2.3 or newer (rerun the install line). `add`: install with `--with-storage`, run `lezreg storage up` and its export line |
+| `wait for an address: timed out` | restart the node with `--nat extip:<public IP>` (lezreg 0.2.3 `adopt`/`publish` carry on without it) |
 | `there is no wallet at …` | the dry run must run where the developer's wallet is; point `LEE_WALLET_HOME_DIR` at it; a new empty wallet (`lezreg wallet account new public`) won't hold the program's key |
 | `… is deployed, but this wallet does not hold its header key` | the wallet that deployed the program is elsewhere: run it there, or set `LEE_WALLET_HOME_DIR` to it. Don't take the suggested `--third-party` for the developer's own program: that makes a community entry, not theirs |
 | not enough funds (it says how much) | the faucet (see "Test LEZ"), or `--payer` with a funded account |
