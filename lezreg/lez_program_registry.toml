@@ -1,0 +1,32 @@
+# lezreg/lez_program_registry.toml: the registry's own entry (deployed 2026-12-02 from 094d1f29).
+# Readers use it to find the entry's IDL in this repository (idl/lez_program_registry.v2.json,
+# the exact bytes the entry's hash names) and to link the repository to the entry. Kept in
+# lezreg/ so it never collides with a lezreg.toml that CI writes at the root.
+
+[program]
+name = "lez_program_registry"            # immutable once registered: [a-z0-9][a-z0-9._-]*, at most 32 bytes
+version = "0.1.0"
+label = "LEZ Program Registry"           # free-text author name, shown as UNPROVEN
+description = "The LEZ Program Registry, registered in itself: on-chain registry of LEZ programs and apps with proven deployer entries"
+tags = ["registry", "infrastructure"]            # at most 8, [a-z0-9-]
+idl = "../idl/lez_program_registry.v2.json"             # the program's IDL JSON, relative to this file
+
+[source]
+repo = "https://github.com/jefdiesel/lez-program-registry"
+docker_root = "."     # build context, relative to the repository root
+
+# The canonical build (`lezreg build`, `lezreg verify`). risc0-build 3.0.7 builds in
+# risczero/risc0-guest-builder:r0.1.91.1 (pinned by digest).
+[build]
+risc0_build = "3.0.7"
+image_tag = "r0.1.91.1"
+image_digest = "fafb377a44e1cfca415577c48d2f7012bda99ed36f2fae27f9a663b9fe6048f0"
+host_rust = "1.91.1"
+manifest_path = "methods/guest/Cargo.toml"   # the guest's Cargo.toml, relative to docker_root
+binary = "lez_program_registry"
+features = []
+
+[deploy]
+author = "Public/6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP"          # the entry's author: this line links the repository to the entry
+immutable = false
+program = "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP"
