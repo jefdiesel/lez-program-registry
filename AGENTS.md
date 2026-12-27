@@ -66,11 +66,12 @@ endpoint refuses batches. This address accepted a 100-call batch on 2026-12-11.
 
 What the person must have: the program deployed on this network, the program's header key in
 their LEZ wallet (`~/.lee/wallet`; rc3 wallets do not load on v0.4.x), a funded account, an IDL file, and a public git repository
-at the deployed commit. Writes also need `r0vm` 3.1.0 for the local simulation and a Logos
-Storage node for the IDL upload: add `-s -- --with-r0vm --with-storage` to the install line
-(`... | sh -s -- --with-r0vm --with-storage`), then `lezreg storage up` starts the node (API on
-port 8090: run the `export LEZREG_STORAGE_API=…` line it prints; if it times out waiting for an
-address, restart it with `--nat extip:<public IP>`). Only `lezreg module send` needs the network
+at the deployed commit. Writes also need `r0vm` 3.1.0 for the local simulation: add
+`-s -- --with-r0vm` to the install line (`... | sh -s -- --with-r0vm`). A Logos Storage node is
+optional since 0.2.2: without one, `publish`/`adopt` name the IDL by its hash and readers take it
+from the repository. To upload too, install with `--with-storage`, run `lezreg storage up` (API
+on port 8090: run the `export LEZREG_STORAGE_API=…` line it prints; if it times out waiting for
+an address, restart it with `--nat extip:<public IP>`). Only `lezreg module send` needs the network
 saved first (`lezreg network set <name> --rpc <url> --registry <id>`). The step-by-step guide for
 agents is https://registry.nameswallet.app/agents.md.
 

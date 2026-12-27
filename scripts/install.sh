@@ -25,7 +25,8 @@
 #   --with-r0vm     also install r0vm 3.1.0, which every lezreg write needs (macOS arm64 and
 #                   Linux x86_64 only: RISC Zero publishes no other prebuilt r0vm 3.1.0).
 #   --with-storage  also install the Logos Storage v0.5.3 node as `logos-storage`, which
-#                   `lezreg storage up` starts to upload your IDL (Linux: glibc 2.38 or newer).
+#                   `lezreg storage up` starts to also serve your IDL on Logos Storage
+#                   (optional; Linux: glibc 2.38 or newer).
 #   --allow-root    install even when run as root (refused by default).
 #   --dry-run       print what would be downloaded and installed, and stop.
 #   -h, --help      this text.
@@ -380,7 +381,8 @@ newer; this system has glibc $glibc. Build from source: https://github.com/$REPO
   if [ -x "$bin/logos-storage" ]; then
     say "2. Logos Storage node: installed in $bin as logos-storage; \`lezreg storage up\` starts it."
   else
-    say "2. A Logos Storage node, to upload your program's IDL when you register (an IDL is required)."
+    say "2. Optional: a Logos Storage node, to also serve your program's IDL on Logos Storage. Without"
+    say "   one, registering names the IDL by its hash and readers take it from your repository."
     say "   \`lezreg storage up\` starts one; it needs the Logos Storage v0.5.3 node as \`logos-storage\`"
     say "   on PATH (or --bin / LEZREG_STORAGE_BIN). Official builds:"
     say "     https://github.com/logos-storage/logos-storage-nim/releases/tag/v0.5.3"
