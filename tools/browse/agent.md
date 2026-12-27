@@ -21,38 +21,28 @@ commit anything. Most programs take five commands; the quick path below is all m
 ## Quick path: a program that is already deployed
 
 ```sh
-# 1. Install (no sudo): lezreg in ~/.lezreg/bin, plus r0vm (every write needs it) and a Storage node
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/jefdiesel/lez-program-registry/releases/latest/download/install.sh | sh -s -- --with-r0vm --with-storage
-# 2. A local Logos Storage node for the IDL upload. It prints an export line: run it.
-lezreg storage up
-export LEZREG_STORAGE_API=http://127.0.0.1:8090/api/storage/v1
-# 3. Is it live, and is it listed already?
+# 1. Install (no sudo): lezreg 0.2.2 or newer in ~/.lezreg/bin, plus r0vm (every write needs it)
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/jefdiesel/lez-program-registry/releases/latest/download/install.sh | sh -s -- --with-r0vm
+# 2. Is it live, and is it listed already?
 lezreg show <PROGRAM_ID> --network testnet
-# 4. Write lezreg.toml, naming the entry's author (see step 3 for the flags a repository may need)
+# 3. Write lezreg.toml, naming the entry's author (see step 3 for the flags a repository may need)
 lezreg init --detect --network testnet --author Public/<account>
-# 5. Dry run, then hand over
+# 4. Dry run, then hand over
 lezreg adopt <PROGRAM_ID> --network testnet --dry-run
 ```
 
 The dry run opens the developer's LEZ wallet on this machine (it must hold the program's header
 key) and needs `r0vm`, which the installer fetched; it sends nothing. If it asks for the wallet
-password, let the developer run it. They then run step 5 with `--yes` instead of `--dry-run`,
+password, let the developer run it. They then run step 4 with `--yes` instead of `--dry-run`,
 plus `--payer Public/<funded account>` if the signing account holds no LEZ.
 
-**If `storage up` stops with `wait for an address: timed out`** (we have seen this on a home
-network), the IDL upload stops the same way. Stop the node, then start it with the public IP
-address (the router's status page shows it):
-
-```sh
-kill $(cat ~/.local/share/lez-registry/storage/node.pid)
-lezreg storage up --nat extip:<public IP>
-```
-
-The upload then works, and the address is announced to the Storage network, but other machines
-can fetch the IDL from this node only if its port (8070) is reachable from outside. Readers also
-fall back to the repository: they read the IDL that `lezreg.toml` names, at the entry's recorded
-commit or at `HEAD`, and keep it only if it matches the hash on chain. So commit `lezreg.toml` and
-the IDL, and keep that IDL file unchanged until the next update (step 3.4).
+**No Storage node needed** (lezreg 0.2.2 and newer). The entry names the IDL by its hash, and
+readers take it from the repository: the IDL that `lezreg.toml` names, at the entry's recorded
+commit or at `HEAD`, kept only if it matches that hash. So commit `lezreg.toml` and the IDL, and
+keep that IDL file unchanged until the next update (step 3.4). The registry site's mirror then
+serves it too. To also put the IDL on Logos Storage, install with `--with-storage` and run
+`lezreg storage up` and the `export LEZREG_STORAGE_API=…` line it prints before sending; if it
+stops with `wait for an address: timed out`, start it as `lezreg storage up --nat extip:<public IP>`.
 
 If anything refuses, see "When a command refuses" at the end. Not deployed yet, a Basecamp app,
 or a listing to claim: see steps 3 to 5.
@@ -180,8 +170,9 @@ matches. Each entry has `address`, `name`, `version`, `author`, `kind` and `tags
    repository has no `metadata.json` at the top: add `--module <the app's module name>`.
 3. Hand over: the preview ends with `to send exactly this plan: --yes --plan-sha256 <hash>`. The
    developer runs the same command with those two flags added; a plan read from GitHub is
-   refused without the hash. Sending uploads the app's description to the Storage node from the
-   quick path (`lezreg storage up`, then its export line). In Basecamp they can instead use the
+   refused without the hash. Sending uploads the app's description to a Logos Storage node, which
+   apps still need: install with `--with-storage`, then run `lezreg storage up` and the export
+   line it prints (and `--nat extip:<public IP>` if it times out). In Basecamp they can instead use the
    Registry app's **+ Add** button and paste the repository address: one approval, nothing to
    install.
 
@@ -211,8 +202,8 @@ Show the developer the message word for word, then:
 | `no Cargo.lock above …` | commit the workspace's `Cargo.lock`: `verify` can't reproduce without it |
 | `nothing is deployed at …` | wrong id, or not deployed yet: use `publish --elf` |
 | `not an IDL format lezreg recognises` (a note) | fine to send; clients show "format not recognised" |
-| a Storage connection error | run `lezreg storage up` and its `export LEZREG_STORAGE_API=…` line |
-| `wait for an address: timed out` | restart the node with `--nat extip:<public IP>` (quick path) |
+| a Storage connection error | `adopt`/`publish`: update lezreg to 0.2.2 or newer (rerun the install line). `add`: install with `--with-storage`, run `lezreg storage up` and its export line |
+| `wait for an address: timed out` | restart the node with `--nat extip:<public IP>` (lezreg 0.2.2 `adopt`/`publish` carry on without it) |
 | `there is no wallet at …` | the dry run must run where the developer's wallet is; point `LEE_WALLET_HOME_DIR` at it; a new empty wallet (`lezreg wallet account new public`) won't hold the program's key |
 | `… is deployed, but this wallet does not hold its header key` | the wallet that deployed the program is elsewhere: run it there, or set `LEE_WALLET_HOME_DIR` to it. Don't take the suggested `--third-party` for the developer's own program: that makes a community entry, not theirs |
 | not enough funds (it says how much) | the faucet (see "Test LEZ"), or `--payer` with a funded account |
