@@ -213,7 +213,8 @@ Show the developer the message word for word, then:
 | `not an IDL format lezreg recognises` (a note) | fine to send; clients show "format not recognised" |
 | a Storage connection error | run `lezreg storage up` and its `export LEZREG_STORAGE_API=…` line |
 | `wait for an address: timed out` | restart the node with `--nat extip:<public IP>` (quick path) |
-| `there is no wallet at …` | the dry run must run where the developer's wallet is; they make one with `lezreg wallet account new public` |
+| `there is no wallet at …` | the dry run must run where the developer's wallet is; point `LEE_WALLET_HOME_DIR` at it; a new empty wallet (`lezreg wallet account new public`) won't hold the program's key |
+| `… is deployed, but this wallet does not hold its header key` | the wallet that deployed the program is elsewhere: run it there, or set `LEE_WALLET_HOME_DIR` to it. Don't take the suggested `--third-party` for the developer's own program: that makes a community entry, not theirs |
 | not enough funds (it says how much) | the faucet (see "Test LEZ"), or `--payer` with a funded account |
 | `could not determine module name` | `lezreg add … --module <module name>` |
 
