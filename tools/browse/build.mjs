@@ -611,7 +611,7 @@ export function build(s, devs = []) {
   write("robots.txt", "User-agent: *\nAllow: /\n");
   copyFileSync(join(HERE, "agent.md"), join(OUT, "agents.md"));
   copyFileSync(join(HERE, "agent.md"), join(OUT, "agent.md"));
-  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n/e/*/lns-page.html\n  Content-Disposition: attachment; filename="lns-page.html"\n/agents.md\n  Content-Type: text/markdown; charset=utf-8\n/agent.md\n  Content-Type: text/markdown; charset=utf-8\n`);
+  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n/e/*/lns-page.html\n  Content-Disposition: attachment; filename="lns-page.html"\n/e/*/lns-page\n  Content-Disposition: attachment; filename="lns-page.html"\n/agents.md\n  Content-Type: text/markdown; charset=utf-8\n/agent.md\n  Content-Type: text/markdown; charset=utf-8\n`);
   mkdirSync(join(OUT, "assets"), { recursive: true });
   for (const f of readdirSync(join(HERE, "assets"))) copyFileSync(join(HERE, "assets", f), join(OUT, "assets", f));
   const sdkJs = join(HERE, "..", "..", "sdk", "js");

@@ -58,7 +58,8 @@ check("the LNS page file has no script and no link to itself", !/<script/i.test(
 check("a title with shell characters is left out of the command", !/set-page evil lns-page\.html --title/.test(html));
 const headers = readFileSync(join(out, "_headers"), "utf8");
 check("CSP header has no unsafe-inline", /script-src 'self'/.test(headers) && !/unsafe/.test(headers));
-check("LNS page files download instead of opening", headers.includes('/e/*/lns-page.html\n  Content-Disposition: attachment; filename="lns-page.html"'));
+check("LNS page files download instead of opening, also at the redirected path without .html",
+  headers.includes('/e/*/lns-page.html\n  Content-Disposition: attachment; filename="lns-page.html"') && headers.includes('/e/*/lns-page\n  Content-Disposition: attachment; filename="lns-page.html"'));
 check("CSP connect-src allows self, raw GitHub, GitLab, Codeberg",
   /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/gitlab\.com https:\/\/codeberg\.org/.test(headers));
 const regHtml = readFileSync(join(out, "register", "index.html"), "utf8");
