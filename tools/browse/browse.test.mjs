@@ -51,8 +51,14 @@ check("the claim box is there with 3-step flow and register link",
 check("no inline script or handler anywhere", !/<script>[^<]/.test(html) && !/\son[a-z]+="/i.test(html));
 check("safeUrl refuses odd URLs", [safeUrl("http://a.com"), safeUrl("https://127.0.0.1/x"), safeUrl("https://a.com/x?y"), safeUrl("https://a.com/\"x")].every((x) => x === null) && safeUrl("https://github.com/o/r") === "https://github.com/o/r");
 check("esc escapes the five", esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;");
+const lnsPage = join(out, "e", A, "lns-page.html");
+check("an entry with an LNS name gets its page file and the set-page box",
+  files.includes(lnsPage) && html.includes('id="lns-page"') && html.includes("names set-page evil lns-page.html") && html.includes("https://evil.lnsweb.online/") && html.includes(`../../e/${A}/lns-page.html`));
+check("the LNS page file has no script and no link to itself", !/<script/i.test(readFileSync(lnsPage, "utf8")) && !readFileSync(lnsPage, "utf8").includes('href="lns://'));
+check("a title with shell characters is left out of the command", !/set-page evil lns-page\.html --title/.test(html));
 const headers = readFileSync(join(out, "_headers"), "utf8");
 check("CSP header has no unsafe-inline", /script-src 'self'/.test(headers) && !/unsafe/.test(headers));
+check("LNS page files download instead of opening", headers.includes('/e/*/lns-page.html\n  Content-Disposition: attachment; filename="lns-page.html"'));
 check("CSP connect-src allows self, raw GitHub, GitLab, Codeberg",
   /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/gitlab\.com https:\/\/codeberg\.org/.test(headers));
 const regHtml = readFileSync(join(out, "register", "index.html"), "utf8");

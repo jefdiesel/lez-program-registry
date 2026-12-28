@@ -179,6 +179,9 @@ button:disabled { opacity: .5; cursor: default; }
 /* Claim box. */
 .claim { margin: 22px 0; padding: 20px 22px; background: var(--card); border: 1.5px solid var(--orange); border-radius: 16px; }
 .claim h2 { margin-top: 0; font-size: 1.375rem; }
+.lnspage { margin: 22px 0; padding: 20px 22px; background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; }
+.lnspage h2 { margin-top: 0; font-size: 1.25rem; }
+.lnspage pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .steps { padding-left: 22px; }
 .steps li { margin: 12px 0; }
 .steps input { width: 100%; font-size: .9375rem; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); margin-top: 6px; }

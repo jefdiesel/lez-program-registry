@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, readdirSy
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { pageHtml, isLnsName } from "./page.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -271,6 +272,34 @@ ${how}
 </section>`;
 }
 
+// The page the registry makes for an entry's own LNS name (page.mjs), and how its holder puts it there.
+export const NAMES_INSTALL = "curl -fsSL https://logos-names.wrapit.workers.dev/install.sh | sh";
+export const LNS_WEB = "lnsweb.online";
+export const hasLnsPage = (e) => isLnsName(e.lns) && !e.tags.includes("delisted");
+const shellTitle = (e) => {
+  const t = String(e.app?.title || e.name || "").trim();
+  return /^[A-Za-z0-9 .,:()'-]{1,64}$/.test(t) && !t.includes("'") ? t : "";
+};
+export function lnsPageCommand(e) {
+  const t = shellTitle(e);
+  return `names set-page ${e.lns} lns-page.html${t ? ` --title "${t}"` : ""}`;
+}
+function lnsPageBox(e, bytes) {
+  if (!hasLnsPage(e)) return "";
+  const n = esc(e.lns);
+  return `<section class="lnspage" id="lns-page">
+<h2>A web page for lns:${n}</h2>
+<p>The registry made a page for this ${e.isApp || e.app ? "app" : "program"} from its entry. Whoever holds <code>lns:${n}</code> can put it on the name with one command. It then opens in Basecamp at <code>lns://${n}</code> and in any web browser at <a href="https://${n}.${LNS_WEB}/" rel="nofollow noopener">https://${n}.${LNS_WEB}</a>.</p>
+<ol class="steps">
+<li><a href="../../e/${esc(e.address)}/lns-page.html" download="lns-page.html">Download the page</a> (${esc(bytes)} bytes, plain HTML, no scripts).</li>
+<li>If you don't have the <code>names</code> tool yet, install it:<pre class="mono">${esc(NAMES_INSTALL)}</pre></li>
+<li>In the folder with the page, from the wallet that holds the name:<pre class="mono">${esc(lnsPageCommand(e))}</pre>
+Pages are kept on chain, so this costs about ${esc(Math.ceil((bytes * 185) / 100000) / 10)}M test LEZ. The <a href="https://nameswallet.app/lns/">LNS page</a> has a faucet.</li>
+</ol>
+<p class="small">It replaces any page already on the name. When the entry changes, download the page again and rerun the command. No LNS name yet? Register one at <a href="https://nameswallet.app/lns/">nameswallet.app/lns</a> and name it as your listing's author (<code>lns:&lt;name&gt;</code>).</p>
+</section>`;
+}
+
 function entryPage(e, s) {
   const app = e.app;
   const idlCalls = e.idl.calls?.length
@@ -298,6 +327,7 @@ ${e.tags.includes("delisted") ? `<p class="retired">Retired by its author: this 
 ${quiet(e) && !e.tags.includes("delisted") ? `<p class="retired">${quietText(e)}: it may no longer be maintained, so the registry's lists leave it out until its repository changes again.</p>` : ""}
 ${e.description ? `<p class="lede">${shown(e.description)}</p>` : ""}
 ${claimBox(e)}
+${hasLnsPage(e) ? lnsPageBox(e, Buffer.byteLength(pageHtml(e))) : ""}
 ${idlCalls}
 ${!e.idl.calls?.length && !app ? `<h2>Interface</h2><p>The IDL is not readable right now (${shown(e.idl.status)}). Its hash is on chain; Basecamp and <code>lezreg</code> fetch it from Logos Storage.</p>` : ""}
 ${release}
@@ -560,6 +590,7 @@ export function build(s, devs = []) {
   const byName = new Map();
   for (const e of entries) {
     write(`e/${e.address}/index.html`, entryPage(e, s));
+    if (hasLnsPage(e)) write(`e/${e.address}/lns-page.html`, pageHtml(e));
     byName.set(e.name, [...(byName.get(e.name) ?? []), e]);
   }
   for (const [name, list] of byName) {
@@ -580,7 +611,7 @@ export function build(s, devs = []) {
   write("robots.txt", "User-agent: *\nAllow: /\n");
   copyFileSync(join(HERE, "agent.md"), join(OUT, "agents.md"));
   copyFileSync(join(HERE, "agent.md"), join(OUT, "agent.md"));
-  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n/agents.md\n  Content-Type: text/markdown; charset=utf-8\n/agent.md\n  Content-Type: text/markdown; charset=utf-8\n`);
+  write("_headers", `/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://gitlab.com https://codeberg.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=300\n/e/*/lns-page.html\n  Content-Disposition: attachment; filename="lns-page.html"\n/agents.md\n  Content-Type: text/markdown; charset=utf-8\n/agent.md\n  Content-Type: text/markdown; charset=utf-8\n`);
   mkdirSync(join(OUT, "assets"), { recursive: true });
   for (const f of readdirSync(join(HERE, "assets"))) copyFileSync(join(HERE, "assets", f), join(OUT, "assets", f));
   const sdkJs = join(HERE, "..", "..", "sdk", "js");

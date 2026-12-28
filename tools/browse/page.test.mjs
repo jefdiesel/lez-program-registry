@@ -120,7 +120,9 @@ test("real snapshot: required parts (a11y basics, robots, links, details)", () =
     assert.ok(html.includes(`<a href="https://registry.nameswallet.app/e/${e.address}/" rel="nofollow noopener">`));
     assert.ok(html.includes('<a href="https://registry.nameswallet.app/register/" rel="nofollow noopener">List your own program</a>'));
     assert.ok(html.includes("Listed in the LEZ Program Registry."));
-    assert.equal(html.includes(`<a href="lns://${e.lns}"`), !!e.lns);
+    // The page goes on the entry's own LNS name, so it never links to itself by lns://.
+    assert.ok(!html.includes('href="lns://'));
+    assert.equal(html.includes(`LNS name lns:${e.lns}`), !!e.lns);
     assert.equal(html.includes("https://nameswallet.app/apps/#install"), !!(e.isApp || e.app));
     for (const id of [e.program, e.address, e.idlRef.sha256]) assert.ok(html.includes(id));
     // Every link is https or lns://, and no two links share text.
@@ -147,11 +149,11 @@ test("real snapshot: repository links, flags and kinds", () => {
   assert.ok(get("ata").includes("<p>By Logos (lez-programs)</p>"));
 });
 
-test("an LNS name with '--' (valid in LNS, not as a label) keeps its lns:// link", () => {
+test("an LNS name with '--' (valid in LNS, not as a label) is named on the page; a bad one is not", () => {
   const e = { ...real.entries.find((x) => x.name === "tablic"), lns: "a--b" };
-  assert.ok(pageHtml(e).includes('<a href="lns://a--b" rel="nofollow noopener">'));
-  assert.ok(!pageHtml({ ...e, lns: "-ab" }).includes("lns://"));
-  assert.ok(!pageHtml({ ...e, lns: "a".repeat(33) }).includes("lns://"));
+  assert.ok(pageHtml(e).includes("LNS name lns:a--b"));
+  assert.ok(!pageHtml({ ...e, lns: "-ab" }).includes("lns:-ab"));
+  assert.ok(!pageHtml({ ...e, lns: "a".repeat(33) }).includes("lns:aaaa"));
 });
 
 test("a page changes only when its entry does", () => {

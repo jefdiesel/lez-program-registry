@@ -198,7 +198,6 @@ export function pageHtml(entry, opts = {}) {
     addrOk ? `<li><a href="${esc(`${registry}/e/${e.address}/`)}" rel="nofollow noopener">${t} in the LEZ Program Registry</a></li>` : "",
     repo ? `<li><a href="${esc(repo)}" rel="nofollow noopener">Source code: ${fit(repo.replace(/^https:\/\//, "").replace(/\/+$/, ""), 120)}</a></li>` : "",
     isApp ? `<li><a href="${esc(install)}" rel="nofollow noopener">Install ${t} in Basecamp</a></li>` : "",
-    lns ? `<li><a href="lns://${lns}" rel="nofollow noopener">Open lns://${lns} in the Names Browser</a></li>` : "",
   ].filter(Boolean);
   const idl = e.idlRef && /^[0-9a-f]{64}$/.test(String(e.idlRef.sha256 ?? "")) ? `<code>sha256 ${e.idlRef.sha256}</code>${Number.isSafeInteger(e.idlRef.size) && e.idlRef.size > 0 ? `, ${e.idlRef.size} bytes` : ""}` : "";
   const reg = day(e.registeredAt);

@@ -194,6 +194,35 @@ matches. Each entry has `address`, `name`, `version`, `author`, `kind` and `tags
 4. Then register the app from that same account (step 4). Once their own entry exists, the daily
    run retires the directory's listing, so theirs is the one shown.
 
+## 6. Give the project a web page on its LNS name
+
+Every listing that names an LNS name (`lns:<name>`) gets a ready page from the registry: one plain
+HTML file with no scripts, made from the entry (title, description, author, source, install link,
+program id). Put on the name, it opens in Basecamp at `lns://<name>` and in any web browser at
+`https://<name>.lnsweb.online`.
+
+1. Find the entry's address (`lezreg show … --network testnet`, or its page on
+   https://registry.nameswallet.app/), then download its page:
+   ```
+   curl -fsSLo lns-page.html https://registry.nameswallet.app/e/<entry address>/lns-page.html
+   ```
+   Show the developer the file before going on.
+2. If the developer doesn't have the `names` tool, give them the install line:
+   ```
+   curl -fsSL https://logos-names.wrapit.workers.dev/install.sh | sh
+   ```
+3. Give them this command to run themselves, from the wallet that holds the name (it signs and
+   sends; there is no dry run, so never run it yourself):
+   ```
+   names set-page <name> lns-page.html
+   ```
+   Pages are kept on chain: about 185 test LEZ per byte, so about 1M for this page (the faucet
+   covers it). It replaces any page already on the name.
+4. Check: `https://<name>.lnsweb.online` shows the page within a few minutes.
+
+When the entry changes, download the page again and rerun step 3. No name yet: register one at
+https://nameswallet.app/lns/, then name it as the listing's author (`lns:<name>`).
+
 ## When a command refuses
 
 Show the developer the message word for word, then:
