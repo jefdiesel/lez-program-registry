@@ -294,7 +294,7 @@ function lnsPageBox(e, bytes) {
 <li><a href="../../e/${esc(e.address)}/lns-page.html" download="lns-page.html">Download the page</a> (${esc(bytes)} bytes, plain HTML, no scripts).</li>
 <li>If you don't have the <code>names</code> tool yet, install it:<pre class="mono">${esc(NAMES_INSTALL)}</pre></li>
 <li>In the folder with the page, from the wallet that holds the name:<pre class="mono">${esc(lnsPageCommand(e))}</pre>
-Pages are kept on chain, so this costs about ${esc(Math.ceil((bytes * 185) / 100000) / 10)}M test LEZ. The <a href="https://nameswallet.app/lns/">LNS page</a> has a faucet.</li>
+Pages are kept on chain, so this costs about ${esc(Math.ceil((bytes * 380) / 100000) / 10)}M test LEZ (about 380 per byte; measured 1.59M for 4,235 bytes on 28 December 2026). The <a href="https://nameswallet.app/lns/">LNS page</a> has a faucet.</li>
 </ol>
 <p class="small">It replaces any page already on the name. When the entry changes, download the page again and rerun the command. No LNS name yet? Register one at <a href="https://nameswallet.app/lns/">nameswallet.app/lns</a> and name it as your listing's author (<code>lns:&lt;name&gt;</code>).</p>
 </section>`;

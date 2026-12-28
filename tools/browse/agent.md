@@ -216,8 +216,8 @@ program id). Put on the name, it opens in Basecamp at `lns://<name>` and in any 
    ```
    names set-page <name> lns-page.html
    ```
-   Pages are kept on chain: about 185 test LEZ per byte, so about 1M for this page (the faucet
-   covers it). It replaces any page already on the name.
+   Pages are kept on chain: about 380 test LEZ per byte, so about 1.6M for a 4 KB page (the
+   faucet covers it). It replaces any page already on the name.
 4. Check: `https://<name>.lnsweb.online` shows the page within a few minutes.
 
 When the entry changes, download the page again and rerun step 3. No name yet: register one at
