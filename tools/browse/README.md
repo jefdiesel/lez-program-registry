@@ -17,7 +17,19 @@ node tools/browse/snapshot.mjs --rpc https://testnet.lez.logos.co \
 node tools/browse/build.mjs --in snapshot.json --out site/
 node tools/browse/browse.test.mjs      # hostile entries must not reach a page unescaped
 node tools/browse/register.test.mjs    # register page checks against mocked forge answers
+node tools/browse/page.mjs snapshot.json pages/   # one LNS page per entry (not published yet)
+node --test 'tools/browse/*.test.mjs'  # all of the above tests at once
 ```
+
+`page.mjs` makes one small page per entry, meant to be published as an LNS site and served by the
+LNS gateway at `https://<label>.lnsweb.online`: title, version, kind, description, author, links (the
+entry here, its repository, Basecamp install, `lns://<name>`), program id, entry address and IDL hash.
+The gateway's CSP allows no script, external file or image, so each page is one HTML file with an
+inline `<style>` and the entry's fingerprint as inline SVG. Pages are deterministic (the same entry
+gives the same bytes, so a page only needs a new write when its entry changes), use only snapshot
+text (never a README), and stay under 10 KB. `manifest.json` lists label, entry address, sha256 and
+size per page, sorted by label. Labels: the entry's own LNS name when no other live entry uses it,
+else a slug of the app title or name, with `-<first 4 characters of the address>` added on a clash.
 
 `--activity-cache` reads, at most once a day per repository, when each entry's GitHub repository last
 changed. An entry whose repository hasn't changed in 90 days, or is archived or gone, is labelled ("Not

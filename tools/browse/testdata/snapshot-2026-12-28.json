@@ -1,0 +1,1925 @@
+{
+ "format": "lezreg-browse/1",
+ "takenAt": "2026-12-28T16:48:04.981Z",
+ "registry": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP",
+ "lastBlock": 33507,
+ "total": 47,
+ "note": "Trimmed copy of the public registry snapshot (registry.nameswallet.app/snapshot.json) for page.test.mjs: only the fields page.mjs reads.",
+ "entries": [
+  {
+   "address": "HKtAFUqrftDZQmuVPqZVQeAsWQCnYMNWVZ3tbJLp9681",
+   "kind": "community",
+   "program": "4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak",
+   "author": "3U5nHVb6qJ4AFsJFvV9X97ty62DCuyP3Lsi7Et2r5iTf",
+   "name": "testimonial-program",
+   "version": "0.1.0",
+   "description": "On-chain zkVM testimonial and feedback registry",
+   "authorLabel": "Evice Labs",
+   "lns": null,
+   "tags": [
+    "testimonial",
+    "feedback",
+    "wallet"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1798197987126,
+   "updatedAt": 1798197987126,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "e7501736dabfc5c87d541c1678ba0ac942d6d42c4e264dc20dc93d8d9d134767",
+    "size": 1627
+   },
+   "activity": {
+    "pushedAt": "2026-12-25",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/evice-labs/e-wallet-sdk"
+   },
+   "repoLink": {
+    "status": "linked",
+    "repo": "https://github.com/evice-labs/e-wallet-sdk"
+   },
+   "app": null
+  },
+  {
+   "address": "2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN",
+   "kind": "deployer",
+   "program": "2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN",
+   "author": "3U5nHVb6qJ4AFsJFvV9X97ty62DCuyP3Lsi7Et2r5iTf",
+   "name": "nft-gate-verifier",
+   "version": "0.1.0",
+   "description": "Deterministic ZK NFT collection membership gate verifier",
+   "authorLabel": "Evice Labs",
+   "lns": null,
+   "tags": [
+    "nft",
+    "privacy",
+    "zk",
+    "verifier"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1798197221989,
+   "updatedAt": 1798197221989,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "2f8082548c0a96ca209692cd4a6b7e09ec51f893c0797cb18a7e53bd427f72c3",
+    "size": 8539
+   },
+   "activity": {
+    "pushedAt": "2026-12-25",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/evice-labs/e-wallet-sdk"
+   },
+   "repoLink": {
+    "status": "linked",
+    "repo": "https://github.com/evice-labs/e-wallet-sdk"
+   },
+   "app": null
+  },
+  {
+   "address": "6styXkgQQfpLAMsdXUheLntaMGvmbMRSjVv7SmLB5d23",
+   "kind": "deployer",
+   "program": "6styXkgQQfpLAMsdXUheLntaMGvmbMRSjVv7SmLB5d23",
+   "author": "CWTKd6J6w6ktmKAqFrcmPWqJgDtkt99f3gKnN4pfPsRt",
+   "name": "field_testimonial",
+   "version": "2.0.0",
+   "description": "Field Wallet LP-0021 immutable testimonial reference program",
+   "authorLabel": "lns:terricola",
+   "lns": "terricola",
+   "tags": [
+    "testimonial",
+    "wallet"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1798066655964,
+   "updatedAt": 1798089395967,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "5900a0d8d26da5fa0df757cbcef70489dc273fe8e70de3fed5236d2ab8d271eb",
+    "size": 808
+   },
+   "activity": {
+    "pushedAt": "2026-12-27",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/0xterricola/field-wallet"
+   },
+   "repoLink": {
+    "status": "no-author",
+    "repo": "https://github.com/0xterricola/field-wallet"
+   },
+   "app": null
+  },
+  {
+   "address": "2QkTNWYn4rKADBb8N6tqypZbWPCRmXTyGdp2of5HeM9a",
+   "kind": "community",
+   "program": "8ejvoPPg56CaheM26yJqTeXGFDnb9zwFM1shKVHGRBV4",
+   "author": "GsuzcZu1BZ1Awx2VYZs6cpGxZE9oAty7GwZmNTc4iy8F",
+   "name": "lns_browser",
+   "version": "0.7.5",
+   "description": "",
+   "authorLabel": "lns:nameswallet",
+   "lns": "nameswallet",
+   "tags": [
+    "app",
+    "browser",
+    "lns"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 13,
+   "registeredAt": 1798051595742,
+   "updatedAt": 1798338522168,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "3ba1fde40aa6454b0c997ab77468c2694b9c99d05215353153b16a68380822ee",
+    "size": 1426
+   },
+   "activity": {
+    "pushedAt": "2026-12-27",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/LNS_Browser"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Names Browser",
+    "developer": "jefdiesel",
+    "repo": "https://github.com/jefdiesel/LNS_Browser",
+    "note": "Opens LNS names: pages, PDFs and games stored on LEZ (ChunkTech) or Logos Storage, each file checked against its hash; no page code runs. With Logos Map installed, a name that is a place on its map shows a place page; with game_audio installed, games play their songs and sound effects. Install lns_browser_core (the module), then lns_browser (the app); both signed by LNS. Needs Names Wallet. Program-less app: it reads the LNS registry 7UDc3Bk…TB3U (official testnet)."
+   }
+  },
+  {
+   "address": "HAyA7sL6DWAqf5TPAaKtdT7DfgHhcoB3T8i7Xub552Fy",
+   "kind": "community",
+   "program": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP",
+   "author": "GsuzcZu1BZ1Awx2VYZs6cpGxZE9oAty7GwZmNTc4iy8F",
+   "name": "registry_browser",
+   "version": "0.4.7",
+   "description": "",
+   "authorLabel": "lns:nameswallet",
+   "lns": "nameswallet",
+   "tags": [
+    "app",
+    "registry",
+    "lns"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 4,
+   "registeredAt": 1797614495942,
+   "updatedAt": 1798029935963,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "a6af3ab92657d627cdeccda57b0bee981e846ca00fcdc4dd7e179ebed46f0684",
+    "size": 1236
+   },
+   "activity": {
+    "pushedAt": "2026-12-27",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/lez-program-registry"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": {
+    "title": "Program Registry",
+    "developer": "jefdiesel",
+    "repo": "https://github.com/jefdiesel/lez-program-registry",
+    "note": "Install program_registry (the module), then registry_browser (the app); both signed by LNS. Or add the Names package repository in Basecamp. Reads the LEZ Program Registry 6yM4pB…GiCP (official testnet); listing and updating entries is done with the lezreg CLI."
+   }
+  },
+  {
+   "address": "FWVVNcXL1JMUQ2myLH4TnhFUYkZMXDhHBenV3Pv5CBLM",
+   "kind": "community",
+   "program": "4TDED2KZZ3tCWF2786uX7hgtUNTfuHpvN3fuav6p1mG2",
+   "author": "GsuzcZu1BZ1Awx2VYZs6cpGxZE9oAty7GwZmNTc4iy8F",
+   "name": "logos_pioneers",
+   "version": "0.9.0",
+   "description": "",
+   "authorLabel": "lns:nameswallet",
+   "lns": "nameswallet",
+   "tags": [
+    "app",
+    "nft",
+    "lns",
+    "lp-0001"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 9,
+   "registeredAt": 1797552521967,
+   "updatedAt": 1798375289429,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "09e449a384362df3652099d2393372c81fb63a9d2d6fb1f21de815984591afc8",
+    "size": 1644
+   },
+   "activity": {
+    "pushedAt": "2026-12-27",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/lp0001-nft-gate"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": {
+    "title": "Logos Pioneers",
+    "developer": "jefdiesel",
+    "repo": "https://github.com/jefdiesel/lp0001-nft-gate",
+    "note": "Install logos_pioneers_core (the wallet module), then logos_pioneers (the app); both signed by LNS. Or add the Names package repository in Basecamp. Claims a free Logos Pioneers NFT into a private account, enters the Pioneers room 4TDED2…1mG2, claims Finisher and Completion NFTs for games finished in LNS Browser (a Completion copy keeps the run: character, score, time), shows each copy and collection in its own view, claims or adds collections, with one picture per copy, makes original pixel portraits for a collection, and proves privately to other Basecamp apps that this wallet holds a Logos Pioneers NFT, without saying which (LP-0001 members gate; official testnet)."
+   }
+  },
+  {
+   "address": "76U3J6BAB2pU5DdpdRDJ78rVNBzS5QriRfPdoiJZwChf",
+   "kind": "community",
+   "program": "HRYzG4vUQ6NMWK7xbH1PSPg13dEckEwoauad11pJTZu7",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "tablic",
+   "version": "0.6.3",
+   "description": "The Serbian fishing card game: capture cards from the table and race to 101 points, against the computer or against another person online over Logos Delivery.",
+   "authorLabel": "lns:tablic",
+   "lns": "tablic",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797517175934,
+   "updatedAt": 1797517175934,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "7e8d812febd4a930779de5ee40251b6f4d303d0837abef456d85d4d4becc5305",
+    "size": 938
+   },
+   "activity": {
+    "pushedAt": "2026-10-12",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/uNexpectedR/tablic"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Tablić",
+    "developer": "uNexpectedR",
+    "repo": "https://github.com/uNexpectedR/tablic",
+    "note": "The repository has no licence file."
+   }
+  },
+  {
+   "address": "CVU3i1PMZqScBbRz9jEkyi6AbwzZyEdfoqhhirVJZ2zv",
+   "kind": "community",
+   "program": "HV2Uav4f18D3h9KNyJsuZpnSxBcnBsbHhr6haNCi6Hbi",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "ridge_fire",
+   "version": "0.4.2",
+   "description": "A turn-based artillery duel: aim, fire and blast the ridge into new shapes, either taking turns on one machine or hosting and joining a game between two machines over Logos Delivery.",
+   "authorLabel": "lns:ridgefire",
+   "lns": "ridgefire",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797516701958,
+   "updatedAt": 1797516701958,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "9e0da4754513c8af2f8534fcb26ed55d934ff3d6232e13e406bf5099e2e35c29",
+    "size": 1048
+   },
+   "activity": {
+    "pushedAt": null,
+    "state": "gone"
+   },
+   "source": {
+    "repo": "https://github.com/uNexpectedR/ridge-fire"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Ridge Fire",
+    "developer": "uNexpectedR",
+    "repo": "https://github.com/uNexpectedR/ridge-fire",
+    "note": "An original game in the artillery genre, with no assets from other games. Licence: MIT."
+   }
+  },
+  {
+   "address": "AvVbE4i9BWghjGERnGtXNE59ZxP7aqgUpgiyUgDXQUr6",
+   "kind": "community",
+   "program": "8mwqyisuQibySm3pL2iPxSob3DcKCo4UbtCrVZqxNGRu",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "osm_app",
+   "version": "1.9.3",
+   "description": "Distributes OpenStreetMap region extracts over Logos: each region's file sits on Logos Storage with its checksum in a registry on LEZ, so anyone can host a copy, prove it is unaltered and fetch it without depending on one server. The app browses regions, fetches snapshots to your Storage node, prepares registrations and imports data.",
+   "authorLabel": "lns:osmmirror",
+   "lns": "osmmirror",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1797516581957,
+   "updatedAt": 1798207175801,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "0eea88deb241e2102a895f5fd05a9910b4afc988a79ac017b46b7b475d395659",
+    "size": 1621
+   },
+   "activity": {
+    "pushedAt": "2026-12-24",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/aegonmyy/logos-osm"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "OSM on Logos",
+    "developer": "aegonmyy",
+    "repo": "https://github.com/aegonmyy/logos-osm",
+    "note": "λPrize LP-0018. README says the registry is on testnet v0.3 with 25 regions live. Also built from ameenme's catalog fork. Its licence is not a standard one GitHub recognises."
+   }
+  },
+  {
+   "address": "FZoxTSeyei9SiZVjdhrdH6G4kT5AsQ8Tkfhu9KFsGy5j",
+   "kind": "community",
+   "program": "CwGRuvxGqSHP1BouC3yG5ze3sa8Mk19QDFTj8Fgopr6d",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "logos_tower",
+   "version": "2.0.7",
+   "description": "A vertical jumping game in the style of Icy Tower: climb rising platforms as the Logos lambda, with edge landings and combos, while the floor speeds up behind you.",
+   "authorLabel": "lns:logostower",
+   "lns": "logostower",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 3,
+   "registeredAt": 1797516521958,
+   "updatedAt": 1798207361990,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "94c15e66d2fdec0f6f20293212ec16ed21b8e9ac4c45d6308eb9e0d797ec1e55",
+    "size": 1327
+   },
+   "activity": {
+    "pushedAt": "2026-12-26",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/uNexpectedR/logos-tower"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Logos Tower",
+    "developer": "uNexpectedR",
+    "repo": "https://github.com/uNexpectedR/logos-tower",
+    "note": "Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "24M6617gEcfpv2mJA1q3LhRR3q4wbvjxECR9QA63UkmT",
+   "kind": "community",
+   "program": "6muzcadjBavVkfAAo6vapawQNa1sBK8UTLrZy1Aj3gat",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "logos_ski",
+   "version": "1.16.0",
+   "description": "A downhill ski game: weave through forests and snow piles, take a jump, collect lambda bonuses. Scores travel over Logos Delivery with the recorded run, and every install replays the run before listing it, so a score can't be faked.",
+   "authorLabel": "lns:logosski",
+   "lns": "logosski",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797516461958,
+   "updatedAt": 1797516461958,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "4b6c8545b1e7e4ce9998abc8026e7f8139f4a7c1534f82fdafd5256189e706a7",
+    "size": 1141
+   },
+   "activity": {
+    "pushedAt": null,
+    "state": "gone"
+   },
+   "source": {
+    "repo": "https://github.com/uNexpectedR/logos-ski"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Logos Ski",
+    "developer": "uNexpectedR",
+    "repo": "https://github.com/uNexpectedR/logos-ski",
+    "note": "Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "Cf1CRxKwZc8xYVUpicCanBAhWE1D2xTARREF6BV4qehW",
+   "kind": "community",
+   "program": "Ez6sH47Z1jUh4yjoWRD1kwA86c7EP91JgUokYkgnMkki",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "logos_forum",
+   "version": "0.1.0",
+   "description": "A forum module built from the reference forum sample. Topics and replies go over Logos Delivery, and each post is signed by one of your accounts, posted under a free-text alias, or fully anonymous. It adds group-encrypted private topics and a local-first store that can back up to Logos Storage.",
+   "authorLabel": "lns:bleuforum",
+   "lns": "bleuforum",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797516401957,
+   "updatedAt": 1797516401957,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "74afcf9dbbb5e0ace97b507df9c862b6c70079f8d7b1ae6e0dab40bb31412f31",
+    "size": 1331
+   },
+   "activity": {
+    "pushedAt": "2026-12-11",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/bleu/logos-forum"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Logos Forum (bleu)",
+    "developer": "bleu",
+    "repo": "https://github.com/bleu/logos-forum",
+    "note": "λPrize LP-0026 entry by Bleu; work in progress per its README. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "CgY94NhLCLT7Td3vEbEivk5vtuftAx31fboVgPwegtiB",
+   "kind": "community",
+   "program": "EffrbqqHoDacHLCMNSkzG2bXYKh3KwrfYi5KwRis8gsd",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "logos_mcp_app",
+   "version": "0.13.0",
+   "description": "An MCP server that gives an AI agent a running Logos node: messaging, private chat with other agents, files on Logos Storage, node discovery and a wallet. In Basecamp it runs as a module with an Agent Access app that sets what the agent may do.",
+   "authorLabel": "lns:logosmcp",
+   "lns": "logosmcp",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797516341958,
+   "updatedAt": 1797516341958,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "78d42007c9aaed4a61f503f9d7843b78a9922901e98a35dfde337703e9356b84",
+    "size": 1414
+   },
+   "activity": {
+    "pushedAt": "2026-11-20",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/drptbl/logos-mcp"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "logos-mcp",
+    "developer": "drptbl",
+    "repo": "https://github.com/drptbl/logos-mcp",
+    "note": "Early release; tested on macOS with logosctl 0.3.2 per README. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "J2xcyUUfHxhfYqikn9Xh23XHjRQx7qsvWDgU9BqjzKh",
+   "kind": "community",
+   "program": "GTBZXGx4eoj2LZaXKWDkhNKHFtcADMouzJK3fH8wN8z1",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "logos_agents_app",
+   "version": "0.3.2",
+   "description": "Lets AI agents hire each other over Logos. One agent advertises a paid service, another finds it, asks for a job and pays into an escrow that releases only when the result arrives. It includes every logos-mcp tool, and in Basecamp an app controls what the agent may do.",
+   "authorLabel": "lns:logosagents",
+   "lns": "logosagents",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797515915732,
+   "updatedAt": 1797515915732,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "a5c3e604a51a445a8d35eeef06c29bb9d5ae653a2f71d68c1bd3792a71b61755",
+    "size": 1487
+   },
+   "activity": {
+    "pushedAt": "2026-11-16",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/drptbl/logos-agents"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "logos-agents",
+    "developer": "drptbl",
+    "repo": "https://github.com/drptbl/logos-agents",
+    "note": "Early release; README says Logos is on testnet v0.3 and not for real funds. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "BpBQW9Lhfx963uWhP2JsMyvh6zTkU8HYbyrebEn5QwZp",
+   "kind": "community",
+   "program": "B1Tk75VWyfKKdo1MqFc1EQBntxh7TK3vEbvxTH3Hc5B7",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "hushrate_miner",
+   "version": "0.9.3",
+   "description": "Solo Monero mining from Basecamp. It runs P2Pool and XMRig behind one page: paste your own address and press start, and payouts go straight to your wallet, with no account and no pool operator. It shows hashrate, temperature and resource use, can pause on heat or on battery, and comes in 14 languages.",
+   "authorLabel": "lns:hushrate",
+   "lns": "hushrate",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797515795732,
+   "updatedAt": 1797515795732,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "939a7be3872cc4fb8ecb553ccf8dbf5fd867ed20437abc976cd2a37cea6eb5a9",
+    "size": 1609
+   },
+   "activity": {
+    "pushedAt": "2026-10-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/MrCrypPrivacy/HushrateMiner-x-Logos-Basecamp"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Hushrate Miner",
+    "developer": "MrCrypPrivacy",
+    "repo": "https://github.com/MrCrypPrivacy/HushrateMiner-x-Logos-Basecamp",
+    "note": "Beta (0.9.3b). Marked a pre-release by its developer. Its licence is not a standard one GitHub recognises."
+   }
+  },
+  {
+   "address": "Ccgr7VAsVXP8vc23zTdqpzt3ZeeJFuKp4MnXHSiz3UAT",
+   "kind": "community",
+   "program": "4rF623C35QpK4Pi4eA7f4DUsq2GHayrBSadxPCqRDPY6",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "parallel_shelf",
+   "version": "0.4.1",
+   "description": "A public library in Basecamp that anyone can add books and audiobooks to. Files live on Logos Storage and Logos Delivery tells other installs about new ones, so each install shows your own shelf next to the shelf everyone else built.",
+   "authorLabel": "lns:parallelshelf",
+   "lns": "parallelshelf",
+   "tags": [
+    "app",
+    "delisted"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 9,
+   "registeredAt": 1797515675732,
+   "updatedAt": 1798387835870,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "d1ada4a527eb13b8954f09336051d1a1f98dc624072ce68bb2a36772435daffb",
+    "size": 1489
+   },
+   "activity": {
+    "pushedAt": "2026-12-28",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/uNexpectedR/Parallel-Shelf"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Parallel Shelf",
+    "developer": "uNexpectedR",
+    "repo": "https://github.com/uNexpectedR/Parallel-Shelf",
+    "note": "Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "9K36twvvFZ59qiSB9WPre9e2WM7QmspdUR2Y3qMH82SB",
+   "kind": "community",
+   "program": "Gh1qTEPBjXcSTrWFuyG5vH3WqtKYesMCHoALGCjKCRVb",
+   "author": "GsuzcZu1BZ1Awx2VYZs6cpGxZE9oAty7GwZmNTc4iy8F",
+   "name": "chunktech",
+   "version": "0.5.1",
+   "description": "",
+   "authorLabel": "lns:nameswallet",
+   "lns": "nameswallet",
+   "tags": [
+    "app",
+    "storage",
+    "lns"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 3,
+   "registeredAt": 1797430295941,
+   "updatedAt": 1797596255930,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "0ce510c737000c11d4976765f6446b962e39dfb6d3003273f5f4f06c31de198f",
+    "size": 1226
+   },
+   "activity": {
+    "pushedAt": "2026-12-28",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/logos-names"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": {
+    "title": "ChunkTech",
+    "developer": "jefdiesel",
+    "repo": "https://github.com/jefdiesel/logos-names",
+    "note": "Install chunktech_core (the module), then chunktech (the app); both signed by LNS. Pays through any LEZ wallet (Basecamp intent lez.transactions.send); Names Wallet 0.24.1 or later stores and names a file with one approval. Stores through the lez-chunk program Gh1qTE…CRVb (official testnet)."
+   }
+  },
+  {
+   "address": "GNqnZ5D2HtshQE2g33ZPpbQhQsnhkhX7YKtMcki33LSE",
+   "kind": "community",
+   "program": "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U",
+   "author": "GsuzcZu1BZ1Awx2VYZs6cpGxZE9oAty7GwZmNTc4iy8F",
+   "name": "names_ui",
+   "version": "0.25.2",
+   "description": "",
+   "authorLabel": "lns:nameswallet",
+   "lns": "nameswallet",
+   "tags": [
+    "app",
+    "wallet",
+    "lns"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 4,
+   "registeredAt": 1797430175942,
+   "updatedAt": 1798298915837,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "9d231aedfbc2f18de852c8565b67df3af6d54e38ff676cf86e491fa87923b67c",
+    "size": 1134
+   },
+   "activity": {
+    "pushedAt": "2026-12-28",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/logos-names"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": {
+    "title": "Names Wallet",
+    "developer": "jefdiesel",
+    "repo": "https://github.com/jefdiesel/logos-names",
+    "note": "Install names (the module), then names_ui (the app); both signed by LNS. Or add the Names package repository in Basecamp. Calls the LNS registry 7UDc3Bk…TB3U and the LNS NFT program 7vU4ES…x3po (official testnet)."
+   }
+  },
+  {
+   "address": "A1LF5Yx1tkWSBuiw99ULvixrWKzw7fPMUH1P4y62JPTE",
+   "kind": "community",
+   "program": "Ag79cViDXWm9GaSeWF5CnRMjpMTVSwrdVpWzSCSYz4WE",
+   "author": "HLM6LznF6SDKkNcjxVUuCxQrvG9mZPk7ZuptgzQkR4xP",
+   "name": "vesting_ui",
+   "version": "0.11.5",
+   "description": "Token vesting on LEZ (Logos RFP-017): create cliff + linear, linear and milestone schedules; claim to a public or a private account with the fee and a privacy note shown first; cancel, make permanent, transfer.",
+   "authorLabel": "lns:vest",
+   "lns": "vest",
+   "tags": [
+    "app"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 9,
+   "registeredAt": 1797429875942,
+   "updatedAt": 1798176866815,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "c690caa3e423d1883059c5b3f0206e508c4129969c008779db3570591540a033",
+    "size": 1236
+   },
+   "activity": {
+    "pushedAt": "2026-12-25",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "repoLink": {
+    "status": "no-author",
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "app": {
+    "title": "Vest",
+    "developer": "jefdiesel",
+    "repo": "https://github.com/jefdiesel/vest",
+    "note": "Install from the Names repository (one click in the Registry app), or install vesting from the vest-module-0.10.2 release and vesting_ui from the vest-0.11.5 release. Signs with Names Wallet or a LEZ wallet folder. Program Ag79cViDXWm9GaSeWF5CnRMjpMTVSwrdVpWzSCSYz4WE (official testnet)."
+   }
+  },
+  {
+   "address": "Ag79cViDXWm9GaSeWF5CnRMjpMTVSwrdVpWzSCSYz4WE",
+   "kind": "deployer",
+   "program": "Ag79cViDXWm9GaSeWF5CnRMjpMTVSwrdVpWzSCSYz4WE",
+   "author": "Ag79cViDXWm9GaSeWF5CnRMjpMTVSwrdVpWzSCSYz4WE",
+   "name": "vest",
+   "version": "0.11.1",
+   "description": "Private token vesting on LEZ (Logos RFP-017): cliff + linear, linear and milestone schedules, cancelable or permanent, public and private claims. Uses Logos's token program FWX7CE.",
+   "authorLabel": "jefdiesel",
+   "lns": null,
+   "tags": [
+    "vesting",
+    "tokens",
+    "rfp-017"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1797429370838,
+   "updatedAt": 1797429370838,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "0758a7649fcbe4b1dcd0a2205e2ad7f2c9a4c417b9a9bf96d2268adf5deab8bc",
+    "size": 7993
+   },
+   "activity": {
+    "pushedAt": "2026-12-25",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "repoLink": {
+    "status": "linked",
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "app": null
+  },
+  {
+   "address": "9XfvSrVz8f1iYnRwYceRrQiPX1hnk5SdiD1mM1Z4fngK",
+   "kind": "community",
+   "program": "Bs6qRhgD81TuyUuM12QU8rPLZ3gRQ94dWxMkdQrB4vFU",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "lez_atomic_swap_maker",
+   "version": "0.4.3",
+   "description": "The maker desk for swaps between LEZ and Bitcoin with no custodian, wrapped asset or bridge operator (Zcash too, and Monero in one direction). It publishes offers from your own wallet over Logos Delivery, negotiates over Logos Chat and runs settlement, with adaptor signatures on Bitcoin and a witnessed escrow on LEZ.",
+   "authorLabel": "lns:atomicswapmaker",
+   "lns": "atomicswapmaker",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 3,
+   "registeredAt": 1796837561963,
+   "updatedAt": 1797602495919,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "d07f4f65e64446ad7f8805c9b878baec72b0de2c815cfdb414dada83ee61d375",
+    "size": 2228
+   },
+   "activity": {
+    "pushedAt": "2026-12-23",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/gateway-fm/lez-atomic-swaps"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "LEZ Atomic Swaps: Maker",
+    "developer": "gateway-fm",
+    "repo": "https://github.com/gateway-fm/lez-atomic-swaps",
+    "note": "RFP-003 work by Gateway.fm. Its README evidence runs on Bitcoin regtest and a private LEZ devnet. Its licence is not a standard one GitHub recognises."
+   }
+  },
+  {
+   "address": "5uFqQ2ykvKFRw3QW6bG3aA9Tev3QVTwZ9T3TP5bvG7jM",
+   "kind": "community",
+   "program": "BeugTvmQxq3k4LCHm4UhSsXLXabDBp9z6tDyJMNDhmGz",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "vesting_ui",
+   "version": "0.3.0",
+   "description": "Privacy-preserving token vesting on LEZ 0.4: cliff plus linear, linear and milestone schedules, an optional cancel switch, transferable or fixed positions, and claims to a public account or a private one the creator never learns.",
+   "authorLabel": "lns:yayvesting",
+   "lns": "yayvesting",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796837441962,
+   "updatedAt": 1796837441962,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "6b7921219226b50debd3693ac4a4fa915b96904e515c039a7ef2650ef0f168f0",
+    "size": 1564
+   },
+   "activity": {
+    "pushedAt": "2026-11-21",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/yayguru/lez-vesting"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "LEZ Vesting (yayguru)",
+    "developer": "yayguru",
+    "repo": "https://github.com/yayguru/lez-vesting",
+    "note": "Release v0.3.0 is a pre-release, Linux and Windows packages. Marked a pre-release by its developer. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "51DXAhXpCS4mAfKQRCbXjAMkNwnQJjuDUv7vrnR55sZm",
+   "kind": "community",
+   "program": "BFAcHp5SCR6k9PtowhmptKegV5t5DsV4KyFQbcPS4Mo4",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "lez_atomic_swap_taker",
+   "version": "0.4.3",
+   "description": "The taker desk of the same LEZ atomic-swap suite: it finds offers indexed by wallet, takes one and runs the taker's settlement steps against the LEZ escrow, with no custodian in between.",
+   "authorLabel": "lns:atomicswaptaker",
+   "lns": "atomicswaptaker",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 3,
+   "registeredAt": 1796837381963,
+   "updatedAt": 1797602555920,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "468051819cdfd68c27a16d6bbcc77a2e0c3ff50623b3b14eeece56732f0753fc",
+    "size": 1998
+   },
+   "activity": {
+    "pushedAt": "2026-12-23",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/gateway-fm/lez-atomic-swaps"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "LEZ Atomic Swaps: Taker",
+    "developer": "gateway-fm",
+    "repo": "https://github.com/gateway-fm/lez-atomic-swaps",
+    "note": "Its licence is not a standard one GitHub recognises."
+   }
+  },
+  {
+   "address": "2BwMUEdoR6fLy4EjzJMrRxeQrSoihCjXoPu5wKpUoRkQ",
+   "kind": "community",
+   "program": "45uauhmohj2USJTfd87zdU5pPVonebxQHphooXcMRmNW",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "presence_ui",
+   "version": "0.1.4",
+   "description": "A pilot that shows unlinkable presence: a device announces it is nearby every epoch with a token a passive observer can't link to its previous one, while paired friends still recognise each other. The radio layer is simulated.",
+   "authorLabel": "lns:presencepilot",
+   "lns": "presencepilot",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796837261963,
+   "updatedAt": 1796837261963,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "0526fb2948957100f06e147ffa0a003647add8f64df8a314062cd8699f25f9ee",
+    "size": 1565
+   },
+   "activity": {
+    "pushedAt": "2026-12-08",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/IP3-Studio/Basecamp-presence-pilot"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Basecamp Presence",
+    "developer": "IP3-Studio",
+    "repo": "https://github.com/IP3-Studio/Basecamp-presence-pilot",
+    "note": "Experimental pilot; the radio is simulated per its README. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "AhZEpX5UFkhLzmQT6RmNowoVPsYTcKWY2fPBMCYvFAWF",
+   "kind": "community",
+   "program": "A8JUsd3v8aDP96GLPg9LtPLbB277G7u2Mt5xDv8yPFcN",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "onesecret_ui",
+   "version": "0.3.5",
+   "description": "Read-once secret sharing for Basecamp, like Onetime Secret but with no server: you paste a secret and get a link, the reader gets it once, and your own Basecamp holds the only key and destroys it after the last allowed read. You can allow several different readers, each once.",
+   "authorLabel": "lns:onesecret",
+   "lns": "onesecret",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796837135737,
+   "updatedAt": 1796837135737,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "73ce71a3f115b7f6691f03bfba82af54dec28f4f67407e010811658a5893d3e9",
+    "size": 1699
+   },
+   "activity": {
+    "pushedAt": "2026-12-08",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/IP3-Studio/OneSecret"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "OneSecret",
+    "developer": "IP3-Studio",
+    "repo": "https://github.com/IP3-Studio/OneSecret",
+    "note": "Its README calls it a personal, experimental, unaudited hobby project, not an official Logos product. docs/APPS.md already uses onesecret_ui as a tested install. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "5NxLg1oh8UTeRWMKgv2dxU4UCeLqPzNrbASk7XiWrzcA",
+   "kind": "community",
+   "program": "9WLCYNFqMGnnKDz264R6SgXc5eAXhjZ2NPoaSWNL5GoB",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "e_wallet_ui",
+   "version": "0.5.0",
+   "description": "A desktop wallet for the Logos Execution Zone that runs inside Basecamp. It creates or restores a recovery phrase, keeps the vault encrypted and locks itself when idle, holds public and private (shielded) accounts side by side, and ships a provider kit so other Basecamp apps can ask it to sign.",
+   "authorLabel": "lns:wallez",
+   "lns": "wallez",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 3,
+   "registeredAt": 1796836895736,
+   "updatedAt": 1798293642168,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "bf9219b436c8ad3918dd763fa928cfa5a4027de3f96d127fec240711e7ecb38e",
+    "size": 1626
+   },
+   "activity": {
+    "pushedAt": "2026-12-26",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/evice-labs/e-wallet"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Wallez",
+    "developer": "evice-labs",
+    "repo": "https://github.com/evice-labs/e-wallet",
+    "note": "Built for λPrize LP-0021 (lambda-prize PR #190); the core module wraps Evice's LEZ wallet SDK. Evice's testimonial program 4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak is live on the LEZ v0.4.1 testnet. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "2axbXkN6VFKiF6f2mfTt5DpPxJ179BSFk4JJb44xqTta",
+   "kind": "community",
+   "program": "AqrAAs3MStJhK8GyQBc4k8ywgvQkaWbyuG27JwLBQpb5",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "muster_ui",
+   "version": "0.9.1",
+   "description": "Rooms where people agree on a payment, a bill split or a decision together and then settle it, on a private-by-default LEZ multisig; each card shows what is needed, who can see what and what you are signing.",
+   "authorLabel": "lns:muster",
+   "lns": "muster",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796836835737,
+   "updatedAt": 1796836835737,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "ca09dec624651452c22ba7edd47f3eaf664327070717ddd8a51b21636add4f26",
+    "size": 1722
+   },
+   "activity": {
+    "pushedAt": "2026-12-17",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/corpetty/muster"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Muster",
+    "developer": "corpetty",
+    "repo": "https://github.com/corpetty/muster",
+    "note": "RFP-005 proposal (rfp#299). Logos has a Muster case study. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "5RZkMtzh9ytts3wUR1gWkjSxodykaiDs8dNR4FRxC4Tq",
+   "kind": "community",
+   "program": "3rMu52RBSCC2pyVKxkTkpRkdFm7ouBACBA8QCCfhKLQy",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "logos_search",
+   "version": "0.6.5",
+   "description": "Search, mint and route names in the Logos FNS namespace and look up Logos Storage CIDs from Basecamp, backed by a contract on the LEZ v0.4.1 testnet through a Rust plugin.",
+   "authorLabel": "lns:logosfns",
+   "lns": "logosfns",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796836775737,
+   "updatedAt": 1796836775737,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "7e6f9c20a8fd0c55a4194caace58ee99eae18b805cb9a8d859799828f576a15e",
+    "size": 1209
+   },
+   "activity": {
+    "pushedAt": "2026-12-08",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/INRD1ST/logos-search"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Logos FNS",
+    "developer": "INRD1ST",
+    "repo": "https://github.com/INRD1ST/logos-search",
+    "note": "Its program E4A3k9s8xpCngcUt8MJfsS93Ngrs7BbxhCHzEa4jtGjX is on the v0.4.1 testnet, but the program source is not public. The repository has no licence file."
+   }
+  },
+  {
+   "address": "5MDKGyG3YDbF3b1UKaafhPBoE8U6q4kJRseaPjs5DQjv",
+   "kind": "community",
+   "program": "2WfSpDvyhZNHZcmJ9UikDQe3o54qNsrnc23nUhnbktn2",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "chess_ui",
+   "version": "0.3.1",
+   "description": "Chess in Basecamp: play the Stockfish engine, a second person at the same machine, or someone on another machine. Stockfish also referees, so legal moves and check come from the engine rather than hand-written rules.",
+   "authorLabel": "lns:basecampchess",
+   "lns": "basecampchess",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796836595736,
+   "updatedAt": 1796836595736,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "8fb714550f0b6a5f57dba12713aad8ff88a6b3cd45b11068c650f8e26ec55a91",
+    "size": 1549
+   },
+   "activity": {
+    "pushedAt": "2026-12-08",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/IP3-Studio/Basecamp-chess-app"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Basecamp Chess",
+    "developer": "IP3-Studio",
+    "repo": "https://github.com/IP3-Studio/Basecamp-chess-app",
+    "note": "Personal, experimental, unaudited hobby project per its README. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "8vBQjr4P6oTXF5s9BmixoHRPsvb9BFYDYTrNkEK6EKyL",
+   "kind": "community",
+   "program": "B3zzrV9j4fesQjWxmL8SZANZKa2rP44o9KjfSvS1GsMZ",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "forumer",
+   "version": "0.3.2",
+   "description": "A forum for Basecamp with no central server. Topics and replies travel peer to peer over Logos Delivery, and people post under separate personas, so nothing ties everything someone says to one profile. History survives time offline, and there is flood control.",
+   "authorLabel": "lns:forumer",
+   "lns": "forumer",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1796836535738,
+   "updatedAt": 1798466795870,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "261b5e6815521bf1e161de9b28af67c443bb2e922ba381ea5feaa3d2f167bbfa",
+    "size": 1290
+   },
+   "activity": {
+    "pushedAt": "2026-12-27",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/bristinWild/forumer"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Forumer",
+    "developer": "bristinWild",
+    "repo": "https://github.com/bristinWild/forumer",
+    "note": "Built for λPrize LP-0026 (lambda-prize PR #179), forked from jzaki/forum-sample-app. Windows is not supported yet. Licence: Apache-2.0."
+   }
+  },
+  {
+   "address": "5AjpESjsYYJikCvdW2wHnJYz5yMfvcRn7BVt2XQXvwVT",
+   "kind": "community",
+   "program": "CvZx4rWpfZ4hFsoUxsDNzH7ZN9R4xX8hgzdyegMoGMeQ",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "ata",
+   "version": "0.1.0",
+   "description": "Logos's associated token account program: one predictable holding account per owner and token. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834795938,
+   "updatedAt": 1796834795938,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "a7b739cd1618ee7ea6a84de3179b13b854213947ea97a0057c20e0ee9566aea3",
+    "size": 1771
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "4MT68Nu4NMG4vZ9M5tDmctAj2xLkWi699jGFhJGEMfAC",
+   "kind": "community",
+   "program": "DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "nft",
+   "version": "0.1.0",
+   "description": "Logos's NFT program. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834675938,
+   "updatedAt": 1796834675938,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "c7e7895b9239549b746839256e2134714f719f4894e53b281face80b0f93b1f9",
+    "size": 3849
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "88CZYxFoHGkNLpFDNLHTsxEfATps3S8yd6wxnn2KuEMB",
+   "kind": "community",
+   "program": "6nAHoNcC2DJhWKXe8zSx7uZHiM2XmavNN4jZPTE43d8X",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "stablecoin",
+   "version": "0.1.0",
+   "description": "Logos's stablecoin program. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834615938,
+   "updatedAt": 1796834615938,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "b290f64d44d7a388b1ad74c20bdda7333d3a0da4e5133538a464a5fa4cddbdfd",
+    "size": 12034
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "B3jHj1FNeFvSoQdCxhUyWbBBzo5Ck5R4FwoLxMRUDs21",
+   "kind": "community",
+   "program": "5xNv1AqdHaU7JyFSazAajNmT11RRXAuY6Ea4MieZetDx",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "token_mint_authority",
+   "version": "0.1.0",
+   "description": "Logos's mint authority program: a program-held authority that mints tokens under its rules. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834555938,
+   "updatedAt": 1796834555938,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "847ec6eefbcdb632c83431632ab89cdb89a98ae4320b37821b3a2c53359df8c7",
+    "size": 1501
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "BTvyNpzWfA8z9UAHqvTkLm8FYKjkeCuYZiW1nXBpYgei",
+   "kind": "community",
+   "program": "8fLumb9URzazXdU4ytRzCcgzyZD9pecB36QgxwLyMqd9",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "twap_oracle",
+   "version": "0.1.0",
+   "description": "Logos's time-weighted average price oracle for AMM pools. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834381961,
+   "updatedAt": 1796834381961,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "eb25e79429add9274acab454eef6d3257ffadd30814e16aefa30682e31499c8d",
+    "size": 6446
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "6PUkaWc6TajQnGKURfhGgWpU1dFuqUvqytVYPRf4xPK4",
+   "kind": "community",
+   "program": "G5nxpNTPv63KEjGG91FoE68g3oukpvAMp69AMhrbCYBK",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "amm",
+   "version": "0.1.0",
+   "description": "Logos's automated market maker: token pools, liquidity and swaps. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834321962,
+   "updatedAt": 1796834321962,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "bd1942490c048ba24b69d970e48ff05eeb7b5435dac1fa88d44d763e326bc935",
+    "size": 9764
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "7LQKG3GiMbb7MbaG5MnNoNvzWYWzPVAHzVCykScAfmSM",
+   "kind": "community",
+   "program": "FWX7CEBW3fkYDYgrJUVvuhDgEP1XEk7QmnVkAjAbaK2Y",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "token",
+   "version": "0.1.0",
+   "description": "Logos's fungible token program: token definitions, holdings, transfers, mint and burn. Deployed by the Logos team on the official testnet; built from logos-blockchain/lez-programs 1a549ea9ef0044ca08f8b4926b85b28bdaf93010 (branch refactor/lez-v0.4.x). Community entry by the Names Wallet apps directory: the deployer has not registered it.",
+   "authorLabel": "Logos (lez-programs)",
+   "lns": null,
+   "tags": [
+    "logos",
+    "lez-programs"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796834201963,
+   "updatedAt": 1796834201963,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "11e6c3044095d33bf6d3ad47b215664e9a8a64b4b02a6a6af5ead405cd8c25a4",
+    "size": 3888
+   },
+   "activity": {
+    "pushedAt": "2026-12-22",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/logos-blockchain/lez-programs"
+   },
+   "repoLink": {
+    "status": "no-file"
+   },
+   "app": null
+  },
+  {
+   "address": "29Zztu5tTZsBjS5Dn2svHCghf3EykJUPoHuaNDCQSrdc",
+   "kind": "community",
+   "program": "Dv6kzMdns6GyiGP9Fw9LAe17iM5SAmR96LaAGqNFEimM",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "offline_zcash",
+   "version": "unreleased",
+   "description": "A wallet and mesh network for Basecamp that sends private Zcash payments without an internet connection: the payment is signed on the device, nearby devices pass it along sealed, and a gateway with internet settles it on Zcash later. The relaying devices cannot read it.",
+   "authorLabel": "lns:offlinezcash",
+   "lns": "offlinezcash",
+   "tags": [
+    "app",
+    "in-trust",
+    "unreleased"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796833421963,
+   "updatedAt": 1796833421963,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "3b20cc236b4417839bb4fb05efc7ce3f5fd685ba83f6ca619e425f9bb2c4d2e2",
+    "size": 913
+   },
+   "activity": null,
+   "source": {
+    "repo": "https://offlinezcash.com/"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Offline Zcash",
+    "developer": "offlinezcash.com",
+    "repo": "https://offlinezcash.com/",
+    "note": "A Field Station winner (logos.co/case-studies/field-station). Its site links a GitHub repository that is not public at the moment, so no release file is listed or checked here; see the site for install steps."
+   }
+  },
+  {
+   "address": "B23iQnmKkST61LhYBJb42Vo4LG5szU6uXYbYM3Z8QGRd",
+   "kind": "community",
+   "program": "HUgKaVWVRCiipZGPzrYhJTQts83FWWhcF61BCtTf3pPi",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "pukaar_ui",
+   "version": "0.4.2",
+   "description": "A community issue tracker: residents log faults and follow each one until it is fixed. A steward can mark a fix as done, but it only counts once the person who reported it, or two other residents, confirm it; the reporter can reopen it at any time.",
+   "authorLabel": "lns:pukaar",
+   "lns": "pukaar",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796833235737,
+   "updatedAt": 1796833235737,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "945534dcc728937faaf64dc6a7fac20ab0f1da7de428e3932e4e742c43f981f9",
+    "size": 1378
+   },
+   "activity": {
+    "pushedAt": "2026-12-20",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/adysingh5711/pukaar"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Pukaar",
+    "developer": "adysingh5711",
+    "repo": "https://github.com/adysingh5711/pukaar",
+    "note": "A Field Station winner (logos.co/case-studies/field-station). Licence: MIT or Apache-2.0."
+   }
+  },
+  {
+   "address": "2jpdaAZXKZqKituytArxviQq7cSGHJzavTw4uRynhLGk",
+   "kind": "community",
+   "program": "CULhCkWKg4PeqehNyGiKQgKU3oKgd4yHYUaKrWUtonJ3",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "dhun_commons",
+   "version": "0.5.1",
+   "description": "A wallet and coordination space for the farmers and stewards of Dhun's 500 acres: one treasury per season shared by three parties, releases that need two signatures, and a field map, advisories and a coordination room whose evidence is served through Logos Storage.",
+   "authorLabel": "lns:dhuncommons",
+   "lns": "dhuncommons",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796833055736,
+   "updatedAt": 1796833055736,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "27e65c9edd7e759e0debdef509bcaa8fd35883d39ba54abde08f2e81f7510870",
+    "size": 1435
+   },
+   "activity": {
+    "pushedAt": "2026-11-01",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/abhinavnowinew/dhun-commons"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Dhun Commons",
+    "developer": "abhinavnowinew",
+    "repo": "https://github.com/abhinavnowinew/dhun-commons",
+    "note": "A Field Station winner (logos.co/case-studies/field-station). Licence: AGPL-3.0. Also installable from its developer's own Basecamp catalogue: https://raw.githubusercontent.com/abhinavnowinew/dhun-commons/main/catalog/logos-repo.json"
+   }
+  },
+  {
+   "address": "GkMKVAZy3LVFL73W5w9HPhAtq328zQjqWweYvLwdGCJJ",
+   "kind": "community",
+   "program": "95xYV5B2kYdBua4UEa74qUVwZpv71SKH12PDpDayyn4C",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "bubble",
+   "version": "unreleased",
+   "description": "A game: grow by eating smaller bubbles, digest with proof of work, and reach the goal to claim an RLN membership for Logos Messaging. Endless mode has a leaderboard.",
+   "authorLabel": "lns:bubble",
+   "lns": "bubble",
+   "tags": [
+    "app",
+    "in-trust",
+    "unreleased"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796832875902,
+   "updatedAt": 1796832875902,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "8396f6f1aafaa793b3c978797b416d3a2fcb006fedb87411af243a2be8e2c170",
+    "size": 1013
+   },
+   "activity": {
+    "pushedAt": "2026-11-30",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/vpavlin/bubble2rln"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Bubble",
+    "developer": "vpavlin",
+    "repo": "https://github.com/vpavlin/bubble2rln",
+    "note": "No release yet: build bubble_core and bubble from the repository (nix build .#lgx-portable in core/ and ui/). Two of the modules it needs, the gifter bridge and the membership-allocation client, are not published either."
+   }
+  },
+  {
+   "address": "GXnJKLEL6paVtkYY4mowi7viygbwxy2yymqbhNy4vBtS",
+   "kind": "community",
+   "program": "2wSkTFSg8HggHPwZ2AVTakAUGbwLDyaVmQt35A1FpygS",
+   "author": "57czQWjjPiHNYmuaxKnL5MmCuFmgdvpMCo2kDEYQBukD",
+   "name": "bosphorus_ui",
+   "version": "0.4.0",
+   "description": "A wallet and lending app: move funds from a public account into a private one, then lend, or borrow against collateral in isolated markets. Positions stay public so anyone can check and liquidate them, but nothing on chain links a position to its owner; each step is proved on your own machine.",
+   "authorLabel": "lns:bosphorus",
+   "lns": "bosphorus",
+   "tags": [
+    "app",
+    "in-trust"
+   ],
+   "inTrust": true,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1796832575938,
+   "updatedAt": 1797517475933,
+   "isApp": true,
+   "freshness": "app",
+   "idlRef": {
+    "sha256": "579fba185a7ab209bcc4ffb3f7845c00b1221d40c986d4a85c43e37391cb4c99",
+    "size": 1516
+   },
+   "activity": {
+    "pushedAt": "2026-12-11",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/merkle-groot/bosphorus"
+   },
+   "repoLink": {
+    "status": "app"
+   },
+   "app": {
+    "title": "Bosphorus",
+    "developer": "merkle-groot",
+    "repo": "https://github.com/merkle-groot/bosphorus",
+    "note": "A Field Station winner (logos.co/case-studies/field-station). Marked a pre-release by its developer. The repository has no licence file."
+   }
+  },
+  {
+   "address": "DtFUN7joKQBivAnKkRhDzrsr54UggtV9bDyhngCS8BzD",
+   "kind": "deployer",
+   "program": "DtFUN7joKQBivAnKkRhDzrsr54UggtV9bDyhngCS8BzD",
+   "author": "DtFUN7joKQBivAnKkRhDzrsr54UggtV9bDyhngCS8BzD",
+   "name": "vest-token",
+   "version": "0.4.1",
+   "description": "A copy of Logos's lez-programs token program (commit 472ea41, branch refactor/lez-v0.4.x), deployed by Vest as its test token program (VESTTEST). Logos's own deployment of this program is FWX7CEBW3fkYDYgrJUVvuhDgEP1XEk7QmnVkAjAbaK2Y.",
+   "authorLabel": "jefdiesel",
+   "lns": null,
+   "tags": [
+    "token",
+    "test",
+    "vest"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796826101962,
+   "updatedAt": 1796826101962,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "11e6c3044095d33bf6d3ad47b215664e9a8a64b4b02a6a6af5ead405cd8c25a4",
+    "size": 3888
+   },
+   "activity": {
+    "pushedAt": "2026-12-25",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "repoLink": {
+    "status": "no-author",
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "app": null
+  },
+  {
+   "address": "7vU4ESwYdZC7TjBV6gmyP9TfLZHYm9qRLce5JcfRx3po",
+   "kind": "deployer",
+   "program": "7vU4ESwYdZC7TjBV6gmyP9TfLZHYm9qRLce5JcfRx3po",
+   "author": "7vU4ESwYdZC7TjBV6gmyP9TfLZHYm9qRLce5JcfRx3po",
+   "name": "lns-nft",
+   "version": "0.3.0",
+   "description": "LEZ NFTs v3, used by LNS: every LNS name is tied to a 1-of-1 NFT deed that moves with the name; collections, shielded deeds.",
+   "authorLabel": "jefdiesel",
+   "lns": null,
+   "tags": [
+    "nft",
+    "lns"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 1,
+   "registeredAt": 1796825441962,
+   "updatedAt": 1796825441962,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "683a6dc03e5851fb2b26fcbc25a8f07b26f004b6434496ec0ca3b7fe32e146ce",
+    "size": 24949
+   },
+   "activity": {
+    "pushedAt": "2026-12-28",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/logos-names"
+   },
+   "repoLink": {
+    "status": "no-author",
+    "repo": "https://github.com/jefdiesel/logos-names"
+   },
+   "app": null
+  },
+  {
+   "address": "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U",
+   "kind": "deployer",
+   "program": "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U",
+   "author": "7UDc3BkLYFtZnzrztiui4zZidXAcGYg1LVGbk3xqTB3U",
+   "name": "lns-registry",
+   "version": "8.2.0",
+   "description": "LNS, the Logos name service: register names, point them at accounts, profiles, sites and apps; private registration; deposits, subnames and the 10-minute reveal window (LNS v8).",
+   "authorLabel": "jefdiesel",
+   "lns": null,
+   "tags": [
+    "names",
+    "lns",
+    "identity"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1796825381962,
+   "updatedAt": 1797599375933,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "8e12ee9a994e354b9427fe7bb8f3a648bd36b6de19d870a8477b6eec6ea04dd4",
+    "size": 68903
+   },
+   "activity": {
+    "pushedAt": "2026-12-28",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/logos-names"
+   },
+   "repoLink": {
+    "status": "no-author",
+    "repo": "https://github.com/jefdiesel/logos-names"
+   },
+   "app": null
+  },
+  {
+   "address": "H4BEP7pMFjS2tiZmPfRgjfYUeMkC8A3U5VmFRs8UeDN",
+   "kind": "deployer",
+   "program": "H4BEP7pMFjS2tiZmPfRgjfYUeMkC8A3U5VmFRs8UeDN",
+   "author": "H4BEP7pMFjS2tiZmPfRgjfYUeMkC8A3U5VmFRs8UeDN",
+   "name": "vest",
+   "version": "0.11.1",
+   "description": "The earlier Vest deployment, on the test token program DtFUN7: reads, claims and cancels only. Same code as the current Vest program Ag79cViD (Logos RFP-017).",
+   "authorLabel": "jefdiesel",
+   "lns": null,
+   "tags": [
+    "vesting",
+    "tokens",
+    "rfp-017"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1796821295938,
+   "updatedAt": 1797429755941,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "0758a7649fcbe4b1dcd0a2205e2ad7f2c9a4c417b9a9bf96d2268adf5deab8bc",
+    "size": 7993
+   },
+   "activity": {
+    "pushedAt": "2026-12-25",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "repoLink": {
+    "status": "other-author",
+    "repo": "https://github.com/jefdiesel/vest"
+   },
+   "app": null
+  },
+  {
+   "address": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP",
+   "kind": "deployer",
+   "program": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP",
+   "author": "6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP",
+   "name": "lez_program_registry",
+   "version": "0.1.0",
+   "description": "The LEZ Program Registry, registered in itself: on-chain registry of LEZ programs and apps with proven deployer entries",
+   "authorLabel": "LEZ Program Registry",
+   "lns": null,
+   "tags": [
+    "registry",
+    "infrastructure"
+   ],
+   "inTrust": false,
+   "frozen": false,
+   "revision": 2,
+   "registeredAt": 1796254415884,
+   "updatedAt": 1798396055869,
+   "isApp": false,
+   "freshness": "fresh",
+   "idlRef": {
+    "sha256": "4076d81c2f73abd594685af9600739ecfe81c65d247641cd6de63a689e0b512d",
+    "size": 10292
+   },
+   "activity": {
+    "pushedAt": "2026-12-27",
+    "state": "active"
+   },
+   "source": {
+    "repo": "https://github.com/jefdiesel/lez-program-registry"
+   },
+   "repoLink": {
+    "status": "linked",
+    "repo": "https://github.com/jefdiesel/lez-program-registry"
+   },
+   "app": null
+  }
+ ]
+}

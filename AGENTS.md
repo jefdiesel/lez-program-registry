@@ -140,7 +140,13 @@ of program (`docs/CYCLES.md`).
   and `snapshot.json` straight from the forge with copied `sdk/js/{lezreg,app_registry}.js`),
   and `/about/`. Zero inline scripts (`script-src 'self'`); CSP `connect-src` allows `'self'`,
   `https://raw.githubusercontent.com`, `https://gitlab.com`, and `https://codeberg.org`. Tests:
-  `node tools/browse/browse.test.mjs` and `node tools/browse/register.test.mjs`.
+  `node --test 'tools/browse/*.test.mjs'` (Node 24 refuses a bare directory argument).
+- Per-entry LNS pages (`tools/browse/page.mjs`, not published yet): `node tools/browse/page.mjs
+  <snapshot.json> <outdir>` writes `<label>/index.html` per entry plus a sorted `manifest.json`
+  (label, address, sha256, bytes). Pages must stay deterministic (no build time), script-free,
+  under 10 KB, and pass the LNS gateway's a11y check. Labels (`pageLabels`): own LNS name if no
+  other live entry uses it, else a slug of the title/name, `-<first 4 of address>` on a clash;
+  at most 32 characters (LNS's name limit). Tests run on `tools/browse/testdata/snapshot-2026-12-28.json`.
 - `lezreg add` from a GitHub URL: the dry run prints `plan sha256`; sending needs
   `--yes --plan-sha256 <hash>` (the person passes it, never an agent on its own). Module tests: `cd module/rust-lib && cargo test` (needs
   `module/logos-rust-sdk-src`, see `module.yml`); no test touches the network.

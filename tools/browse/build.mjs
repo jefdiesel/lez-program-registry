@@ -48,17 +48,17 @@ const repoText = (u) => shown(String(u ?? "").replace(/^https:\/\//, "").replace
 const short = (id) => (id && id.length > 14 ? `${esc(id.slice(0, 6))}…${esc(id.slice(-4))}` : esc(id));
 const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
 const time = (ms) => (ms ? new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
-const isB58 = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(s ?? ""));
-const isName = (s) => /^[a-z0-9][a-z0-9._-]{0,31}$/.test(String(s ?? ""));
+export const isB58 = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(s ?? ""));
+export const isName = (s) => /^[a-z0-9][a-z0-9._-]{0,31}$/.test(String(s ?? ""));
 const isZero = (h) => /^0*$/.test(String(h ?? ""));
 
 /** Left out of the default lists: the repository hasn't changed in 90 days, or is archived or gone. */
-const quiet = (e) => ["quiet", "archived", "gone"].includes(e.activity?.state);
+export const quiet = (e) => ["quiet", "archived", "gone"].includes(e.activity?.state);
 const monthYear = (d) => {
   const t = Date.parse(d ?? "");
   return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "";
 };
-const quietText = (e) =>
+export const quietText = (e) =>
   e.activity?.state === "gone" ? "Repository gone" : e.activity?.state === "archived" ? "Repository archived" : `Not updated since ${monthYear(e.activity?.pushedAt)}`;
 
 function badges(e) {
@@ -92,15 +92,16 @@ const title = (e) => shown(e.app?.title || e.name);
  * The entry's fingerprint: a 5x5 mirrored pattern drawn from the sha256 of its on-chain address,
  * in one of six warm colours (CSS classes g0-g5). The same entry always looks the same, and two
  * entries with the same name but different addresses (different signers) look different.
+ * Decorative (hidden from screen readers) unless `label` is given: then it is role="img" with that name.
  */
-export function glyph(seed, size = 48) {
+export function glyph(seed, size = 48, label = null) {
   const h = createHash("sha256").update(String(seed)).digest();
   const on = (x, y) => (h[1 + y * 3 + x] & 1) !== 0;
   const cells = [];
   for (let y = 0; y < 5; y++)
     for (let x = 0; x < 3; x++)
       if (on(x, y) || (x === 2 && y === 2)) for (const cx of x === 2 ? [2] : [x, 4 - x]) cells.push(`<rect x="${4 + cx * 8}" y="${4 + y * 8}" width="8" height="8" rx="1.5"/>`);
-  return `<svg class="glyph g${h[0] % 6}" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect class="glyph-bg" width="48" height="48" rx="12"/>${cells.join("")}</svg>`;
+  return `<svg class="glyph g${h[0] % 6}" width="${size}" height="${size}" viewBox="0 0 48 48" ${label ? `role="img" aria-label="${esc(label)}"` : `aria-hidden="true" focusable="false"`}><rect class="glyph-bg" width="48" height="48" rx="12"/>${cells.join("")}</svg>`;
 }
 
 function page({ title: t, body, depth, canonical = "", description = "", script = "browse.js", noindex = false }) {
