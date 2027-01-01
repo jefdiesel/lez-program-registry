@@ -17,6 +17,10 @@ pub const DEFAULT_API: &str = "http://127.0.0.1:8080/api/storage/v1";
 /// relay.
 pub const MAX_IDL: usize = 120 * 1024;
 
+/// Largest `/debug/info` reply read, in bytes. The reply lists every peer the node knows: a
+/// Storage v0.6.1 node with 46 of them on logos.test answered with 299 KB.
+const MAX_INFO: u64 = 8 * 1024 * 1024;
+
 /// The mimetype every registry upload uses. The manifest CID depends on bytes, filename and
 /// mimetype, so a fixed mimetype keeps CIDs reproducible.
 pub const IDL_MIME: &str = "application/json";
@@ -249,7 +253,7 @@ impl StorageClient {
         let text = resp
             .body_mut()
             .with_config()
-            .limit(256 * 1024)
+            .limit(MAX_INFO)
             .read_to_string()
             .map_err(|e| transport("info", &e))?;
         let v: Value = serde_json::from_str(&text).map_err(|e| StorageError::BadReply {
