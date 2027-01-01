@@ -122,3 +122,32 @@ fn r1d_hash_mismatch_is_reported_before_parsing() {
     assert!(matches!(status, IdlStatus::HashMismatch { .. }));
     assert_eq!(sdk_json::idl_status(&status)["status"], json!("hash-mismatch"));
 }
+
+#[test]
+fn a_node_that_knows_many_peers_still_answers() {
+    // Storage v0.6.1 lists every peer in /debug/info, which passed the old 256 KB limit.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/api/storage/v1", listener.local_addr().expect("addr"));
+    thread::spawn(move || {
+        let text = json!({
+            "id": "16Uiu2Fake",
+            "addrs": ["/ip4/203.0.113.7/tcp/8070"],
+            "table": {"nodes": vec!["x".repeat(1000); 1000]},
+        })
+        .to_string();
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0u8; 4096]);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                text.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(text.as_bytes());
+        }
+    });
+    let info = storage::StorageClient::new(&url)
+        .wait_reachable(Duration::from_secs(5))
+        .expect("the node has an address");
+    assert_eq!(info.id, "16Uiu2Fake");
+    assert_eq!(info.addrs.len(), 1);
+}
